@@ -27,7 +27,7 @@ from taskquality.score import score_ticket
 from mcqweekly import __version__ as TOOL_VERSION
 from mcqweekly._table import load_table_api
 from mcqweekly.errors import TOOL_ERRORS
-from mcqweekly.fsio import ensure_private_dir, render, replace_atomically
+from mcqweekly.fsio import ensure_private_dir, fsync_dir, render, replace_atomically
 from mcqweekly.pacing import Pacer, QuotaStop, RateLimitStop, default_bytes_runner
 from mcqweekly.repos import is_v1, load_repos
 from mcqweekly.run import publish
@@ -583,22 +583,39 @@ def run_collect(
             abort_reason = e.code
             collector.repo_reasons.append({"repo": repo, "reason": abort_reason})
 
-    if not offline:
-        existing = {}
-        if manifest_path.is_file() and not os.path.islink(manifest_path):
-            try:
-                old = read_json_file(str(manifest_path), "manifest")
-                if old.get("kind") == MANIFEST_KIND and isinstance(old.get("lists"), dict):
-                    existing = old["lists"]
-            except ToolError:
-                existing = {}
-        existing.update(collector.listed)
-        doc = {"kind": MANIFEST_KIND, "schema_version": 1, "window": {"from": utc(lo), "to": utc(hi)},
-               "repos": sorted(repos, key=str.lower), "lists": existing}
-        replace_atomically(manifest_path, render(doc))
+    # #85: the manifest is staged now (a write failure stops here, before anything is published) and moved into place only
+    # after publish succeeded, so a failed publish leaves the previous manifest and out.json byte-identical.
+    staged = manifest_path.with_name(manifest_path.name + ".staged")
+    try:
+        if not offline:
+            existing = {}
+            if manifest_path.is_file() and not os.path.islink(manifest_path):
+                try:
+                    old = read_json_file(str(manifest_path), "manifest")
+                    if old.get("kind") == MANIFEST_KIND and isinstance(old.get("lists"), dict):
+                        existing = old["lists"]
+                except ToolError:
+                    existing = {}
+            existing.update(collector.listed)
+            doc = {"kind": MANIFEST_KIND, "schema_version": 1, "window": {"from": utc(lo), "to": utc(hi)},
+                   "repos": sorted(repos, key=str.lower), "lists": existing}
+            replace_atomically(staged, render(doc))
+        exit_code = _publish_collect(collector, repos, lo, hi, work_dir, runs, table_api, pacer, counting, abort_reason,
+                                     min_interval, min_remaining, offline, missing_check)
+        if not offline:
+            _install_manifest(staged, manifest_path)
+    finally:
+        staged.unlink(missing_ok=True)
+    return exit_code
 
-    return _publish_collect(collector, repos, lo, hi, work_dir, runs, table_api, pacer, counting, abort_reason,
-                            min_interval, min_remaining, offline, missing_check)
+
+def _install_manifest(staged: Path, manifest_path: Path) -> None:
+    """Move the staged manifest over the previous one. Called only after publish succeeded (#85)."""
+    try:
+        os.replace(staged, manifest_path)
+        fsync_dir(manifest_path.parent)
+    except OSError as e:
+        raise ToolError("write_failed", f"cannot publish manifest: {e.strerror}") from None
 
 
 def _publish_collect(collector, repos, lo, hi, work_dir, runs, table_api, pacer, counting, abort_reason,
