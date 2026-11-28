@@ -31,6 +31,13 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### 0.7.0
+
+- `mcq-weekly collect` fetches each repo's existing task-quality artifacts, re-scores them offline with the current tool version, and takes optional cost inputs. It replaces central per-ticket fetching as the default path; `select` / `run` stay as a fallback for historical backfill and missing artifacts.
+- `--min-interval` (default 3 s) and `--min-remaining` (default 2500) on `select`, `run`, and `collect`.
+- The weekly table gains top-level `notes`, `provisional_tickets`, and `failed_tickets`. These are additive; `schema_version` is unchanged.
+- Cost files are found as `<owner>__<repo>__<n>.json` or `<owner>__<repo>__<N>.taskquality-input.json`, matched case-insensitively. See [docs/weekly-driver.md](docs/weekly-driver.md).
+
 #### 0.6.0
 
 - `usage.by_role_model` is added, and usage gets weighted units (`weighted_micro_units`, `weighted_null_rows`). Input keys: `weighted_micro_units` and `agent`; `agent` never appears in the output.
