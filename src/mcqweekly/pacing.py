@@ -1,18 +1,21 @@
 """Call pacing for gh (#80, d-part): Pacer wraps the injected runner as a Decorator and is the single exit for gh calls.
 
-- Every gh call except `gh api rate_limit` waits until at least `min_interval` seconds after the previous one.
+- Every gh call except `gh api rate_limit` waits until at least `min_interval` seconds after the previous one, measured on
+  `time.monotonic` (#86): a wall-clock jump never shortens or lengthens that wait.
 - `ensure_quota()` is the explicit boundary check: it reads core remaining from `gh api rate_limit` (never paced,
   never counted as a gh call) and sleeps until the reset time when remaining < `min_remaining`.
 - With `stop_on_rate_limit`, a rate-limit answer (HTTP 429, 403 mentioning a rate limit, GraphQL RATE_LIMITED) raises
   RateLimitStop at once; a plain 403 is returned unchanged so the caller can fail only that repo or ticket.
 - `run_bytes` is the binary runner for zip downloads: stdout is returned as bytes, never decoded.
 
-Stdlib only. Time comes from the injected clock and sleeper, so tests use a fake clock.
+Stdlib only. The quota reset is epoch seconds, so it is read from the injected wall clock (`time_func`); the call spacing
+uses `time.monotonic`. Sleeps go through the injected sleeper, so tests use a fake clock (and patch `time.monotonic`).
 """
 
 import json
 import math
 import subprocess
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -133,13 +136,13 @@ class Pacer:
     def _space(self, argv: list[str]) -> None:
         if argv[:3] == RATE_LIMIT_ARGV:
             return
-        now = self.time_func()
+        now = time.monotonic()
         if self.last_call_at is not None and self.min_interval > 0:
             wait = self.min_interval - (now - self.last_call_at)
             if wait > 0:
                 self.interval_sleeps += 1
                 self.sleeper(wait)
-                now = self.time_func()
+                now = time.monotonic()
         self.last_call_at = now
 
     def _read_core(self) -> tuple[int, int]:

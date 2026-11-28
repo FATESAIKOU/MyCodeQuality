@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -451,8 +452,9 @@ def test_extra9_collect_table_reads_in_compare_end_to_end(tmp_path):
 
 # --- C-8: pacing, quota pauses, rate-limit stop, plain 403 ------------------------------------------------
 
-def test_c8_pacer_spaces_gh_calls_and_never_paces_rate_limit(tmp_path):
+def test_c8_pacer_spaces_gh_calls_and_never_paces_rate_limit(tmp_path, monkeypatch):
     clock = Clock()
+    monkeypatch.setattr(time, "monotonic", clock.time)  # #86: call spacing reads time.monotonic; the fake clock stands in for it
     calls = []
 
     def inner(argv):
@@ -861,9 +863,10 @@ def test_c1_select_and_run_pacing_arguments_are_validated_exit2_without_gh(tmp_p
 
 # --- #80 fix round (REVIEW-collect): tests for the contract points that had no guard -----------------------
 
-def test_a_collect_paces_gh_calls_at_the_default_min_interval(tmp_path):
+def test_a_collect_paces_gh_calls_at_the_default_min_interval(tmp_path, monkeypatch):
     """A: no --min-interval on the command line, so the default (3 s) must space every gh call except rate_limit."""
     clock = Clock()
+    monkeypatch.setattr(time, "monotonic", clock.time)  # #86: call spacing reads time.monotonic; the fake clock stands in for it
     gh = FakeGh(listing={R1: listed_ok(artifact_row(300, task_name(R1, 1)))}, zips={300: artifact_zip(R1, 1)},
                 issues={R1: [issue_row(1, CLOSED)]})
     repos_file = write_repo_list(tmp_path)
@@ -1194,3 +1197,180 @@ def test_fix2_manifest_skipped_count_that_does_not_match_the_artifacts_is_exit2(
     offline = FakeGh()
     assert collect(tmp_path, offline, extra=["--offline"]) == 2
     assert offline.calls == [] and offline.byte_calls == []
+
+
+# --- #84: a rate limit on the population query (gh issue list) leaves that repo out of the manifest ------------------
+
+def manifest_doc(tmp_path, work="w"):
+    return load(next((tmp_path / work / "manifests").glob("*.json")))
+
+
+def test_m84_population_rate_limit_takes_no_listing_for_that_repo_and_publishes_the_rest(tmp_path):
+    """#84: R1 finishes; R2's issue list is rate limited (no listing recorded, R2 rate_limited); R3 is never reached (rate_limited).
+    Offline replay has no population for R2 or R3, so it records list_failed for both and takes no artifact of theirs."""
+    R3 = "acme/gamma"
+    gh = FakeGh(
+        listing={R1: listed_ok(artifact_row(380, task_name(R1, 1))), R2: listed_ok(artifact_row(381, task_name(R2, 1))),
+                 R3: listed_ok(artifact_row(382, task_name(R3, 1)))},
+        zips={380: artifact_zip(R1, 1), 381: artifact_zip(R2, 1)},
+        issues={R1: [issue_row(1, CLOSED)], R2: ("", "gh: slow down (HTTP 429)", 1)},
+    )
+    assert collect(tmp_path, gh, repos=(R1, R2, R3)) == 3
+    t, r = table_of(tmp_path), run_of(tmp_path)
+    assert t["incomplete"] is True and r["exit_code"] == 3 and r["rate_limit_stop"] == "rate_limited"
+    assert [row["ticket"] for row in t["rows"]] == [f"{R1}#1"]
+    assert {"repo": R2, "reason": "rate_limited"} in t["incomplete_reasons"]
+    assert {"repo": R3, "reason": "rate_limited"} in t["incomplete_reasons"]
+    assert gh.byte_calls == [["gh", "api", f"repos/{R1}/actions/artifacts/380/zip"]]
+    assert sorted(manifest_doc(tmp_path)["lists"]) == [R1.lower()], "R2 has no population, so its listing is not recorded"
+    assert "population" in manifest_doc(tmp_path)["lists"][R1.lower()]
+    assert out_current(tmp_path) == "runs/001"
+
+    offline = FakeGh()
+    assert collect(tmp_path, offline, repos=(R1, R2, R3), extra=["--offline"]) == 3
+    assert offline.calls == [] and offline.byte_calls == []
+    replay = table_of(tmp_path, n="002")
+    assert [row["ticket"] for row in replay["rows"]] == [f"{R1}#1"]
+    assert {"repo": R2, "reason": "list_failed"} in replay["incomplete_reasons"]
+    assert {"repo": R3, "reason": "list_failed"} in replay["incomplete_reasons"]
+    assert "level filter not applied (--offline)" not in replay["notes"]
+
+
+def test_m84_rate_limited_repo_keeps_the_record_of_an_earlier_online_run_of_the_same_window(tmp_path):
+    """#84 (the other allowed branch): the manifest keeps what an earlier online run recorded for this window and repos, so an
+    offline replay of the rate-limited run still uses that population and listing (current behaviour, pinned here)."""
+    ok = FakeGh(listing={R1: listed_ok(artifact_row(383, task_name(R1, 1)))}, zips={383: artifact_zip(R1, 1)},
+                issues={R1: [issue_row(1, CLOSED)]})
+    assert collect(tmp_path, ok) == 0
+    limited = FakeGh(listing={R1: listed_ok(artifact_row(383, task_name(R1, 1)))}, zips={383: artifact_zip(R1, 1)},
+                     issues={R1: ("", "gh: slow down (HTTP 429)", 1)})
+    assert collect(tmp_path, limited) == 3
+    assert run_of(tmp_path, n="002")["rate_limit_stop"] == "rate_limited"
+    assert manifest_doc(tmp_path)["lists"][R1.lower()]["population"]["status"] == "ok"
+
+    assert collect(tmp_path, FakeGh(), extra=["--offline"]) == 0
+    replay = table_of(tmp_path, n="003")
+    assert [row["ticket"] for row in replay["rows"]] == [f"{R1}#1"]
+    assert replay["incomplete_reasons"] == [] and replay["failed_tickets"] == []
+
+
+# --- #85: the manifest moves into place only after publish succeeded ------------------------------------------------
+
+def test_m85_failed_publish_leaves_manifest_and_out_json_byte_identical(tmp_path, monkeypatch):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(370, task_name(R1, 1)))}, zips={370: artifact_zip(R1, 1)},
+                issues={R1: [issue_row(1, CLOSED)]})
+    assert collect(tmp_path, gh) == 0
+    manifest = next((tmp_path / "w" / "manifests").glob("*.json"))
+    before_manifest, before_out = manifest.read_bytes(), (tmp_path / "w" / "out.json").read_bytes()
+
+    # The second run would change the manifest (a new artifact and ticket for R1) but its publish fails.
+    changed = FakeGh(listing={R1: listed_ok(artifact_row(370, task_name(R1, 1)), artifact_row(371, task_name(R1, 2)))},
+                     zips={370: artifact_zip(R1, 1), 371: artifact_zip(R1, 2)},
+                     issues={R1: [issue_row(1, CLOSED), issue_row(2, CLOSED)]})
+
+    def broken(*args, **kwargs):
+        raise ToolError("write_failed", "synthetic disk full")
+
+    monkeypatch.setattr(collect_mod, "publish", broken)
+    assert collect(tmp_path, changed) == 2
+    assert manifest.read_bytes() == before_manifest
+    assert (tmp_path / "w" / "out.json").read_bytes() == before_out
+    assert sorted(p.name for p in manifest.parent.iterdir()) == [manifest.name], "no staged leftovers"
+
+
+def test_m85_failed_publish_on_the_first_run_leaves_no_manifest(tmp_path, monkeypatch):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(372, task_name(R1, 1)))}, zips={372: artifact_zip(R1, 1)},
+                issues={R1: [issue_row(1, CLOSED)]})
+
+    def broken(*args, **kwargs):
+        raise ToolError("write_failed", "synthetic disk full")
+
+    monkeypatch.setattr(collect_mod, "publish", broken)
+    assert collect(tmp_path, gh) == 2
+    assert list((tmp_path / "w" / "manifests").iterdir()) == []
+    assert not (tmp_path / "w" / "out.json").exists()
+
+
+def test_m85_manifest_write_failure_is_exit2_and_leaves_out_json_alone(tmp_path, monkeypatch):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(373, task_name(R1, 1)))}, zips={373: artifact_zip(R1, 1)},
+                issues={R1: [issue_row(1, CLOSED)]})
+    assert collect(tmp_path, gh) == 0
+    before_out = (tmp_path / "w" / "out.json").read_bytes()
+
+    def no_space(path, text):
+        raise ToolError("write_failed", "cannot write manifest: no space left on device")
+
+    monkeypatch.setattr(collect_mod, "replace_atomically", no_space)
+    assert collect(tmp_path, gh) == 2
+    assert (tmp_path / "w" / "out.json").read_bytes() == before_out
+
+
+def test_m85_success_writes_the_same_manifest_the_offline_replay_reads(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(374, task_name(R1, 1)))}, zips={374: artifact_zip(R1, 1)},
+                issues={R1: [issue_row(1, CLOSED)]})
+    assert collect(tmp_path, gh) == 0
+    manifests = tmp_path / "w" / "manifests"
+    assert sorted(p.name for p in manifests.iterdir()) == [p.name for p in manifests.glob("*.json")]
+    assert collect(tmp_path, FakeGh(), extra=["--offline"]) == 0
+    assert table_of(tmp_path, n="002")["rows"] == table_of(tmp_path, n="001")["rows"]
+
+
+# --- #86: call spacing on time.monotonic; quota resets stay on the wall clock --------------------------------------
+
+class TwoClocks:
+    """A wall clock that can jump and a monotonic clock that only moves forward. A sleep advances both, as real time does."""
+
+    def __init__(self):
+        self.wall = 1_000_000.0
+        self.mono = 50.0
+        self.sleeps: list[float] = []
+
+    def wall_time(self):
+        return self.wall
+
+    def mono_time(self):
+        return self.mono
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.wall += seconds
+        self.mono += seconds
+
+
+def test_m86_wall_clock_set_back_does_not_change_the_call_interval(tmp_path, monkeypatch):
+    clocks = TwoClocks()
+    monkeypatch.setattr(time, "monotonic", clocks.mono_time)
+    pacer = Pacer(lambda argv: ("{}", "", 0), None, min_interval=3, min_remaining=0, time_func=clocks.wall_time,
+                  sleeper=clocks.sleep)
+    pacer(["gh", "issue", "list"])
+    clocks.mono += 1.0  # one real second passes
+    clocks.wall -= 1000.0  # the system clock is set back
+    pacer(["gh", "issue", "list"])
+    assert clocks.sleeps == [2.0], "the full 3 s interval counted on the monotonic clock, minus the 1 s that passed"
+
+
+def test_m86_wall_clock_set_forward_does_not_skip_the_call_interval(tmp_path, monkeypatch):
+    clocks = TwoClocks()
+    monkeypatch.setattr(time, "monotonic", clocks.mono_time)
+    pacer = Pacer(lambda argv: ("{}", "", 0), None, min_interval=3, min_remaining=0, time_func=clocks.wall_time,
+                  sleeper=clocks.sleep)
+    pacer(["gh", "issue", "list"])
+    clocks.wall += 1000.0  # the system clock jumps forward; no real time passes
+    pacer(["gh", "issue", "list"])
+    assert clocks.sleeps == [3.0]
+    assert pacer.interval_sleeps == 1
+
+
+def test_m86_quota_reset_sleep_is_still_computed_on_the_wall_clock(tmp_path, monkeypatch):
+    clocks = TwoClocks()
+    monkeypatch.setattr(time, "monotonic", clocks.mono_time)
+    answers = iter([(100, int(clocks.wall + 60)), (5000, int(clocks.wall + 3600))])
+
+    def quota(argv):
+        remaining, reset = next(answers)
+        return json.dumps({"resources": {"core": {"limit": 5000, "remaining": remaining, "reset": reset}}}), "", 0
+
+    pacer = Pacer(quota, None, min_interval=0, min_remaining=2500, time_func=clocks.wall_time, sleeper=clocks.sleep)
+    assert pacer.ensure_quota() == 5000
+    assert clocks.sleeps == [61.0], "reset is epoch seconds: 60 s to reset on the wall clock, plus the 1 s margin"
+    assert pacer.quota_pauses == 1
