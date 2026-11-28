@@ -981,7 +981,7 @@ def test_m3_artifact_outside_c_d_population_is_skipped_and_noted(tmp_path):
     t = table_of(tmp_path)
     assert [r["ticket"] for r in t["rows"]] == [f"{R1}#1"]
     assert [c[2].split("/")[-2] for c in gh.byte_calls] == ["320"]  # #2 is not downloaded either
-    assert "1 tickets with artifacts were outside the c/d population and skipped" in t["notes"]
+    assert "1 ticket with artifacts were outside the c/d population and skipped" in t["notes"]
     assert t["incomplete_reasons"] == []
 
 
@@ -993,3 +993,121 @@ def test_m3_no_missing_check_takes_every_artifact_and_notes_the_level_filter_is_
     assert [r["ticket"] for r in t["rows"]] == [f"{R1}#1"]
     assert "level filter not applied (--no-missing-check)" in t["notes"]
     assert not any(c[:3] == ["gh", "issue", "list"] for c in gh.calls)
+
+
+# --- #80 fix 2: offline replays the online population; issue-list failures; expired; cost lookup ----------
+
+def _outside_population_gh(first_aid: int) -> FakeGh:
+    """#1 is in the c/d population with an artifact; #2 has an artifact but only a `bug` label (outside)."""
+    return FakeGh(listing={R1: listed_ok(artifact_row(first_aid, task_name(R1, 1)),
+                                         artifact_row(first_aid + 1, task_name(R1, 2)))},
+                  zips={first_aid: artifact_zip(R1, 1), first_aid + 1: artifact_zip(R1, 2)},
+                  issues={R1: [issue_row(1, CLOSED), issue_row(2, CLOSED, ("bug",))]})
+
+
+def test_fix2_offline_replay_of_a_clean_online_run_is_exit0_with_the_same_rows_and_notes(tmp_path):
+    assert collect(tmp_path, _outside_population_gh(330)) == 0
+    offline = FakeGh()
+    assert collect(tmp_path, offline, extra=["--offline"]) == 0
+    assert offline.calls == [] and offline.byte_calls == []
+    online, replay = table_of(tmp_path, n="001"), table_of(tmp_path, n="002")
+    assert replay["rows"] == online["rows"]
+    assert replay["notes"] == online["notes"]
+    assert replay["incomplete_reasons"] == [] and replay["failed_tickets"] == []
+    assert [r["ticket"] for r in replay["rows"]] == [f"{R1}#1"]
+    assert "1 ticket with artifacts were outside the c/d population and skipped" in replay["notes"]
+    assert "level filter not applied (--offline)" not in replay["notes"]
+
+
+def test_fix2_offline_replay_of_an_online_run_with_no_artifact_repeats_the_same_reasons(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(335, task_name(R1, 1)), artifact_row(336, task_name(R1, 2)))},
+                zips={335: artifact_zip(R1, 1), 336: artifact_zip(R1, 2)},
+                issues={R1: [issue_row(1, CLOSED), issue_row(2, CLOSED, ("bug",)), issue_row(3, CLOSED)]})
+    assert collect(tmp_path, gh) == 3
+    assert collect(tmp_path, FakeGh(), extra=["--offline"]) == 3
+    online, replay = table_of(tmp_path, n="001"), table_of(tmp_path, n="002")
+    assert replay["incomplete_reasons"] == online["incomplete_reasons"] == [{"ticket": f"{R1}#3", "reason": "no_artifact"}]
+    assert replay["rows"] == online["rows"] and replay["notes"] == online["notes"]
+    assert replay["failed_tickets"] == []
+
+
+def test_fix2_no_missing_check_manifest_replays_every_artifact_with_the_offline_note(tmp_path):
+    assert collect(tmp_path, _outside_population_gh(337), extra=["--no-missing-check"]) == 0
+    offline = FakeGh()
+    assert collect(tmp_path, offline, extra=["--offline"]) == 0
+    t = table_of(tmp_path, n="002")
+    assert [r["ticket"] for r in t["rows"]] == [f"{R1}#1", f"{R1}#2"]
+    assert "level filter not applied (--offline)" in t["notes"]
+    assert not any("outside the c/d population" in note for note in t["notes"])
+    assert t["failed_tickets"] == []
+
+
+def test_fix2_legacy_manifest_without_population_info_replays_every_artifact(tmp_path):
+    gh = _outside_population_gh(338)
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 0   # caches both artifacts
+    assert collect(tmp_path, gh) == 0                                  # online with the check: manifest now has populations
+    manifest = next((tmp_path / "w" / "manifests").glob("*.json"))
+    doc = load(manifest)
+    for rec in doc["lists"].values():
+        rec.pop("population", None)                                    # what an older collect wrote
+    manifest.write_text(json.dumps(doc), encoding="utf-8")
+    assert collect(tmp_path, FakeGh(), extra=["--offline"]) == 0
+    t = table_of(tmp_path, n="003")
+    assert [r["ticket"] for r in t["rows"]] == [f"{R1}#1", f"{R1}#2"]
+    assert "level filter not applied (--offline)" in t["notes"]
+    assert t["failed_tickets"] == [] and t["incomplete_reasons"] == []
+
+
+def test_fix2_issue_list_failure_takes_no_artifact_even_when_one_is_published(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(350, task_name(R1, 1)))}, zips={350: artifact_zip(R1, 1)},
+                issues={R1: ("", "gh: boom (HTTP 500)", 1)})
+    assert collect(tmp_path, gh) == 3
+    t = table_of(tmp_path)
+    assert t["rows"] == [] and gh.byte_calls == []
+    assert t["incomplete_reasons"] == [{"repo": R1, "reason": "list_failed"}]
+    assert run_of(tmp_path)["exit_code"] == 3
+
+
+def test_fix2_truncated_closed_list_takes_no_artifact_even_when_one_is_published(tmp_path):
+    ineligible = [issue_row(i, CLOSED, ("bug",)) for i in range(1, 1001)]
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(351, task_name(R1, 1)))}, zips={351: artifact_zip(R1, 1)},
+                issues={R1: ineligible})
+    assert collect(tmp_path, gh) == 3
+    t = table_of(tmp_path)
+    assert t["rows"] == [] and gh.byte_calls == []
+    assert t["incomplete_reasons"] == [{"repo": R1, "reason": "truncated"}]
+
+
+def test_fix2_expired_artifact_outside_population_is_not_reported_but_inside_is(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(352, task_name(R1, 1)),
+                                       artifact_row(353, task_name(R1, 2), expired=True),
+                                       artifact_row(354, task_name(R1, 3), expired=True))},
+                zips={352: artifact_zip(R1, 1)},
+                issues={R1: [issue_row(1, CLOSED), issue_row(2, CLOSED, ("bug",)), issue_row(3, CLOSED)]})
+    assert collect(tmp_path, gh) == 3
+    t = table_of(tmp_path)
+    assert t["incomplete_reasons"] == [{"ticket": f"{R1}#3", "reason": "expired"}]
+    assert gh.byte_calls == [["gh", "api", f"repos/{R1}/actions/artifacts/352/zip"]]
+    assert "1 ticket with artifacts were outside the c/d population and skipped" in t["notes"]
+
+
+def test_fix2_unreadable_costs_directory_means_no_cost_file(tmp_path, monkeypatch):
+    costs = tmp_path / "costs"
+    costs.mkdir()
+
+    def denied(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(os, "scandir", denied)
+    assert find_cost_file(costs, f"{R1}#1") is None
+
+
+def test_fix2_manifest_skipped_count_that_does_not_match_the_artifacts_is_exit2(tmp_path):
+    assert collect(tmp_path, _outside_population_gh(339)) == 0
+    manifest = next((tmp_path / "w" / "manifests").glob("*.json"))
+    doc = load(manifest)
+    doc["lists"][R1.lower()]["population"]["skipped_outside"] = 0  # the replay finds one outside artifact
+    manifest.write_text(json.dumps(doc), encoding="utf-8")
+    offline = FakeGh()
+    assert collect(tmp_path, offline, extra=["--offline"]) == 2
+    assert offline.calls == [] and offline.byte_calls == []

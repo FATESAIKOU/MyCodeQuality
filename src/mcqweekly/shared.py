@@ -84,7 +84,10 @@ def find_cost_file(costs: Path, ticket: str) -> Path | None:
     short, long = cost_file_candidates(ticket)
     if not costs.is_dir():
         return None
-    names = sorted(entry.name for entry in os.scandir(costs))
+    try:
+        names = sorted(entry.name for entry in os.scandir(costs))
+    except OSError:
+        return None  # unreadable directory: treated as no cost file (collect checks readability before this)
     if short in names:
         return costs / short
     for wanted in (short, long):

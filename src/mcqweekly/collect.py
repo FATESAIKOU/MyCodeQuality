@@ -53,6 +53,7 @@ NOTE_NO_ARTIFACT = "tickets closed before workflow adoption have no artifact"
 NOTE_NO_LEVEL_NO_CHECK = "level filter not applied (--no-missing-check)"
 NOTE_NO_LEVEL_OFFLINE = "level filter not applied (--offline)"
 LIST_ARGV = ["gh", "api", "--paginate", "repos/{repo}/actions/artifacts?per_page=100"]
+POPULATION_STATUSES = ("ok", "list_failed", "truncated")
 
 
 class ArtifactFail(Exception):
@@ -114,6 +115,20 @@ def parse_artifact_pages(stdout: str) -> list[dict]:
             seen.add(row["id"])
             items.append(row)
     return items
+
+
+def check_population_record(rec) -> None:
+    """Manifest population record (#80 fix 2): {"status": "ok", "closed": {"<n>": closed_at}, "skipped_outside": int}, or a
+    failure status alone. Anything else is a malformed manifest (exit 2), never a guess."""
+    if not isinstance(rec, dict) or rec.get("status") not in POPULATION_STATUSES:
+        raise ToolError("bad_manifest", "manifest population record is malformed")
+    if rec["status"] != "ok":
+        return
+    closed, skipped = rec.get("closed"), rec.get("skipped_outside")
+    if not isinstance(closed, dict) or type(skipped) is not int or skipped < 0:
+        raise ToolError("bad_manifest", "manifest population record is malformed")
+    if not all(isinstance(k, str) and k.isdigit() and isinstance(v, str) for k, v in closed.items()):
+        raise ToolError("bad_manifest", "manifest population record is malformed")
 
 
 def list_artifacts(counting, repo: str) -> tuple[list[dict] | None, str | None]:
@@ -338,7 +353,8 @@ class Collector:
         self.closed_at: dict[str, str] = {}  # keyed by lowercase ticket (M1)
         self.provisional: set[str] = set()  # lowercase tickets (M1)
         self.outside = 0  # artifacts whose ticket is outside the c/d population (M3)
-        self.listed: dict[str, dict] = {}  # lowercase repo -> {"repo", "artifacts"} for successful listings only
+        self.unfiltered = False  # a repo was taken with no population on record (no check online, or an old manifest offline)
+        self.listed: dict[str, dict] = {}  # lowercase repo -> {"repo", "artifacts", "population"?} for successful listings only
         self.downloads = 0
         self.cache_hits = 0
         self.artifact_count = 0
@@ -386,16 +402,37 @@ class Collector:
             raise
 
     # --- per repo -------------------------------------------------------------------
-    def process_repo(self, repo: str, items: list[dict] | None, failure: str | None) -> None:
+    def process_repo(self, repo: str, items: list[dict] | None, failure: str | None, saved: dict | None = None) -> None:
+        """saved (offline only): this repo's population record from the manifest; None when the manifest has none."""
         if items is None:
             self.repo_reasons.append({"repo": repo, "reason": failure})
             return
-        population = self.load_population(repo) if self.missing_check else None
-        if self.missing_check and population is None:
-            return  # M3: without the closed-ticket list this repo's population is unknown, so none of its artifacts are taken
+        if self.offline:
+            record = saved
+        else:
+            record = self.load_population(repo) if self.missing_check else None  # may raise RateLimitStop
+            entry = {"repo": repo, "artifacts": items}
+            if record is not None:
+                entry["population"] = record
+            self.listed[repo.lower()] = entry  # saved to the manifest, population included, so --offline replays this
+        if record is not None and record["status"] != "ok":
+            self.repo_reasons.append({"repo": repo, "reason": record["status"]})  # M3: population unknown, nothing is taken
+            return
         chosen, expired = choose_artifacts(repo, items, self.lo, self.hi)
-        if population is not None:
-            self.outside += len((set(chosen) | expired) - set(population))
+        population = None
+        if record is None:
+            self.unfiltered = True
+        else:
+            population = {int(n): closed_at for n, closed_at in record["closed"].items()}
+            for number, closed_at in population.items():
+                self.closed_at[f"{repo}#{number}".lower()] = closed_at  # M1: lowercase key, looked up by the row's ticket
+            skipped = len((set(chosen) | expired) - set(population))
+            if self.offline:
+                if record["skipped_outside"] != skipped:
+                    raise ToolError("bad_manifest", "manifest population does not match its artifact list")
+            else:
+                record["skipped_outside"] = skipped
+            self.outside += skipped
             chosen = {n: c for n, c in chosen.items() if n in population}
             expired = {n for n in expired if n in population}
         for number in sorted(expired):
@@ -439,22 +476,19 @@ class Collector:
         self.reports.append((snapshot_name(ticket), report))
         self.prs += len(snapshot["prs"])
 
-    def load_population(self, repo: str) -> dict[int, str] | None:
-        """C-6 / M3: the closed tickets that pass select's rule (COMPLETED, level c/d, closedAt in [from, to)) as {number: closed_at}.
-        None when the list failed or was truncated (the reason is recorded): the population is then unknown, so it is not guessed."""
+    def load_population(self, repo: str) -> dict:
+        """C-6 / M3: the closed tickets that pass select's rule (COMPLETED, level c/d, closedAt in [from, to)), as the manifest
+        records them: {"status": "ok", "closed": {"<number>": closed_at}} or {"status": "list_failed" | "truncated"}.
+        A failure status means the population is unknown, so it is not guessed; the reason is recorded by process_repo."""
         rows, failure = list_repo(repo, self.lo, self.hi, self.counting, self.sleeper, self.time_func, retry=False)
         if failure is not None:
-            self.repo_reasons.append({"repo": repo, "reason": "list_failed"})
-            return None
+            return {"status": "list_failed"}
         if len(rows) >= LIST_LIMIT:
-            self.repo_reasons.append({"repo": repo, "reason": "truncated"})
-            return None
-        population = {}
+            return {"status": "truncated"}
+        closed = {}
         for t in eligible_tickets(repo, rows, self.lo, self.hi):
-            number = int(t["ticket"].rsplit("#", 1)[1])
-            population[number] = t["closed_at"]
-            self.closed_at[t["ticket"].lower()] = t["closed_at"]  # M1: lowercase key, looked up by the row's ticket
-        return population
+            closed[str(int(t["ticket"].rsplit("#", 1)[1]))] = t["closed_at"]
+        return {"status": "ok", "closed": closed}
 
 
 def run_collect(
@@ -514,6 +548,8 @@ def run_collect(
             if not isinstance(rec, dict) or not isinstance(rec.get("artifacts"), list):
                 raise ToolError("bad_manifest", "manifest list entry is malformed")
             rec["artifacts"] = [normalize_artifact(a) for a in rec["artifacts"]]
+            if rec.get("population") is not None:
+                check_population_record(rec["population"])
     else:
         lists = None
 
@@ -528,12 +564,10 @@ def run_collect(
                 if rec is None:
                     collector.process_repo(repo, None, "list_failed")
                 else:
-                    collector.process_repo(repo, rec["artifacts"], None)
+                    collector.process_repo(repo, rec["artifacts"], None, saved=rec.get("population"))
                 continue
             pacer.ensure_quota()
             items, failure = list_artifacts(counting, repo)
-            if items is not None:
-                collector.listed[repo.lower()] = {"repo": repo, "artifacts": items}
             collector.process_repo(repo, items, failure)
         except (RateLimitStop, QuotaStop) as e:
             abort_reason = e.code
@@ -578,9 +612,11 @@ def _publish_collect(collector, repos, lo, hi, work_dir, runs, table_api, pacer,
         if any(r["reason"] == "no_artifact" for r in collector.ticket_reasons):
             notes.add(NOTE_NO_ARTIFACT)
         if collector.outside:
-            notes.add(f"{collector.outside} tickets with artifacts were outside the c/d population and skipped")
+            word = "ticket" if collector.outside == 1 else "tickets"
+            notes.add(f"{collector.outside} {word} with artifacts were outside the c/d population and skipped")
         if offline:
-            notes.add(NOTE_NO_LEVEL_OFFLINE)
+            if collector.unfiltered:
+                notes.add(NOTE_NO_LEVEL_OFFLINE)
         elif not missing_check:
             notes.add(NOTE_NO_LEVEL_NO_CHECK)
         table["notes"] = sorted(notes)
