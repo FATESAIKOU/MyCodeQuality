@@ -90,7 +90,7 @@ mcq-report table --reports <目錄> --from <UTC> --to <UTC> [--population <popul
 - **`flags`（頂層）**：見 §1.4。
 - **`incomplete`、`incomplete_reasons`（頂層，一律有）**：`incomplete` 為布林；`incomplete_reasons` 為 `[{"repo" 或 "ticket": ..., "reason": ...}]`，排序為全序：repo 項在前、ticket 項在後，同類內依小寫名稱（repo 或 ticket）再依 reason；完全相同的項目去重。單獨跑 `mcq-report table` 一律是 `false` 與 `[]`。#63 驅動會帶入 reasons：有任一項 → `incomplete` 為 `true`。
 - `window` 鍵維持 `{"from", "to"}`。
-- **collect 加的頂層鍵（#80）**：`failed_tickets`（驅動加的，依 (ticket, stage, code) 排序的失敗清單）、`provisional_tickets`（整數，沒有時為 0；只計有 `prov` artifact 且已算出列的單，不進 `incomplete_reasons`，也不單獨讓 `incomplete` 為 `true`）、`notes`（字串清單，排序去重；至少含 `"cross-repo PRs are not counted (search_repos = own repo)"`，有 `no_artifact` 時再加 `"tickets closed before workflow adoption have no artifact"`）。`rows`、`summary`、`flags` 的定義不變；`mcq-report compare` 讀取這些表不需改（有端到端測試）。
+- **collect 加的頂層鍵（#80）**：`failed_tickets`（驅動加的，依 (ticket, stage, code) 排序的失敗清單）、`provisional_tickets`（整數，沒有時為 0；只計有 `prov` artifact 且已算出列的單，不進 `incomplete_reasons`，也不單獨讓 `incomplete` 為 `true`）、`notes`（字串清單，排序去重；至少含 `"cross-repo PRs are not counted (search_repos = own repo)"`，有 `no_artifact` 時再加 `"tickets closed before workflow adoption have no artifact"`；有 artifact 但不在 c/d 母體的單，加 `"N tickets with artifacts were outside the c/d population and skipped"`（N 為數量，沒有就不加）；`--no-missing-check` 加 `"level filter not applied (--no-missing-check)"`，`--offline` 加 `"level filter not applied (--offline)"`）。`rows`、`summary`、`flags` 的定義不變；`mcq-report compare` 讀取這些表不需改（有端到端測試）。
 - collect 的 `incomplete_reasons` 可能出現：repo 層 `list_failed`、`truncated`、`rate_limited`、`quota_unknown`；單層 `no_artifact`、`expired`、`stage:code`（failed）。
 
 ## 程式介面（給 #63）

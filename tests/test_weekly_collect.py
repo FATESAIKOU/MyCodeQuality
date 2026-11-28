@@ -65,11 +65,14 @@ def artifact_row(aid: int, name: str, created: str = CREATED, expired: bool = Fa
 
 
 def artifact_zip(repo: str, n: int, *, sha_override: str | None = None, index_ticket: str | None = None,
-                 index_repo: str | None = None, config: bytes | None = None, extra=(), omit=()) -> bytes:
-    """A well-formed task artifact: index.json plus snapshot, config and an old-version report (its numbers are never read)."""
+                 index_repo: str | None = None, config: bytes | None = None, extra=(), omit=(),
+                 snap_ticket: str | None = None, snapshot: dict | None = None) -> bytes:
+    """A well-formed task artifact: index.json plus snapshot, config and an old-version report (its numbers are never read).
+    snap_ticket / snapshot replace the snapshot's ticket or whole body (for the snapshot-vs-index and shape checks)."""
     ticket = f"{repo}#{n}"
+    snap = snapshot if snapshot is not None else snapshot_for(snap_ticket or ticket)
     members = {
-        "taskquality-snapshot.json": (dump(snapshot_for(ticket)), "taskquality-snapshot"),
+        "taskquality-snapshot.json": (dump(snap), "taskquality-snapshot"),
         "taskquality-config.json": (config if config is not None else dump(_default_config()), "taskquality-config"),
         "taskquality-report.json": (dump({"kind": "taskquality-report", "schema_version": 1, "tool_version": "old-0.0",
                                           "ticket": ticket}), "taskquality-report"),
@@ -417,7 +420,8 @@ def test_c6_no_missing_check_makes_no_issue_call_and_closed_at_is_null(tmp_path)
 
 def test_c7_table_keeps_format_and_adds_top_level_keys_only(tmp_path):
     gh = FakeGh(listing={R1: listed_ok(artifact_row(70, task_name(R1, 1)), artifact_row(71, task_name(R1, 2, state="prov")))},
-                zips={70: artifact_zip(R1, 1), 71: artifact_zip(R1, 2)}, issues={R1: [issue_row(1, CLOSED)]})
+                zips={70: artifact_zip(R1, 1), 71: artifact_zip(R1, 2)},
+                issues={R1: [issue_row(1, CLOSED), issue_row(2, CLOSED)]})  # #2 must be in the c/d population (M3)
     assert collect(tmp_path, gh) == 0
     t = table_of(tmp_path)
     assert t["kind"] == "mcq-weekly-table" and t["schema_version"] == 1
@@ -770,3 +774,222 @@ def test_c1_select_and_run_pacing_arguments_are_validated_exit2_without_gh(tmp_p
         assert main(select_argv, runner=gh) == 2, bad
         assert main(run_argv, runner=gh) == 2, bad
         assert gh.calls == [] and gh.byte_calls == [], bad
+
+
+# --- #80 fix round (REVIEW-collect): tests for the contract points that had no guard -----------------------
+
+def test_a_collect_paces_gh_calls_at_the_default_min_interval(tmp_path):
+    """A: no --min-interval on the command line, so the default (3 s) must space every gh call except rate_limit."""
+    clock = Clock()
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(300, task_name(R1, 1)))}, zips={300: artifact_zip(R1, 1)},
+                issues={R1: [issue_row(1, CLOSED)]})
+    repos_file = write_repo_list(tmp_path)
+    assert main(["collect", "--repos", str(repos_file), "--from", FROM, "--to", TO, "--work", str(tmp_path / "w")],
+                runner=gh, sleeper=clock.sleep, time_func=clock.time) == 0
+    paced = [c for c in gh.calls if c[:3] != ["gh", "api", "rate_limit"]] + gh.byte_calls
+    assert len(paced) == 3  # artifact list, issue list, zip
+    assert clock.sleeps == [3.0, 3.0]
+    assert run_of(tmp_path)["min_interval"] == 3
+
+
+def test_d_snapshot_ticket_must_equal_index_ticket(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(301, task_name(R1, 1)))},
+                zips={301: artifact_zip(R1, 1, snap_ticket=f"{R1}#2")})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
+    assert table_of(tmp_path)["failed_tickets"] == [{"ticket": f"{R1}#1", "stage": "verify", "code": "snapshot_ticket"}]
+    assert table_of(tmp_path)["rows"] == []
+
+
+def test_f_default_zip_caps_are_the_documented_values():
+    assert collect_mod.MAX_ZIP_BYTES == 32 * 2**20
+    assert collect_mod.MAX_MEMBER_BYTES == 16 * 2**20
+    assert collect_mod.MAX_TOTAL_BYTES == 32 * 2**20
+
+
+def _zeros_zip(members: dict[str, int]) -> bytes:
+    """Deflated zip of zero-filled members: big when uncompressed, tiny on disk."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, size in members.items():
+            zf.writestr(name, b"\0" * size)
+    return buf.getvalue()
+
+
+def test_f_member_over_16_mib_is_refused_at_the_real_default_cap(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(302, task_name(R1, 1)))},
+                zips={302: _zeros_zip({"big.bin": 17 * 2**20})})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
+    assert table_of(tmp_path)["failed_tickets"] == [{"ticket": f"{R1}#1", "stage": "download", "code": "zip_too_large"}]
+    assert not (tmp_path / "w" / "artifacts" / "302").exists()
+
+
+def test_f_total_over_32_mib_is_refused_at_the_real_default_cap(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(303, task_name(R1, 1)))},
+                zips={303: _zeros_zip({"a.bin": 12 * 2**20, "b.bin": 12 * 2**20, "c.bin": 12 * 2**20})})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
+    assert table_of(tmp_path)["failed_tickets"] == [{"ticket": f"{R1}#1", "stage": "download", "code": "zip_too_large"}]
+    assert not (tmp_path / "w" / "artifacts" / "303").exists()
+
+
+def test_f_zip_over_its_cap_is_refused_before_it_is_read(tmp_path, monkeypatch):
+    body = artifact_zip(R1, 1)
+    monkeypatch.setattr(collect_mod, "MAX_ZIP_BYTES", len(body) - 1)
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(304, task_name(R1, 1)))}, zips={304: body})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
+    assert table_of(tmp_path)["failed_tickets"] == [{"ticket": f"{R1}#1", "stage": "download", "code": "zip_too_large"}]
+
+
+def test_g_download_checks_quota_before_each_zip(tmp_path):
+    """G: the quota is read once for the repo and once more before the download. Low remaining at the second read
+    must sleep until reset (61 s here), then download."""
+    clock = Clock()
+    script = [(5000, 0), (100, 1_000_060), (5000, 1_000_060)]
+
+    def quota():
+        remaining, reset = script.pop(0) if script else (5000, 1_000_060)
+        return json.dumps({"resources": {"core": {"limit": 5000, "remaining": remaining, "reset": reset}}}), "", 0
+
+    gh = FakeGh(quota=quota, listing={R1: listed_ok(artifact_row(305, task_name(R1, 1)))},
+                zips={305: artifact_zip(R1, 1)}, issues={R1: [issue_row(1, CLOSED)]})
+    assert collect(tmp_path, gh, clock=clock) == 0
+    assert clock.sleeps == [61.0]
+    assert run_of(tmp_path)["quota_checks"] == 3
+    assert run_of(tmp_path)["rate_limit_waits"] == 1
+    assert [r["ticket"] for r in table_of(tmp_path)["rows"]] == [f"{R1}#1"]
+
+
+def test_h_artifact_dated_before_from_is_not_taken(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(306, task_name(R1, 1, day="20261120")))},
+                zips={306: artifact_zip(R1, 1)})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 0
+    assert gh.byte_calls == []
+    assert table_of(tmp_path)["rows"] == []
+
+
+def test_i_rate_limit_on_download_stops_and_marks_what_was_not_reached(tmp_path):
+    """I: a download answered with a rate limit stops collect. The ticket hit and the tickets after it in that repo, and every
+    later repo, are marked rate_limited; nothing else is fetched; the table is still published with exit 3."""
+    gh = FakeGh(
+        listing={R1: listed_ok(artifact_row(307, task_name(R1, 1)), artifact_row(308, task_name(R1, 2))),
+                 R2: listed_ok(artifact_row(309, task_name(R2, 1)))},
+        zips={307: (b"", b"gh: API rate limit exceeded (HTTP 403)", 1), 308: artifact_zip(R1, 2), 309: artifact_zip(R2, 1)},
+        issues={R1: [issue_row(1, CLOSED), issue_row(2, CLOSED)], R2: [issue_row(1, CLOSED)]},
+    )
+    assert collect(tmp_path, gh, repos=(R1, R2)) == 3
+    t, r = table_of(tmp_path), run_of(tmp_path)
+    assert [c[2].split("/")[-2] for c in gh.byte_calls] == ["307"]
+    assert {"ticket": f"{R1}#1", "reason": "rate_limited"} in t["incomplete_reasons"]
+    assert {"ticket": f"{R1}#2", "reason": "rate_limited"} in t["incomplete_reasons"]
+    assert {"repo": R2, "reason": "rate_limited"} in t["incomplete_reasons"]
+    assert t["rows"] == []
+    assert r["rate_limit_stop"] == "rate_limited" and r["exit_code"] == 3
+
+
+def test_j_snapshot_failing_validate_snapshot_is_verify_failure(tmp_path):
+    bad = {**snapshot_for(f"{R1}#1"), "prs": "not-a-list"}
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(310, task_name(R1, 1)))}, zips={310: artifact_zip(R1, 1, snapshot=bad)})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
+    assert table_of(tmp_path)["failed_tickets"] == [{"ticket": f"{R1}#1", "stage": "verify", "code": "snapshot_bad_shape"}]
+
+
+def test_m_bad_cache_is_refetched_online_and_failed_offline(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(311, task_name(R1, 1)))}, zips={311: artifact_zip(R1, 1)})
+    cache = tmp_path / "w" / "artifacts" / "311"
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 0
+    (cache / "taskquality-snapshot.json").write_bytes(b"tampered")
+    gh.byte_calls.clear()
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 0  # online: stale cache is dropped and fetched again
+    assert len(gh.byte_calls) == 1
+    (cache / "taskquality-snapshot.json").write_bytes(b"tampered again")
+    offline = FakeGh()
+    assert collect(tmp_path, offline, extra=["--offline", "--no-missing-check"]) == 3
+    assert table_of(tmp_path, n="003")["failed_tickets"] == [{"ticket": f"{R1}#1", "stage": "verify", "code": "file_sha256"}]
+    assert offline.byte_calls == []
+
+
+def test_o_symlink_inside_cache_directory_is_exit2(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(312, task_name(R1, 1)))}, zips={312: artifact_zip(R1, 1)})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 0
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}", encoding="utf-8")
+    os.chmod(outside, 0o644)
+    os.symlink(outside, tmp_path / "w" / "artifacts" / "312" / "extra.json")
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 2
+    assert stat.S_IMODE(os.stat(outside).st_mode) == 0o644  # the link target was not chmod'ed through the link
+
+
+# --- C-17 round 2 (H1): case-insensitive cost names, deterministic among spellings ----------------------
+
+def test_c17_lowercase_ticket_finds_mixed_case_long_name(tmp_path):
+    costs = tmp_path / "costs"
+    costs.mkdir()
+    path = costs / "Acme__Alpha__1.taskquality-input.json"
+    path.write_text(json.dumps({"kind": "taskquality-input", "schema_version": 1, "ticket": "acme/alpha#1"}), encoding="utf-8")
+    assert find_cost_file(costs, "acme/alpha#1") == path
+    assert find_cost_file(costs, "Acme/Alpha#1") == path
+    assert find_cost_file(costs, "acme/alpha#2") is None
+
+
+def test_c17_mixed_case_long_name_is_loaded_through_collect(tmp_path):
+    costs = tmp_path / "costs"
+    costs.mkdir()
+    (costs / "Acme__Alpha__1.taskquality-input.json").write_text(
+        json.dumps({"kind": "taskquality-input", "schema_version": 1, "ticket": "acme/alpha#1", "usage": []}), encoding="utf-8")
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(313, task_name(R1, 1)))}, zips={313: artifact_zip(R1, 1)},
+                issues={R1: [issue_row(1, CLOSED)]})
+    assert collect(tmp_path, gh, extra=["--costs", str(costs)]) == 0
+    assert table_of(tmp_path)["rows"][0]["usage"] is not None  # loaded, not treated as missing
+
+
+def test_c17_two_long_spellings_and_short_other_case_are_deterministic(tmp_path):
+    costs = tmp_path / "costs"
+    costs.mkdir()
+    body = json.dumps({"kind": "taskquality-input", "schema_version": 1, "ticket": "acme/alpha#1"})
+    (costs / "acme__alpha__1.taskquality-input.json").write_text(body, encoding="utf-8")
+    (costs / "Acme__Alpha__1.taskquality-input.json").write_text(body, encoding="utf-8")
+    assert find_cost_file(costs, "acme/alpha#1") == costs / "Acme__Alpha__1.taskquality-input.json"  # smallest name, either creation order
+    (costs / "Acme__Alpha__1.json").write_text(body, encoding="utf-8")
+    assert find_cost_file(costs, "acme/alpha#1") == costs / "Acme__Alpha__1.json"  # other-case short name beats any long name
+
+
+# --- M1 / M3: lowercase keys inside collect; the population is the c/d closed tickets with artifacts ----
+
+@pytest.mark.parametrize("repo_spelling, snapshot_spelling", [("acme/alpha", "Acme/Alpha"), ("Acme/Alpha", "acme/alpha")])
+def test_m1_provisional_closed_at_and_cost_survive_repo_and_snapshot_case_differences(tmp_path, repo_spelling, snapshot_spelling):
+    """M1: repos.json and the artifact/snapshot may differ in case in either direction; the keys inside collect are lowercase,
+    and the row keeps the snapshot's spelling."""
+    costs = tmp_path / "costs"
+    costs.mkdir()
+    (costs / "Acme__Alpha__1.taskquality-input.json").write_text(
+        json.dumps({"kind": "taskquality-input", "schema_version": 1, "ticket": f"{snapshot_spelling}#1", "usage": []}),
+        encoding="utf-8")
+    gh = FakeGh(listing={repo_spelling: listed_ok(artifact_row(314, task_name(repo_spelling, 1, state="prov")))},
+                zips={314: artifact_zip(snapshot_spelling, 1)}, issues={repo_spelling: [issue_row(1, CLOSED)]})
+    assert collect(tmp_path, gh, repos=(repo_spelling,), extra=["--costs", str(costs)]) == 0
+    t = table_of(tmp_path)
+    assert t["provisional_tickets"] == 1
+    assert t["rows"][0]["ticket"] == f"{snapshot_spelling}#1"
+    assert t["rows"][0]["closed_at"] == CLOSED
+    assert t["rows"][0]["usage"] is not None
+
+
+def test_m3_artifact_outside_c_d_population_is_skipped_and_noted(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(320, task_name(R1, 1)), artifact_row(321, task_name(R1, 2)))},
+                zips={320: artifact_zip(R1, 1), 321: artifact_zip(R1, 2)},
+                issues={R1: [issue_row(1, CLOSED), issue_row(2, CLOSED, ("bug",))]})  # #2 has no level label
+    assert collect(tmp_path, gh) == 0
+    t = table_of(tmp_path)
+    assert [r["ticket"] for r in t["rows"]] == [f"{R1}#1"]
+    assert [c[2].split("/")[-2] for c in gh.byte_calls] == ["320"]  # #2 is not downloaded either
+    assert "1 tickets with artifacts were outside the c/d population and skipped" in t["notes"]
+    assert t["incomplete_reasons"] == []
+
+
+def test_m3_no_missing_check_takes_every_artifact_and_notes_the_level_filter_is_off(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(322, task_name(R1, 1)))}, zips={322: artifact_zip(R1, 1)},
+                issues={R1: [issue_row(1, CLOSED, ("bug",))]})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 0
+    t = table_of(tmp_path)
+    assert [r["ticket"] for r in t["rows"]] == [f"{R1}#1"]
+    assert "level filter not applied (--no-missing-check)" in t["notes"]
+    assert not any(c[:3] == ["gh", "issue", "list"] for c in gh.calls)

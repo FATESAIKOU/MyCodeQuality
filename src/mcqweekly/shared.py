@@ -61,14 +61,15 @@ def snapshot_name(ticket: str) -> str:
 
 
 def cost_file_candidates(ticket: str) -> tuple[str, str]:
-    """C-17: the two accepted cost file names for one ticket, in priority order.
+    """C-17: the two lowercase names a ticket's cost file may carry, short first.
 
-    `<owner>__<repo>__<n>.json` (lowercase, short) first; then MCC's `<owner>__<repo>__<N>.taskquality-input.json`
-    with owner and repo in their original case. Anything outside [A-Za-z0-9._-] is refused, so no path can be built."""
+    `<owner>__<repo>__<n>.json` and MCC's `<owner>__<repo>__<N>.taskquality-input.json`. Both are compared to the directory
+    listing case-insensitively (see find_cost_file), so the names are built lowercase. Anything outside [A-Za-z0-9._-] is
+    refused, so no path can be built."""
     owner_repo, num = parse_pr_id(ticket, "bad_cost_name")
     owner, repo = owner_repo.split("/", 1)
-    short = f"{owner}__{repo}__{num}".lower() + ".json"
-    long = f"{owner}__{repo}__{num}.taskquality-input.json"
+    stem = f"{owner}__{repo}__{num}".lower()
+    short, long = stem + ".json", stem + ".taskquality-input.json"
     for name in (short, long):
         if not SAFE_NAME_RE.fullmatch(name):
             raise ToolError("bad_cost_name", f"cost file name for {ticket!r} has characters outside [A-Za-z0-9._-]")
@@ -76,12 +77,20 @@ def cost_file_candidates(ticket: str) -> tuple[str, str]:
 
 
 def find_cost_file(costs: Path, ticket: str) -> Path | None:
-    """C-17 lookup shared by select/run/collect. Both names present → the short lowercase one wins; neither → None."""
+    """C-17 lookup shared by select/run/collect. Names are matched case-insensitively against the directory listing.
+
+    Priority: the exact lowercase short name; then the other spellings of the short name; then the long name. Within one
+    group the smallest name (by sort order) wins, so the answer does not depend on directory order. None when absent."""
     short, long = cost_file_candidates(ticket)
-    for name in (short, long):
-        path = costs / name
-        if os.path.lexists(path):
-            return path
+    if not costs.is_dir():
+        return None
+    names = sorted(entry.name for entry in os.scandir(costs))
+    if short in names:
+        return costs / short
+    for wanted in (short, long):
+        hits = [name for name in names if name.lower() == wanted]
+        if hits:
+            return costs / hits[0]
     return None
 
 

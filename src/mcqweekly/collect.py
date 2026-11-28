@@ -50,6 +50,8 @@ MAX_MEMBER_BYTES = 16 * 2**20
 MAX_TOTAL_BYTES = 32 * 2**20
 NOTE_CROSS_REPO = "cross-repo PRs are not counted (search_repos = own repo)"
 NOTE_NO_ARTIFACT = "tickets closed before workflow adoption have no artifact"
+NOTE_NO_LEVEL_NO_CHECK = "level filter not applied (--no-missing-check)"
+NOTE_NO_LEVEL_OFFLINE = "level filter not applied (--offline)"
 LIST_ARGV = ["gh", "api", "--paginate", "repos/{repo}/actions/artifacts?per_page=100"]
 
 
@@ -333,8 +335,9 @@ class Collector:
         self.failed: list[dict] = []
         self.ticket_reasons: list[dict] = []
         self.repo_reasons: list[dict] = []
-        self.closed_at: dict[str, str] = {}
-        self.provisional: set[str] = set()
+        self.closed_at: dict[str, str] = {}  # keyed by lowercase ticket (M1)
+        self.provisional: set[str] = set()  # lowercase tickets (M1)
+        self.outside = 0  # artifacts whose ticket is outside the c/d population (M3)
         self.listed: dict[str, dict] = {}  # lowercase repo -> {"repo", "artifacts"} for successful listings only
         self.downloads = 0
         self.cache_hits = 0
@@ -387,52 +390,71 @@ class Collector:
         if items is None:
             self.repo_reasons.append({"repo": repo, "reason": failure})
             return
+        population = self.load_population(repo) if self.missing_check else None
+        if self.missing_check and population is None:
+            return  # M3: without the closed-ticket list this repo's population is unknown, so none of its artifacts are taken
         chosen, expired = choose_artifacts(repo, items, self.lo, self.hi)
+        if population is not None:
+            self.outside += len((set(chosen) | expired) - set(population))
+            chosen = {n: c for n, c in chosen.items() if n in population}
+            expired = {n for n in expired if n in population}
         for number in sorted(expired):
             self.ticket_reasons.append({"ticket": f"{repo}#{number}", "reason": "expired"})
-        for number in sorted(chosen):
-            state, item = chosen[number]
-            ticket = f"{repo}#{number}"
-            self.artifact_count += 1
-            if state == "prov":
-                self.provisional.add(ticket)
+        todo = sorted(chosen)
+        for index, number in enumerate(todo):
             try:
-                snapshot, config = self.obtain(repo, item, number)
-            except ArtifactFail as e:
-                self.failed.append(failed_record(ticket, e.stage, e.code))
-                continue
-            input_data = None
-            if self.costs is not None:
-                try:
-                    input_data = load_cost_input(self.costs, ticket)
-                except TOOL_ERRORS as e:
-                    self.failed.append(failed_record(ticket, "cost_input", e.code))
-                    continue
-            try:
-                report = score_ticket(snapshot, input_data, config)
-            except TOOL_ERRORS as e:
-                self.failed.append(failed_record(ticket, "score", e.code))
-                continue
-            self.reports.append((snapshot_name(ticket), report))
-            self.prs += len(snapshot["prs"])
-        if self.missing_check:
-            self.check_missing(repo, set(chosen), expired)
+                self.take(repo, number, *chosen[number])
+            except (RateLimitStop, QuotaStop) as e:
+                for rest in todo[index:]:  # C-8: tickets not reached are marked, not dropped
+                    self.ticket_reasons.append({"ticket": f"{repo}#{rest}", "reason": e.code})
+                raise
+        if population is not None:
+            for number in sorted(population):
+                if number not in chosen and number not in expired:
+                    self.ticket_reasons.append({"ticket": f"{repo}#{number}", "reason": "no_artifact"})
 
-    def check_missing(self, repo: str, chosen: set, expired: set) -> None:
-        """C-6: the same closed-ticket rule as select (grace day, exact closedAt in [from, to)). No artifact → no_artifact.
-        A ticket whose artifacts are all expired is already recorded as expired and is not repeated as no_artifact."""
+    def take(self, repo: str, number: int, state: str, item: dict) -> None:
+        """One chosen artifact becomes a report row or a failed(stage, code) record. Rate-limit and quota stops propagate."""
+        ticket = f"{repo}#{number}"
+        self.artifact_count += 1
+        if state == "prov":
+            self.provisional.add(ticket.lower())
+        try:
+            snapshot, config = self.obtain(repo, item, number)
+        except ArtifactFail as e:
+            self.failed.append(failed_record(ticket, e.stage, e.code))
+            return
+        input_data = None
+        if self.costs is not None:
+            try:
+                input_data = load_cost_input(self.costs, snapshot["ticket"])  # M1: the snapshot's spelling, as the row has
+            except TOOL_ERRORS as e:
+                self.failed.append(failed_record(ticket, "cost_input", e.code))
+                return
+        try:
+            report = score_ticket(snapshot, input_data, config)
+        except TOOL_ERRORS as e:
+            self.failed.append(failed_record(ticket, "score", e.code))
+            return
+        self.reports.append((snapshot_name(ticket), report))
+        self.prs += len(snapshot["prs"])
+
+    def load_population(self, repo: str) -> dict[int, str] | None:
+        """C-6 / M3: the closed tickets that pass select's rule (COMPLETED, level c/d, closedAt in [from, to)) as {number: closed_at}.
+        None when the list failed or was truncated (the reason is recorded): the population is then unknown, so it is not guessed."""
         rows, failure = list_repo(repo, self.lo, self.hi, self.counting, self.sleeper, self.time_func, retry=False)
         if failure is not None:
             self.repo_reasons.append({"repo": repo, "reason": "list_failed"})
-            return
+            return None
         if len(rows) >= LIST_LIMIT:
             self.repo_reasons.append({"repo": repo, "reason": "truncated"})
+            return None
+        population = {}
         for t in eligible_tickets(repo, rows, self.lo, self.hi):
-            self.closed_at[t["ticket"]] = t["closed_at"]
             number = int(t["ticket"].rsplit("#", 1)[1])
-            if number in chosen or number in expired:
-                continue
-            self.ticket_reasons.append({"ticket": t["ticket"], "reason": "no_artifact"})
+            population[number] = t["closed_at"]
+            self.closed_at[t["ticket"].lower()] = t["closed_at"]  # M1: lowercase key, looked up by the row's ticket
+        return population
 
 
 def run_collect(
@@ -543,17 +565,24 @@ def _publish_collect(collector, repos, lo, hi, work_dir, runs, table_api, pacer,
     ]
     failed = sorted(collector.failed, key=lambda f: (f["ticket"], f["stage"], f["code"]))
     try:
+        closed = {r["ticket"]: collector.closed_at.get(r["ticket"].lower()) for _name, r in collector.reports}
         table = table_api.build_table(
             [report for _name, report in collector.reports],
             {"from": utc(lo), "to": utc(hi)},
-            closed_at=collector.closed_at,
+            closed_at=closed,
             incomplete_reasons=reasons,
         )
         table["failed_tickets"] = failed
-        table["provisional_tickets"] = sum(1 for _name, r in collector.reports if r["ticket"] in collector.provisional)
+        table["provisional_tickets"] = sum(1 for _name, r in collector.reports if r["ticket"].lower() in collector.provisional)
         notes = {NOTE_CROSS_REPO}
         if any(r["reason"] == "no_artifact" for r in collector.ticket_reasons):
             notes.add(NOTE_NO_ARTIFACT)
+        if collector.outside:
+            notes.add(f"{collector.outside} tickets with artifacts were outside the c/d population and skipped")
+        if offline:
+            notes.add(NOTE_NO_LEVEL_OFFLINE)
+        elif not missing_check:
+            notes.add(NOTE_NO_LEVEL_NO_CHECK)
         table["notes"] = sorted(notes)
         md = table_api.render_md(table)
     except Exception as e:
