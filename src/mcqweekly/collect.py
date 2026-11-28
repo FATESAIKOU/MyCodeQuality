@@ -22,7 +22,7 @@ from pathlib import Path
 from mcqreport.common import ToolError, parse_utc, read_json_bytes, read_json_file
 from mcqreport.names import repo_slug
 from taskquality.fetch import default_runner, invoke_runner
-from taskquality.formats import parse_pr_id, validate_config, validate_snapshot
+from taskquality.formats import CONFIG_SCHEMA_VERSIONS, parse_pr_id, validate_config, validate_snapshot
 from taskquality.score import score_ticket
 from mcqweekly import __version__ as TOOL_VERSION
 from mcqweekly._table import load_table_api
@@ -67,6 +67,13 @@ class ArtifactFail(Exception):
 
 def utc(value: datetime.datetime) -> str:
     return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def kind_accepts(kind: str, value) -> bool:
+    """index.json files[] schema_version per kind (M1). Strict: bool is not an int. Config takes what taskquality reads;
+    snapshot, report and any unknown kind accept only 1."""
+    versions = CONFIG_SCHEMA_VERSIONS if kind == "taskquality-config" else (1,)
+    return type(value) is int and value in versions
 
 
 def check_window(lo: datetime.datetime, hi: datetime.datetime) -> None:
@@ -289,7 +296,7 @@ def verify_artifact(path: Path, repo: str, number: int) -> tuple[dict, dict]:
         name, kind = entry["name"], entry.get("kind")
         if not SAFE_FILE_RE.fullmatch(name) or name in listed or name == INDEX_NAME:
             raise ArtifactFail("verify", "files_bad_name")
-        if not isinstance(kind, str) or not is_v1(entry.get("schema_version")) or not isinstance(entry.get("sha256"), str):
+        if not isinstance(kind, str) or not kind_accepts(kind, entry.get("schema_version")) or not isinstance(entry.get("sha256"), str):
             raise ArtifactFail("verify", "files_bad_shape")
         listed.add(name)
         if kind in by_kind:
@@ -321,13 +328,16 @@ def verify_artifact(path: Path, repo: str, number: int) -> tuple[dict, dict]:
     except TOOL_ERRORS as e:
         raise ArtifactFail("verify", e.code) from None
 
-    config = _load_member(path, by_kind["taskquality-config"]["name"])
+    config_entry = by_kind["taskquality-config"]
+    config = _load_member(path, config_entry["name"])
     try:
         validate_config(config)
     except TOOL_ERRORS as e:
         raise ArtifactFail("verify", e.code) from None
     except (KeyError, TypeError, ValueError, IndexError, re.error):
         raise ArtifactFail("verify", "config_invalid") from None
+    if type(config["schema_version"]) is not int or config["schema_version"] != config_entry["schema_version"]:
+        raise ArtifactFail("verify", "config_schema_mismatch")
     return snapshot, config
 
 

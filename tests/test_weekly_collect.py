@@ -20,7 +20,7 @@ from mcqreport.common import ToolError
 from mcqreport.compare import compare_tables
 from mcqreport.names import repo_slug
 from mcqweekly.cli import main
-from mcqweekly.pacing import Pacer
+from mcqweekly.pacing import Pacer, RateLimitStop, is_rate_limited
 from mcqweekly.shared import find_cost_file
 from taskquality.fetch import fetch_snapshot
 from weekly_helpers import FROM, GRAPHQL_EMPTY, TO, issue_row, write_repos
@@ -66,9 +66,11 @@ def artifact_row(aid: int, name: str, created: str = CREATED, expired: bool = Fa
 
 def artifact_zip(repo: str, n: int, *, sha_override: str | None = None, index_ticket: str | None = None,
                  index_repo: str | None = None, config: bytes | None = None, extra=(), omit=(),
-                 snap_ticket: str | None = None, snapshot: dict | None = None) -> bytes:
+                 snap_ticket: str | None = None, snapshot: dict | None = None,
+                 index_schema: dict | None = None) -> bytes:
     """A well-formed task artifact: index.json plus snapshot, config and an old-version report (its numbers are never read).
-    snap_ticket / snapshot replace the snapshot's ticket or whole body (for the snapshot-vs-index and shape checks)."""
+    snap_ticket / snapshot replace the snapshot's ticket or whole body (for the snapshot-vs-index and shape checks).
+    index_schema sets the files[] schema_version per kind (default 1)."""
     ticket = f"{repo}#{n}"
     snap = snapshot if snapshot is not None else snapshot_for(snap_ticket or ticket)
     members = {
@@ -82,7 +84,7 @@ def artifact_zip(repo: str, n: int, *, sha_override: str | None = None, index_ti
         if name in omit:
             continue
         digest = sha_override if (sha_override and name == "taskquality-snapshot.json") else hashlib.sha256(body).hexdigest()
-        files.append({"kind": kind, "name": name, "schema_version": 1, "sha256": digest})
+        files.append({"kind": kind, "name": name, "schema_version": (index_schema or {}).get(kind, 1), "sha256": digest})
     index = {"kind": "mcq-report-index", "schema_version": 1, "report": "task", "repo": index_repo or repo,
              "ticket": index_ticket or ticket, "rev": None, "target": None, "search_repos": [repo], "files": files}
     out = {name: body for name, (body, _kind) in members.items() if name not in omit}
@@ -519,6 +521,43 @@ def test_c8_quota_unreadable_stops_as_quota_unknown_not_a_guess(tmp_path):
     assert table_of(tmp_path)["incomplete_reasons"] == [{"repo": R1, "reason": "quota_unknown"}]
 
 
+# --- L1: a successful binary body is never decoded; a failure with a rate-limit stderr still stops -------------
+
+class WatchedBytes(bytes):
+    """Bytes that record every decode() call, so a test can see whether the rate-limit check decoded a body."""
+    decoded: list = []
+
+    def decode(self, *args, **kwargs):
+        WatchedBytes.decoded.append(len(self))
+        return super().decode(*args, **kwargs)
+
+
+def test_l1_successful_zip_body_with_non_utf8_bytes_is_never_decoded(tmp_path):
+    WatchedBytes.decoded = []
+    body = WatchedBytes(b"PK\x03\x04" + b"\xff\xfe\x80" * 4096)
+    clock = Clock()
+    pacer = Pacer(None, lambda argv: (body, b"", 0), min_interval=0, min_remaining=0, time_func=clock.time,
+                  sleeper=clock.sleep, stop_on_rate_limit=True)
+    out, _err, code = pacer.run_bytes(["gh", "api", "repos/acme/alpha/actions/artifacts/1/zip"])
+    assert code == 0 and out is body
+    assert WatchedBytes.decoded == []
+
+
+def test_l1_small_success_json_error_body_is_still_checked(tmp_path):
+    WatchedBytes.decoded = []
+    body = WatchedBytes(b'{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}')
+    assert is_rate_limited(body, b"", 0) is True
+    assert WatchedBytes.decoded  # the HTTP/ or small-JSON candidate is decoded and matched
+
+
+def test_l1_nonzero_with_rate_limit_stderr_still_stops_the_binary_path(tmp_path):
+    clock = Clock()
+    pacer = Pacer(None, lambda argv: (b"", b"gh: API rate limit exceeded (HTTP 403)", 1), min_interval=0, min_remaining=0,
+                  time_func=clock.time, sleeper=clock.sleep, stop_on_rate_limit=True)
+    with pytest.raises(RateLimitStop):
+        pacer.run_bytes(["gh", "api", "repos/acme/alpha/actions/artifacts/1/zip"])
+
+
 # --- C-9: determinism and atomic publish ------------------------------------------------------------------
 
 def test_c9_repo_order_listing_order_and_tie_do_not_change_products(tmp_path):
@@ -704,6 +743,50 @@ def test_extra6_missing_config_entry_in_files_is_verify_failure(tmp_path):
                 zips={192: artifact_zip(R1, 1, omit=("taskquality-config.json",))})
     assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
     assert table_of(tmp_path)["failed_tickets"][0]["stage"] == "verify"
+
+
+# --- M1: schema_version per kind in index.json files[] (config takes 1 and 2; snapshot and report only 1) -------
+
+def v2_config() -> dict:
+    """A config v2 as docs/periodic.md describes it: a started label and no PR CI."""
+    return dict(_default_config(), schema_version=2, started_label="in-progress", ci_required=False)
+
+
+def test_m1_config_v2_index_and_file_pass_collect_and_publish(tmp_path):
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(400, task_name(R1, 1)))},
+                zips={400: artifact_zip(R1, 1, config=dump(v2_config()), index_schema={"taskquality-config": 2})},
+                issues={R1: [issue_row(1, CLOSED)]})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 0
+    t = table_of(tmp_path)
+    assert t["failed_tickets"] == []
+    assert [r["ticket"] for r in t["rows"]] == [f"{R1}#1"]
+
+
+@pytest.mark.parametrize("index_version, code", [(3, "files_bad_shape"), (1, "config_bad_shape")])
+def test_m1_config_schema_3_is_verify_failure(tmp_path, index_version, code):
+    cfg = dump(dict(_default_config(), schema_version=3))
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(401, task_name(R1, 1)))},
+                zips={401: artifact_zip(R1, 1, config=cfg, index_schema={"taskquality-config": index_version})})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
+    assert table_of(tmp_path)["failed_tickets"] == [{"ticket": f"{R1}#1", "stage": "verify", "code": code}]
+
+
+@pytest.mark.parametrize("index_version, code", [(2, "files_bad_shape"), (1, "snapshot_kind")])
+def test_m1_snapshot_schema_2_is_verify_failure(tmp_path, index_version, code):
+    snap = dict(snapshot_for(f"{R1}#1"), schema_version=2)
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(402, task_name(R1, 1)))},
+                zips={402: artifact_zip(R1, 1, snapshot=snap, index_schema={"taskquality-snapshot": index_version})})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
+    assert table_of(tmp_path)["failed_tickets"] == [{"ticket": f"{R1}#1", "stage": "verify", "code": code}]
+
+
+@pytest.mark.parametrize("index_version, file_version", [(1, 2), (2, 1)])
+def test_m1_config_file_schema_must_match_index_entry(tmp_path, index_version, file_version):
+    cfg = dump(dict(_default_config(), schema_version=file_version))
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(403, task_name(R1, 1)))},
+                zips={403: artifact_zip(R1, 1, config=cfg, index_schema={"taskquality-config": index_version})})
+    assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
+    assert table_of(tmp_path)["failed_tickets"] == [{"ticket": f"{R1}#1", "stage": "verify", "code": "config_schema_mismatch"}]
 
 
 def test_extra7_repo_500_and_1000_row_truncation_are_isolated(tmp_path):

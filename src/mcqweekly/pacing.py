@@ -23,6 +23,7 @@ from mcqweekly.errors import TOOL_ERRORS
 
 RATE_LIMIT_ARGV = ["gh", "api", "rate_limit"]
 MAX_QUOTA_PAUSES = 3
+PROBE_BYTES = 1024
 
 
 class _StopError(TQToolError, ToolError):
@@ -60,8 +61,18 @@ def default_bytes_runner(argv: list[str]) -> tuple[bytes, bytes, int]:
         raise ToolError("gh_failed", f"failed to execute gh: {e}") from e
 
 
+def _may_answer_rate_limit(stdout: bytes) -> bool:
+    """On success only an HTTP/ dump or a small JSON body can carry a rate-limit answer. Only the first KiB is looked at."""
+    head = stdout[:PROBE_BYTES].lstrip()
+    if head.startswith(b"HTTP/"):
+        return True
+    return head.startswith(b"{") and len(stdout) <= PROBE_BYTES
+
+
 def is_rate_limited(stdout, stderr, code: int) -> bool:
-    """Same rule as taskquality's execute_with_retry, plus the GraphQL check. Bytes are decoded only for matching."""
+    """Same rule as taskquality's execute_with_retry, plus the GraphQL check. A successful binary body is never decoded."""
+    if code == 0 and isinstance(stdout, bytes) and not _may_answer_rate_limit(stdout):
+        return False
     out = stdout.decode("utf-8", "replace") if isinstance(stdout, bytes) else str(stdout)
     err = stderr.decode("utf-8", "replace") if isinstance(stderr, bytes) else str(stderr)
     limited, _retry_after, _reset = check_rate_limit(out, err, code)
