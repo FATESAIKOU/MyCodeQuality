@@ -13,11 +13,18 @@ def issue_row(number, closed, labels=("層級:c",), reason="COMPLETED"):
     return {"number": number, "labels": [{"name": name} for name in labels], "closedAt": closed, "stateReason": reason}
 
 
+QUOTA_PLENTY = (json.dumps({"resources": {"core": {"limit": 5000, "remaining": 5000, "reset": 0}}}), "", 0)
+
+
 def list_runner(by_repo):
-    """Fake `gh issue list`: by_repo maps repo -> list of rows (JSON) or a (stdout, stderr, code) tuple."""
+    """Fake `gh issue list`: by_repo maps repo -> list of rows (JSON) or a (stdout, stderr, code) tuple.
+
+    `gh api rate_limit` (the #80 budget check) answers a fixed, plentiful quota and is not recorded in calls."""
     calls = []
 
     def runner(argv):
+        if argv[:3] == ["gh", "api", "rate_limit"]:
+            return QUOTA_PLENTY
         calls.append(argv)
         assert argv[:3] == ["gh", "issue", "list"], argv
         repo = argv[argv.index("-R") + 1]

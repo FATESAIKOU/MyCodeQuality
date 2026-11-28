@@ -1,7 +1,6 @@
 """`run`: per-ticket snapshot reuse/fetch, cost input, score, then publish one run directory via out.json."""
 
 import os
-import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -10,58 +9,32 @@ from typing import Any
 from mcqreport.common import ToolError, parse_utc, read_json_file
 from taskquality.conventions import DEFAULT_CONFIG
 from taskquality.fetch import default_runner, fetch_snapshot
-from taskquality.formats import parse_pr_id, read_json_file as tq_read_json_file, validate_input, validate_snapshot
+from taskquality.formats import parse_pr_id, read_json_file as tq_read_json_file, validate_snapshot
 from taskquality.score import score_ticket
 from mcqweekly import __version__ as TOOL_VERSION
 from mcqweekly.errors import TOOL_ERRORS
 from mcqweekly.fsio import ensure_private_dir, fsync_dir, private_existing_file, render, replace_atomically, write_new_file
+from mcqweekly.pacing import Pacer
 from mcqweekly.repos import check_repo, is_v1
 from mcqweekly.safety import private_location
 from mcqweekly.select import RULES
+from mcqweekly.shared import (  # noqa: F401  (re-exported: run.py has always been the import point for these)
+    DEFAULT_MIN_INTERVAL,
+    DEFAULT_MIN_REMAINING,
+    Counting,
+    CountSleep,
+    failed_record,
+    incomplete_reasons,
+    load_cost_input,
+    next_run_dir,
+    snapshot_name,
+    ticket_key,
+)
 
 EXIT_OK = 0
 EXIT_INCOMPLETE = 3
 REPO_STATUSES = {"ok", "list_failed", "truncated"}
 LEVELS = {"c", "d"}
-
-
-class Counting:
-    """Wraps the gh runner: counts every gh invocation (`gh_calls`) and every `gh api` invocation (`gh_api_calls`).
-
-    A `gh api` invocation is not a page count: taskquality's fetch uses `--paginate` for comments, reviews, commits and runs,
-    so one call can fetch many pages and the wrapper cannot see them. run.json therefore records api_pages as null."""
-
-    def __init__(self, inner: Callable[[list[str]], Any]):
-        self.inner = inner
-        self.gh_calls = 0
-        self.gh_api_calls = 0
-
-    def __call__(self, argv: list[str]):
-        self.gh_calls += 1
-        if argv[:2] == ["gh", "api"]:
-            self.gh_api_calls += 1
-        return self.inner(argv)
-
-
-class CountSleep:
-    def __init__(self, inner: Callable[[float], None]):
-        self.inner = inner
-        self.waits = 0
-
-    def __call__(self, seconds: float) -> None:
-        self.waits += 1
-        self.inner(seconds)
-
-
-def ticket_key(ticket: str) -> tuple[str, int]:
-    owner_repo, num = parse_pr_id(ticket, "bad_population")
-    return owner_repo.lower(), num
-
-
-def snapshot_name(ticket: str) -> str:
-    owner_repo, num = parse_pr_id(ticket, "bad_population")
-    owner, repo = owner_repo.split("/", 1)
-    return f"{owner}__{repo}__{num}".lower()
 
 
 def load_population(path: str) -> dict:
@@ -127,51 +100,6 @@ def load_valid_snapshot(path: Path, ticket: str) -> dict | None:
     return snap
 
 
-def load_cost_input(costs: Path, name: str, ticket: str) -> dict | None:
-    path = costs / f"{name}.json"
-    if os.path.islink(path):
-        target = os.path.realpath(path)
-        if os.path.commonpath([target, str(costs)]) != str(costs):
-            raise ToolError("unsafe_path", "cost file links outside the costs directory")
-    if not os.path.lexists(path):
-        return None
-    data = tq_read_json_file(str(path), "input")
-    validate_input(data, ticket)
-    return data
-
-
-def incomplete_reasons(population: dict, failed: list[dict]) -> list[dict]:
-    """Repo-level then ticket-level reasons, one total order: (kind, lowercase name, reason); identical items collapse."""
-    found = set()
-    for row in population["repos"]:
-        if row["status"] != "ok":
-            found.add((0, row["repo"].lower(), row["repo"], row["status"]))
-    for f in failed:
-        found.add((1, f["ticket"].lower(), f["ticket"], f"{f['stage']}:{f['code']}"))
-    out = []
-    for _kind, _low, name, reason in sorted(found):
-        if _kind == 0:
-            out.append({"repo": name, "reason": reason})
-        else:
-            out.append({"ticket": name, "reason": reason})
-    return out
-
-
-def failed_record(ticket: str, stage: str, code: str) -> dict:
-    return {"ticket": ticket, "stage": stage, "code": code}
-
-
-def next_run_dir(runs: Path) -> Path:
-    numbers = [int(p.name) for p in runs.iterdir() if p.is_dir() and re.fullmatch(r"[0-9]+", p.name)]
-    path = runs / f"{max(numbers, default=0) + 1:03d}"
-    try:
-        path.mkdir(mode=0o700)
-        os.chmod(path, 0o700)
-    except OSError as e:
-        raise ToolError("write_failed", f"cannot create run directory: {e.strerror}") from None
-    return path
-
-
 def run_weekly(
     population_path: str,
     work: str,
@@ -182,6 +110,8 @@ def run_weekly(
     runner: Callable[[list[str]], Any] | None = None,
     sleeper: Callable[[float], None] | None = None,
     time_func: Callable[[], float] | None = None,
+    min_interval: float = DEFAULT_MIN_INTERVAL,
+    min_remaining: int = DEFAULT_MIN_REMAINING,
 ) -> int:
     """Run the weekly table. Returns 0 (complete) or 3 (failed tickets or incomplete population). Raises ToolError for exit 2."""
     if refetch and offline:
@@ -195,9 +125,12 @@ def run_weekly(
     snapshots = ensure_private_dir(work_dir / "snapshots")
     runs = ensure_private_dir(work_dir / "runs")
 
-    counting = Counting(runner if runner is not None else default_runner)
-    sleep_count = CountSleep(sleeper if sleeper is not None else time.sleep)
+    actual_sleeper = sleeper if sleeper is not None else time.sleep
     actual_time = time_func if time_func is not None else time.time
+    pacer = Pacer(runner if runner is not None else default_runner, None, min_interval=min_interval,
+                  min_remaining=min_remaining, time_func=actual_time, sleeper=actual_sleeper)
+    counting = Counting(pacer)
+    sleep_count = CountSleep(actual_sleeper)
     search_repos = [row["repo"] for row in population["repos"]]
 
     reports: list[tuple[str, dict]] = []
@@ -224,6 +157,7 @@ def run_weekly(
                 failed.append(failed_record(ticket, "fetch", "offline_missing"))
                 continue
             try:
+                pacer.ensure_quota()  # #80 追加 2: a live fetch is preceded by the budget check; reuse makes no gh call
                 snapshot = fetch_snapshot(
                     ticket, out_path=snap_path, search_repos=search_repos,
                     runner=counting, sleeper=sleep_count, time_func=actual_time,
@@ -237,7 +171,7 @@ def run_weekly(
         input_data = None
         if costs_dir is not None:
             try:
-                input_data = load_cost_input(costs_dir, name, ticket)
+                input_data = load_cost_input(costs_dir, ticket)
             except TOOL_ERRORS as e:
                 failed.append(failed_record(ticket, "cost_input", e.code))
                 continue
@@ -286,7 +220,10 @@ def run_weekly(
         "gh_calls": counting.gh_calls,
         "api_pages": None,  # unknown: fetch uses gh api --paginate (see gh_api_calls)
         "gh_api_calls": counting.gh_api_calls,
-        "rate_limit_waits": sleep_count.waits,
+        "rate_limit_waits": sleep_count.waits + pacer.quota_pauses,
+        "quota_checks": pacer.quota_checks,
+        "min_interval": min_interval,
+        "min_remaining": min_remaining,
         "exit_code": exit_code,
     }
 
@@ -294,8 +231,10 @@ def run_weekly(
     return exit_code
 
 
-def publish(work_dir: Path, runs: Path, population: dict, reports, table: dict, md: str, run: dict) -> None:
-    """Write everything into a fresh runs/<n>/ (fsync each file, then the directory), then switch out.json atomically."""
+def publish(work_dir: Path, runs: Path, population: dict | None, reports, table: dict, md: str, run: dict) -> None:
+    """Write everything into a fresh runs/<n>/ (fsync each file, then the directory), then switch out.json atomically.
+
+    population None (collect has no frozen population) means population.json is not written."""
     try:
         run_dir = next_run_dir(runs)
         reports_dir = run_dir / "reports"
@@ -304,7 +243,8 @@ def publish(work_dir: Path, runs: Path, population: dict, reports, table: dict, 
         for name, report in reports:
             write_new_file(reports_dir / f"{name}.json", render(report))
         fsync_dir(reports_dir)
-        write_new_file(run_dir / "population.json", render(population))
+        if population is not None:
+            write_new_file(run_dir / "population.json", render(population))
         write_new_file(run_dir / "table.json", render(table))
         write_new_file(run_dir / "table.md", md)
         write_new_file(run_dir / "run.json", render(run))
