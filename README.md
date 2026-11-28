@@ -31,6 +31,10 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### 0.7.1
+
+- Collect reliability fixes only (no interface change): a population lookup that hits a rate limit never leaves that repo's artifact list in the manifest (now covered by tests); the manifest is replaced only after the table was published, so a failed publish leaves it unchanged; call spacing is measured on a monotonic clock.
+
 #### 0.7.0
 
 - `mcq-weekly collect` fetches each repo's existing task-quality artifacts, re-scores them offline with the current tool version, and takes optional cost inputs. It replaces central per-ticket fetching as the default path; `select` / `run` stay as a fallback for historical backfill and missing artifacts.
