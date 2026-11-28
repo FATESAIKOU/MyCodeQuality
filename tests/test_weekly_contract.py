@@ -44,7 +44,7 @@ def test_max_tickets_bounds_exit_2(tmp_path, n):
 
 def test_bad_as_of_and_out_inside_repo_exit_2(tmp_path):
     repos = write_repos(tmp_path / "r.json", ["a/b"])
-    base = ["select", "--repos", str(repos), "--from", FROM, "--to", TO]
+    base = ["select", "--repos", str(repos), "--from", FROM, "--to", TO, "--min-interval", "0"]
     assert main(base + ["--as-of", "yesterday", "--out", str(tmp_path / "o.json")], runner=list_runner({"a/b": []})) == 2
 
     repo = tmp_path / "repo"

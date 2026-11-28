@@ -1,20 +1,26 @@
-"""mcq-weekly CLI: `mcq-weekly select` (online population) and `mcq-weekly run` (offline-capable table build).
+"""mcq-weekly CLI: `collect` (artifacts → table, #80), `select` (online population), `run` (offline-capable table build).
 
 Exit codes: 0 complete; 2 usage, config, privacy or write error; 3 failed tickets or incomplete population (output still written).
 """
 
 import argparse
+import math
 import sys
+import time
 from types import SimpleNamespace
 
 from mcqreport.common import ToolError, parse_utc
 from mcqweekly._table import load_table_api
+from mcqweekly.collect import run_collect
 from mcqweekly.errors import TOOL_ERRORS
 from mcqweekly.fsio import render, replace_atomically
+from mcqweekly.pacing import Pacer
 from mcqweekly.repos import load_repos
 from mcqweekly.run import EXIT_INCOMPLETE, EXIT_OK, run_weekly
 from mcqweekly.safety import private_location
 from mcqweekly.select import DEFAULT_MAX_TICKETS, MAX_TICKETS_CAP, build_population
+from mcqweekly.shared import DEFAULT_MIN_INTERVAL, DEFAULT_MIN_REMAINING
+from taskquality.fetch import default_runner
 
 EXIT_TOOL_ERROR = 2
 
@@ -26,30 +32,88 @@ class WeeklyArgumentParser(argparse.ArgumentParser):
         raise ToolError("bad_arguments", message)
 
 
+def min_interval_value(text: str) -> float:
+    """--min-interval: a finite number of seconds, 0 or more (C-1)."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise ToolError("bad_arguments", f"--min-interval must be a number of seconds: {text!r}") from None
+    if not math.isfinite(value) or value < 0:
+        raise ToolError("bad_arguments", "--min-interval must be a finite number of seconds, 0 or more")
+    return value
+
+
+def min_remaining_value(text: str) -> int:
+    """--min-remaining: a whole number of core requests, 0 or more (C-1)."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise ToolError("bad_arguments", f"--min-remaining must be a whole number: {text!r}") from None
+    if value < 0:
+        raise ToolError("bad_arguments", "--min-remaining must be 0 or more")
+    return value
+
+
+def add_pacing(parser) -> None:
+    parser.add_argument("--min-interval", type=min_interval_value, default=DEFAULT_MIN_INTERVAL,
+                        help="seconds between gh calls (default 3, about 20 per minute)")
+    parser.add_argument("--min-remaining", type=min_remaining_value, default=DEFAULT_MIN_REMAINING,
+                        help="pause until reset when core remaining is below this (default 2500)")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = WeeklyArgumentParser(prog="mcq-weekly", description="Weekly quality table driver for closed tickets.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sel = sub.add_parser("select", help="query GitHub once and freeze the population of eligible tickets")
+    col = sub.add_parser("collect", help="fetch published task artifacts, verify, rescore offline and publish the table (default path)")
+    col.add_argument("--repos", required=True, help="repos JSON (kind mcq-weekly-repos)")
+    col.add_argument("--from", dest="window_from", required=True, help="window start, UTC YYYY-MM-DDT00:00:00Z (included)")
+    col.add_argument("--to", dest="window_to", required=True, help="window end, UTC YYYY-MM-DDT00:00:00Z (excluded)")
+    col.add_argument("--work", required=True, help="private work directory (must be outside git worktrees)")
+    col.add_argument("--costs", default=None, help="cost-export directory (<owner>__<repo>__<n>.json or .taskquality-input.json)")
+    col.add_argument("--offline", action="store_true", help="no gh call at all: use the saved manifest and cached artifacts")
+    col.add_argument("--no-missing-check", action="store_true", help="skip the closed-ticket list (no no_artifact reasons)")
+    add_pacing(col)
+
+    sel = sub.add_parser("select", help="query GitHub once and freeze the population of eligible tickets (fallback)")
     sel.add_argument("--repos", required=True, help="repos JSON (kind mcq-weekly-repos)")
     sel.add_argument("--from", dest="window_from", required=True, help="window start, UTC YYYY-MM-DDTHH:MM:SSZ (included)")
     sel.add_argument("--to", dest="window_to", required=True, help="window end, UTC YYYY-MM-DDTHH:MM:SSZ (excluded)")
     sel.add_argument("--as-of", required=True, help="caller's label for the data cut-off (a marker only; gh always reads the current state)")
     sel.add_argument("--max-tickets", type=int, default=DEFAULT_MAX_TICKETS, help=f"per repo, 1..{MAX_TICKETS_CAP}")
     sel.add_argument("--out", required=True, help="population JSON to write (must be outside git worktrees)")
+    add_pacing(sel)
 
-    run = sub.add_parser("run", help="build snapshots, reports and the weekly table from a frozen population")
+    run = sub.add_parser("run", help="build snapshots, reports and the weekly table from a frozen population (fallback)")
     run.add_argument("--population", required=True, help="population JSON written by select")
     run.add_argument("--work", required=True, help="private work directory (must be outside git worktrees)")
     run.add_argument("--costs", default=None, help="cost-export directory with <owner>__<repo>__<n>.json inputs (optional)")
     mode = run.add_mutually_exclusive_group()
     mode.add_argument("--refetch", action="store_true", help="re-fetch snapshots instead of reusing them")
     mode.add_argument("--offline", action="store_true", help="never call gh; missing snapshots become failed tickets")
+    add_pacing(run)
     return p
 
 
 def _one_line(text: str) -> str:
     return " ".join(str(text).split())
+
+
+def _sleeper(deps):
+    return deps.sleeper if deps.sleeper is not None else time.sleep
+
+
+def cmd_collect(args, deps) -> int:
+    table_api = deps.table_api if deps.table_api is not None else load_table_api()
+    code = run_collect(
+        args.repos, args.window_from, args.window_to, args.work, args.costs,
+        offline=args.offline, missing_check=not args.no_missing_check,
+        min_interval=args.min_interval, min_remaining=args.min_remaining,
+        table_api=table_api, runner=deps.runner, bytes_runner=deps.bytes_runner,
+        sleeper=deps.sleeper, time_func=deps.time_func,
+    )
+    sys.stderr.write(f"mcq-weekly: collect exit={code}\n")
+    return code
 
 
 def cmd_select(args, deps) -> int:
@@ -62,9 +126,13 @@ def cmd_select(args, deps) -> int:
         raise ToolError("bad_arguments", f"--max-tickets must be 1..{MAX_TICKETS_CAP}")
     repos = load_repos(args.repos)
     out = private_location(args.out, "--out")
+    time_func = deps.time_func if deps.time_func is not None else time.time
+    pacer = Pacer(deps.runner if deps.runner is not None else default_runner, None,
+                  min_interval=args.min_interval, min_remaining=args.min_remaining,
+                  time_func=time_func, sleeper=_sleeper(deps))
     population = build_population(
         repos, lo, hi, args.as_of, args.max_tickets,
-        runner=deps.runner, sleeper=deps.sleeper, time_func=deps.time_func,
+        runner=pacer, sleeper=deps.sleeper, time_func=deps.time_func, ensure_quota=pacer.ensure_quota,
     )
     replace_atomically(out, render(population))
     truncated = sum(1 for r in population["repos"] if r["status"] == "truncated")
@@ -82,17 +150,20 @@ def cmd_run(args, deps) -> int:
         args.population, args.work, args.costs,
         refetch=args.refetch, offline=args.offline, table_api=table_api,
         runner=deps.runner, sleeper=deps.sleeper, time_func=deps.time_func,
+        min_interval=args.min_interval, min_remaining=args.min_remaining,
     )
     sys.stderr.write(f"mcq-weekly: run exit={code}\n")
     return code
 
 
-def main(argv=None, *, runner=None, sleeper=None, time_func=None, table_api=None) -> int:
-    """Injection points (tests and callers): gh runner, sleeper, clock for rate-limit math, table API."""
-    deps = SimpleNamespace(runner=runner, sleeper=sleeper, time_func=time_func, table_api=table_api)
+def main(argv=None, *, runner=None, sleeper=None, time_func=None, table_api=None, bytes_runner=None) -> int:
+    """Injection points (tests and callers): gh runner (and its run_bytes), sleeper, clock, table API."""
+    deps = SimpleNamespace(runner=runner, sleeper=sleeper, time_func=time_func, table_api=table_api, bytes_runner=bytes_runner)
     parser = build_parser()
     try:
         args = parser.parse_args(argv)
+        if args.cmd == "collect":
+            return cmd_collect(args, deps)
         if args.cmd == "select":
             return cmd_select(args, deps)
         return cmd_run(args, deps)

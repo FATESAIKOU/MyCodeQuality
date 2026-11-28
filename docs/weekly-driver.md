@@ -1,21 +1,53 @@
 # mcq-weekly：每週驅動（#63）
 
-把一段時間內關閉的合格單，依序做成快照、報告與週表。兩段式：`select` 線上凍結母體（population），`run` 只吃凍結的母體，可離線重跑。只用標準函式庫；table 步驟呼叫 `mcqreport.table`（#62）。
+把一段時間內關閉的合格單做成週表。**預設路徑是 `collect`（#80）**：取回各 repo 的 workflow 已經發佈的 task artifact，驗證後離線重算、出週表。`select`＋`run` 是備援（見下節）。只用標準函式庫；table 步驟呼叫 `mcqreport.table`（#62）。
 
 ## 用法
 
 ```
-mcq-weekly select --repos <repos.json> --from <UTC> --to <UTC> --as-of <UTC> --out <population.json> [--max-tickets N]
-mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>] [--refetch | --offline]
+mcq-weekly collect --repos <repos.json> --from <UTC> --to <UTC> --work <目錄> [--costs <目錄>] [--offline] [--no-missing-check] [--min-interval 3] [--min-remaining 2500]
+mcq-weekly select --repos <repos.json> --from <UTC> --to <UTC> --as-of <UTC> --out <population.json> [--max-tickets N] [--min-interval 3] [--min-remaining 2500]
+mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>] [--refetch | --offline] [--min-interval 3] [--min-remaining 2500]
 ```
 
 執行方式二選一：`PYTHONPATH=<clone>/src python3 -m mcqweekly ...`，或安裝後使用 `mcq-weekly`。
+
+## collect（預設路徑，#80）
+
+每個 repo：列出 artifact（REST，每 repo 一次分頁列表）→ 每張單取一份（名稱只用來篩：`mcq-task--<owner>.<repo>--i<N>--<YYYYMMDD>--<final|prov>--<8 碼>`，`YYYYMMDD` 是關單的 UTC 日，必須落在窗內；`final` 優先，同層級取 `created_at` 最新，平手取較大的 `id`）→ 下載 zip 到 `<work>/artifacts/<id>/` → 驗證 → 用 artifact 內的 snapshot 與 config **離線重算**（不讀舊版 report 的數字，不連網）→ 缺漏檢查 → 發佈。
+
+- **窗**：`--from`、`--to` 必須是 UTC 日界 `YYYY-MM-DDT00:00:00Z`，from < to，否則 exit 2（artifact 名稱的日期就是 UTC 日）。窗含起、不含迄。
+- **只相信 `index.json`**：`kind: mcq-report-index`、`schema_version: 1`、`report: "task"`；`repo`（大小寫無關）與 `ticket` 必須同時吻合請求的 repo 與名稱上的 `#N`；`files[]` 必含 snapshot 與 config，每個 name 都要存在、`sha256` 吻合、不能有清單外的檔；snapshot 的 `ticket` 要等於 index 的 `ticket`；`validate_snapshot`、`validate_config` 必須通過。任一不符 → 該單 `failed(stage=verify)`，其餘照跑。
+- **zip 安全**：只收扁平的檔名（`[A-Za-z0-9._-]+`）；拒絕 `..`、絕對路徑、反斜線、子目錄、symlink、重複名、超過大小上限（單檔 16 MiB、總量 32 MiB、zip 本身 32 MiB）→ `failed(stage=download)`，什麼都不寫入。解壓先寫到 `<work>/artifacts/<id>.tmp`，成功後才原子更名；中途失敗會清掉，不留半成品。
+- **快取**：`<work>/artifacts/<id>/`，目錄 0700、檔案 0600；命中快取仍跑完整驗證；快取的目錄或檔案若是 symlink → exit 2。驗證失敗的快取會被刪掉重抓（`--offline` 下則記 failed）。
+- **成本**：`--costs` 目錄裡每張單的成本檔可以是 `<owner>__<repo>__<n>.json`（小寫，優先）或 MCC 的 `<owner>__<repo>__<N>.taskquality-input.json`（owner／repo 保留原大小寫）；兩者並存時用前者；都沒有 → 那張單的成本欄為「—」。壞檔只讓那一張單 `failed(stage=cost_input)`。
+- **缺漏檢查**（預設開）：每個 repo 一次 `gh issue list`，規則與 `select` 相同（COMPLETED、層級 c／d、closedAt 在窗內，含前後寬限一日再嚴格過濾，上限 1000 筆）。關單但沒有可用 artifact → `incomplete_reasons` 加 `{"ticket", "reason": "no_artifact"}`；只有過期 artifact → `expired`（不重複記 `no_artifact`）；只有 `prov` → 不算不完整，計入 `provisional_tickets`。`--no-missing-check` 不呼叫 `gh issue list`，`closed_at` 全為 `null`。`--offline` 略過缺漏檢查（run.json 的 `missing_check` 記 `skipped`）。
+- **離線**：`--offline` 零 gh 呼叫，只讀 `<work>/manifests/<key>.json` 與 `<work>/artifacts/`。manifest 是上次線上執行時，成功列出的 artifact 清單（key 由窗與 repos 算出）；沒有 manifest → exit 2 `no_manifest`；某 repo 沒有記錄 → 該 repo `list_failed`。線上列表失敗或被 rate limit 中斷的 repo 不更新 manifest。
+
+### 額度與預算
+
+- 所有 gh 呼叫（`gh api rate_limit` 除外）之間至少相隔 `--min-interval` 秒（預設 3，約 ≤20 次／分）。
+- 每個 repo 列表之前、每次下載之前，查 core remaining；低於 `--min-remaining`（預設 2500）就睡到 reset 再查，最多暫停 3 次。`rate_limit` 查詢本身不計入 gh_calls，也不受間隔限制。
+- **rate limit**（429、含 rate limit 的 403、GraphQL RATE_LIMITED）→ 立即中止、不重試；尚未完成的 repo 記 `{"repo", "reason": "rate_limited"}`，已有的結果照常發佈，exit 3。一般的 403（權限不足）只讓該 repo 記 `list_failed`，其餘照跑。
+- 一週估計：6～7 次列表＋約 400 次下載＋7 次 issue list，約 420 次 REST，在 `--min-interval 3` 下約 21 分鐘；全部命中快取時下載為 0 次。
+- run.json 記 `gh_calls`、`gh_api_calls`、`downloads`、`cache_hits`、`rate_limit_waits`（額度暫停次數）、`rate_limit_stop`（中止原因或 `null`）、`quota_checks`、`min_interval`、`min_remaining`、`missing_check`、`artifacts`。
+
+### 與 run 的關係
+
+`run` 是**備援**：只用於歷史補算（沒有 artifact 的舊單）與缺 artifact 的補跑，照 `--min-interval 3`、`--min-remaining 2500` 節流。預設不用。`run` 在每張**需要即時抓取**的單之前查一次 core remaining（重用快照的單不發任何 gh 呼叫，也不查額度）；額度查詢被 rate limit 擋下時，該單記 `failed(stage=fetch, code=rate_limited)`，其餘單照跑，exit 3。`select` 在每個 repo 列表之前查一次；被擋下的 repo 記 `list_failed`。
+
+### 運作上的限制
+
+- collect 只讀，不寫 GitHub；它讀的是 artifact，不是 PR 原文。跨 repo 的 PR 不收，表會低估這種情況（週表的 `notes` 會寫明）。
+- 排程、憑證與跨 repo 讀取身分由營運面決定（見 DESIGN-collect 的追加 2），不在本指令內；`--work`、`--costs` 必須在 git 工作樹之外（排程的 `$RUNNER_TEMP`）。
+- 過渡期的人工執行與排程上線日，由 PM 定。
 
 - `--repos`：`{"kind":"mcq-weekly-repos","schema_version":1,"repos":["owner/name", ...]}`。repo 規則同 taskquality 的 OWNER/REPO；大小寫不分的重複、空清單 → exit 2。檔案放使用方的私有目錄。
 - `--from` 含、`--to` 不含（UTC `YYYY-MM-DDTHH:MM:SSZ`，from < to）。程式不讀時鐘。
 - `--as-of`：呼叫者標記的資料截點，只寫進母體，見下節。
 - `--max-tickets`：每個 repo 最多保留幾張（1～5000，預設 500）；依 closed_at、ticket 取前 N，超過的 repo 標 `truncated`。
-- `--costs`：成本匯出目錄，檔名 `<owner>__<repo>__<n>.json`（小寫），內容是 taskquality-input。沒有檔的單成本欄為「—」。
+- `--costs`：成本匯出目錄，檔名 `<owner>__<repo>__<n>.json`（小寫）或 `<owner>__<repo>__<N>.taskquality-input.json`（C-17，見 collect 一節），內容是 taskquality-input。沒有檔的單成本欄為「—」。
+- `--min-interval`（秒，有限非負數，預設 3）、`--min-remaining`（非負整數，預設 2500）：見 collect 一節的額度說明。非法 → exit 2，不呼叫 gh。
 - `--refetch`：重抓快照（失敗就是失敗，不退回舊檔）。`--offline`：不呼叫 gh，缺快照的單記 failed。兩者互斥。
 
 ## 母體（population）怎麼選
@@ -87,4 +119,4 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 
 ## 效能紀錄
 
-`run.json` 記 `gh_calls`（run 階段所有 gh 呼叫）、`gh_api_calls`（其中 `gh api` 的呼叫次數；`select` 的 `gh issue list` 不計入）、`api_pages`（一律 `null`）、`rate_limit_waits`（taskquality 的重試等待次數）、`tickets`、`prs`、`exit_code`。`api_pages` 記 null 的原因：taskquality 的 fetch 對 comments、reviews、commits、actions runs 使用 `gh api --paginate`，一次呼叫可能發出多頁請求，而 gh 不回報頁數，所以拿不到真實頁數。端到端時間由呼叫端量測。10 分鐘是試跑的量測目標，不是保證。
+`run.json` 記 `gh_calls`（run 階段所有 gh 呼叫）、`gh_api_calls`（其中 `gh api` 的呼叫次數；`select` 的 `gh issue list` 不計入）、`api_pages`（一律 `null`）、`rate_limit_waits`（taskquality 的重試等待次數，加上額度暫停次數）、`quota_checks`（額度查詢次數，不計入 gh_calls）、`min_interval`、`min_remaining`、`tickets`、`prs`、`exit_code`。 `api_pages` 記 null 的原因：taskquality 的 fetch 對 comments、reviews、commits、actions runs 使用 `gh api --paginate`，一次呼叫可能發出多頁請求，而 gh 不回報頁數，所以拿不到真實頁數。端到端時間由呼叫端量測。10 分鐘是試跑的量測目標，不是保證。

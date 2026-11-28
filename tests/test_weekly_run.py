@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from mcqreport.common import ToolError
 from mcqweekly.cli import main
 from mcqweekly.run import incomplete_reasons
-from weekly_helpers import GRAPHQL_EMPTY, FROM, TO, fake_table_api, no_gh_runner, ticket_row, write_population
+from weekly_helpers import GRAPHQL_EMPTY, FROM, QUOTA_PLENTY, TO, fake_table_api, no_gh_runner, ticket_row, write_population
 
 R1 = "acme/alpha"
 R2 = "acme/beta"
@@ -26,6 +26,8 @@ class GraphqlRunner:
         self.first_rate_limited = first_rate_limited
 
     def __call__(self, argv):
+        if argv[:3] == ["gh", "api", "rate_limit"]:  # #80 追加 2 budget check: plentiful quota, outside the call sequence below
+            return QUOTA_PLENTY
         self.calls.append(argv)
         if self.first_rate_limited and len(self.calls) == 1:
             return "HTTP/1.1 429 Too Many Requests\nRetry-After: 1\n\nRate limit exceeded", "", 429
@@ -40,7 +42,7 @@ def pop_file(tmp_path, tickets=(T1,), repos=(R1,), name="population.json", statu
 
 
 def run_main(pop, work, runner, costs=None, extra=(), table_api=None, sleeper=None):
-    argv = ["run", "--population", str(pop), "--work", str(work)]
+    argv = ["run", "--population", str(pop), "--work", str(work), "--min-interval", "0"]  # pacing is tested in test_weekly_collect
     if costs is not None:
         argv += ["--costs", str(costs)]
     argv += list(extra)
@@ -321,7 +323,7 @@ def test_one_ticket_outside_population_repos_is_usage_error(tmp_path):
 def test_default_table_is_the_real_mcqreport_table(tmp_path):
     pop = pop_file(tmp_path)
     work = tmp_path / "w"
-    assert main(["run", "--population", str(pop), "--work", str(work), "--offline"], runner=no_gh_runner) == 3
+    assert main(["run", "--population", str(pop), "--work", str(work), "--offline", "--min-interval", "0"], runner=no_gh_runner) == 3
     table = json.loads((work / "runs" / "001" / "table.json").read_text(encoding="utf-8"))
     assert table["kind"] == "mcq-weekly-table"
     assert table["incomplete"] is True
@@ -397,6 +399,8 @@ class CrossRepoRunner:
                                "head": {"sha": "1" * 40, "ref": "beta-fix"}, "merge_commit_sha": "2" * 40})
 
     def __call__(self, argv):
+        if argv[:3] == ["gh", "api", "rate_limit"]:  # #80 追加 2 budget check
+            return QUOTA_PLENTY
         self.calls.append(argv)
         cmd = " ".join(argv)
         if "/repos/acme/gamma/" in cmd:

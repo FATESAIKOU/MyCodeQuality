@@ -15,7 +15,7 @@ def run_select(tmp_path, repos, by_repo, max_tickets=None, name="population.json
     repos_file = write_repos(tmp_path / "repos.json", repos)
     out = tmp_path / name
     argv = ["select", "--repos", str(repos_file), "--from", FROM, "--to", TO,
-            "--as-of", as_of, "--out", str(out)]
+            "--as-of", as_of, "--out", str(out), "--min-interval", "0"]
     if max_tickets is not None:
         argv += ["--max-tickets", str(max_tickets)]
     runner = list_runner(by_repo)
@@ -106,10 +106,10 @@ def test_case_insensitive_duplicate_repo_is_usage_error(tmp_path, capsys):
 def test_bad_repos_file_and_bad_window_exit_2(tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text('{"kind": "wrong", "schema_version": 1, "repos": ["a/b"]}', encoding="utf-8")
-    argv = ["select", "--repos", str(bad), "--from", FROM, "--to", TO, "--as-of", TO, "--out", str(tmp_path / "o.json")]
+    argv = ["select", "--repos", str(bad), "--from", FROM, "--to", TO, "--as-of", TO, "--out", str(tmp_path / "o.json"), "--min-interval", "0"]
     assert main(argv, runner=list_runner({})) == 2
     good = write_repos(tmp_path / "good.json", [R1])
-    argv = ["select", "--repos", str(good), "--from", TO, "--to", FROM, "--as-of", TO, "--out", str(tmp_path / "o.json")]
+    argv = ["select", "--repos", str(good), "--from", TO, "--to", FROM, "--as-of", TO, "--out", str(tmp_path / "o.json"), "--min-interval", "0"]
     assert main(argv, runner=list_runner({})) == 2
 
 
