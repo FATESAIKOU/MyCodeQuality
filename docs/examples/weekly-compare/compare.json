@@ -1,0 +1,163 @@
+{
+  "after": {
+    "tickets": 20,
+    "window": {
+      "from": "2030-02-08T00:00:00Z",
+      "to": "2030-02-15T00:00:00Z"
+    }
+  },
+  "before": {
+    "tickets": 20,
+    "window": {
+      "from": "2030-02-01T00:00:00Z",
+      "to": "2030-02-08T00:00:00Z"
+    }
+  },
+  "kind": "mcq-weekly-compare",
+  "metrics": [
+    {
+      "after": 20,
+      "before": 20,
+      "delta": 0,
+      "name": "tickets"
+    },
+    {
+      "after": 30,
+      "before": 30,
+      "delta": 0,
+      "name": "prs_merged"
+    },
+    {
+      "after": 47,
+      "before": 49,
+      "delta": -2,
+      "name": "review_rounds"
+    },
+    {
+      "after": 19,
+      "before": 19,
+      "delta": 0,
+      "name": "fix_rounds"
+    },
+    {
+      "after": 3,
+      "before": 2,
+      "delta": 1,
+      "name": "unreviewed_merged_prs"
+    },
+    {
+      "after": 4,
+      "before": 4,
+      "delta": 0,
+      "name": "prs_without_ci"
+    },
+    {
+      "after": 2,
+      "before": 0,
+      "delta": 2,
+      "name": "unparsed_verdict_lines"
+    },
+    {
+      "after": 5,
+      "before": 5,
+      "delta": 0,
+      "name": "post_merge_verdicts"
+    },
+    {
+      "after": 4,
+      "before": 4,
+      "delta": 0,
+      "name": "first_review_head_stale_prs"
+    },
+    {
+      "after": 10,
+      "before": null,
+      "delta": null,
+      "name": "fix_prs_within_7d"
+    },
+    {
+      "after": {
+        "den": 20,
+        "num": 13
+      },
+      "before": {
+        "den": 20,
+        "num": 15
+      },
+      "delta_ratio": "-0.1000",
+      "name": "review_first_pass"
+    },
+    {
+      "after": {
+        "den": 20,
+        "num": 17
+      },
+      "before": {
+        "den": 20,
+        "num": 16
+      },
+      "delta_ratio": "0.0500",
+      "name": "ci_first_green"
+    },
+    {
+      "after": {
+        "median": 2,
+        "n": 20,
+        "p90": 4
+      },
+      "before": {
+        "median": 2,
+        "n": 20,
+        "p90": 4
+      },
+      "delta_median": 0,
+      "delta_p90": 0,
+      "name": "review_rounds_dist"
+    },
+    {
+      "after": {
+        "median": 12300,
+        "n": 20,
+        "p90": 17900
+      },
+      "before": {
+        "median": 15300,
+        "n": 20,
+        "p90": 22500
+      },
+      "delta_median": -3000,
+      "delta_p90": -4600,
+      "name": "cycle_seconds_dist"
+    },
+    {
+      "after": 1,
+      "before": null,
+      "delta": null,
+      "name": "flags.merged_without_review"
+    },
+    {
+      "after": 4,
+      "before": null,
+      "delta": null,
+      "name": "flags.merged_without_ci"
+    },
+    {
+      "after": 1,
+      "before": null,
+      "delta": null,
+      "name": "flags.verdict_format_mismatch"
+    },
+    {
+      "after": 0,
+      "before": null,
+      "delta": null,
+      "name": "flags_null_prs"
+    }
+  ],
+  "schema_version": 1,
+  "tool_version": "0.7.1",
+  "warnings": [
+    "after_incomplete",
+    "config_digest_differs"
+  ]
+}

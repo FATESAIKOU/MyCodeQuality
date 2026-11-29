@@ -2,7 +2,7 @@
 
 把兩份 `mcq-weekly-table`（每週表）並排比較，輸出每個指標的前、後數值與變化。只讀兩個輸入檔，不連網、不讀時鐘。
 
-範例都用合成資料（單是 `acme/widgets#N`）。
+範例都用合成資料（單是 `acme/widgets#N`）。可執行的範例（兩組週表、`mcq-report compare` 的輸出）在 `docs/examples/weekly-compare/`，測試會釘住位元組。
 
 ## 用法
 
@@ -44,7 +44,7 @@ mcq-report compare <before.json> <after.json> --out <compare.json> [--md <compar
 
 ## 規則
 
-- **計數**：`delta = after − before`。兩邊任一是 null → `delta` 是 null。
+- **計數**：`delta = after − before`。兩邊任一是 null → `delta` 是 null。十個 summary 計數欄的鍵必須存在（值可以是 null）；鍵缺少 → `bad_table`。現行 `mcq-report table` 產的表，這十欄都是整數（`tickets` 是列數；其餘九欄列是 null 的不計入，另記在 `<欄>_null_rows`）。
 - **flags**：表頂層的 `flags` 有三張逐 PR 清單，只比筆數（清單長度）；另有 `flags_null_prs`（數字，不是清單）。舊表沒有 `flags`，或其中某張清單、`flags_null_prs` 缺漏，該計數是 null，**不是 0**。
 - **比率**：兩邊的 `den` 都 ≥ 20 才算 `delta_ratio`＝`after_num/after_den − before_num/before_den`。結果是字串，四捨五入到小數 4 位（恰好在中間時遠離 0 進位，例如 `0.01875` → `"0.0188"`、`-0.01875` → `"-0.0188"`），用精確分數運算，位元組不受浮點影響。任一邊 `den` < 20 → `delta_ratio` 是 null，並加 `"conclusion": "sample_insufficient"`。
 - **分布**（`median`、`p90`）：兩邊 `n` 都 ≥ 20 才給 `delta_median`、`delta_p90`。否則兩者都是 null，並加 `"conclusion": "sample_insufficient"`。
