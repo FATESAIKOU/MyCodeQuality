@@ -161,7 +161,7 @@
     }
   ],
   "schema_version": 1,
-  "tool_version": "0.7.1",
+  "tool_version": "0.8.0",
   "warnings": [
     "before_incomplete",
     "tool_version_differs"
