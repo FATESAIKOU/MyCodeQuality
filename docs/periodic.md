@@ -44,6 +44,7 @@
 | `審查：vendor/model-x 結論：要修（head 30b3c96） 高 1、中 3，報告見 REPORT-12-review.md` | ✅ 要修（補充寫在 `）` 之後） |
 | `審查：vendor/model-x 結論：可以 merge （head 4cac21d）` | ✅ 通過（結論字前後的空白會被去掉） |
 | `結構審查：vendor/model-z 結論：通過（head 7c3e45b）` | 認得，但不進審查指標 |
+| `架構審查：結論：核准（head 7c3e45b）` | 認得，但不進審查指標（架構角色可省略模型；`model` 為空字串） |
 | `審查:vendor/model-x 結論：可以 merge（head 4cac21d）` | ❌ 半形冒號，不算結論 |
 | `審查：vendor/model-x結論：可以 merge（head 4cac21d）` | ❌ 模型與「結論」之間少了空白 |
 | `審查：vendor/model-x　結論：可以 merge（head 4cac21d）` | ❌ 全形空白 |

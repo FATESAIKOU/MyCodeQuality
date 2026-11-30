@@ -48,6 +48,7 @@ C_P1_ROWS = [
     ("審查：vendor/model-x 結論：要修（head 30b3c96） 高 1、中 3，報告見 REPORT-12-review.md", True, "審查", "fail"),
     ("審查：vendor/model-x 結論：可以 merge （head 4cac21d）", True, "審查", "pass"),
     ("結構審查：vendor/model-z 結論：通過（head 7c3e45b）", True, "結構審查", None),
+    ("架構審查：結論：核准（head 7c3e45b）", True, "架構審查", None),
     ("審查:vendor/model-x 結論：可以 merge（head 4cac21d）", False, None, None),
     ("審查：vendor/model-x結論：可以 merge（head 4cac21d）", False, None, None),
     ("審查：vendor/model-x　結論：可以 merge（head 4cac21d）", False, None, None),

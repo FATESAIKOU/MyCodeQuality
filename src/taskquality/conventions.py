@@ -129,6 +129,14 @@ def detect_rework(
 VERDICT_LINE_PREFIX_RE = re.compile(r"^\S*審查：")
 STRUCTURE_NOTE_MARKERS = ("架構", "結構")
 
+# §2.1 / §2.3: built-in grammar has two patterns; the arch one is picked by role (§3.1)
+BUILTIN_VERDICT_PATTERN = DEFAULT_CONFIG["verdict_pattern"]
+ARCH_VERDICT_PATTERN = r"^(?P<role>\S*審查)：(?:(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)*)(?:(?:（(?P<note>[^）]*)） ?)| ))?結論：(?P<verdict>[^（]+?)(?:（[^）]*）)?（(?:(?![0-9a-f]{7})(?!head )[^）;；])*head (?P<head>[0-9a-f]{7,40})(?:[；;，,][^）]*)?）"
+ARCH_ROLE_PREFIXES = ("架構", "結構", "架構師")
+ARCH_ROLE_SUFFIX = "審查"
+ROLE_CAPTURE_RE = re.compile(r"^(\S*審查)：")
+_ARCH_VERDICT_RE = re.compile(ARCH_VERDICT_PATTERN)
+
 
 def is_builtin_grammar(config: dict) -> bool:
     """True when verdict_pattern is exactly the built-in string (§2.4).
@@ -138,6 +146,15 @@ def is_builtin_grammar(config: dict) -> bool:
     return config["verdict_pattern"] == DEFAULT_CONFIG["verdict_pattern"]
 
 
+def _is_arch_role_line(line: str) -> bool:
+    """§3.1: role starts with 架構／結構／架構師 and ends with 審查 (not merely contains it)."""
+    m = ROLE_CAPTURE_RE.match(line)
+    if m is None:
+        return False
+    role = m.group(1)
+    return role.startswith(ARCH_ROLE_PREFIXES) and role.endswith(ARCH_ROLE_SUFFIX)
+
+
 def evaluate_review_line(line: str, config: dict, *, compiled=None) -> dict:
     """Classify one comment first line (§2.5). Reads nothing outside `line` and `config`.
 
@@ -145,7 +162,9 @@ def evaluate_review_line(line: str, config: dict, *, compiled=None) -> dict:
     nonstandard, structure_note, and the internal verdict_raw / unrecognized_verdict.
     `unrecognized_verdict` is only for the score guard (§4); it is never reported as a vector field.
     """
-    verdict_re = compiled or re.compile(config["verdict_pattern"])
+    # §2.1: the arch pattern applies only to the built-in grammar and an arch role
+    arch = is_builtin_grammar(config) and _is_arch_role_line(line)
+    verdict_re = _ARCH_VERDICT_RE if arch else (compiled or re.compile(config["verdict_pattern"]))
     result = {
         "parsed": False, "role": None, "model": None, "note": None, "verdict_class": None,
         "head": None, "counts_as_review": False, "unparsed": False, "nonstandard": False,
@@ -155,12 +174,16 @@ def evaluate_review_line(line: str, config: dict, *, compiled=None) -> dict:
     if m is None:
         result["unparsed"] = VERDICT_LINE_PREFIX_RE.match(line) is not None
         return result
-    if any(m.group(g) is None for g in ("role", "model", "verdict", "head")):
+    # the arch pattern may omit the model (§2.3); the general pattern never does
+    required = ("role", "verdict", "head") if arch else ("role", "model", "verdict", "head")
+    if any(m.group(g) is None for g in required):
         # v0.7.1: a line with a missing required group is skipped silently
         return result
 
     role = m.group("role")
     model = m.group("model")
+    if model is None:
+        model = ""  # §2.3: an arch line without a model has model "" (not null)
     note = m.group("note") if "note" in verdict_re.groupindex else None
     verdict_raw = m.group("verdict").strip()
     head = m.group("head").lower()

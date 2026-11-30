@@ -292,6 +292,7 @@
 - **合併前結論序列過濾**：對已合併（`merged`）的 PR，結論序列 V 只採計 `at ≤ merged_at`（同一秒算在內）；`at > merged_at` 的審查行另外計入 PR 層的 `post_merge_verdicts`，不進入一次通過、修訂輪數、重審、approved_head_stale 或未審先合的判斷。`open` 與 `closed_unmerged` PR 不進行時間過濾。`--input` 覆寫的 `verdicts` 亦同樣適用此過濾規則。
 - **結構審查註記排除**：若 config 的 `verdict_pattern` 定義了名為 `note` 的擷取群組，且 `role` 屬於 `review_roles`，當 `note` 內容含有「架構」或「結構」字樣時，該審查行不進入 V，改計入 `structure_note_verdicts`。若 pattern 未包含 `note` 群組，此規則不作用。
 - **結論白名單與守衛（1a）**：內建文法下，可計入角色（`review_roles`，預設 `審查`）的留言結論字必須在 `pass_verdicts`／`fail_verdicts` 內；不在清單裡的行不進 V、計入 `unparsed_verdict_lines`，並讓合併前有這種行的 PR 的審查各項與 `clean` 變成 `null`（`unrecognized_verdict`）。合併後才貼的這類行不觸發守衛。pattern 形狀失敗（例如 `要修（head abc1234說明）`）維持舊行為，不觸發守衛。自訂 `verdict_pattern`（與內建字串不相等）不套用白名單與守衛，維持 v0.7.1 行為。`unrecognized_verdict_lines` 是內部計數，不出現在報告頂層、`metrics` 或 `prs`，也不發 warning。
+- **架構／結構角色行（93 commit 2）**：角色以「架構」「結構」「架構師」開頭且以「審查」結尾（例如 `架構審查：…`）的行，用架構 pattern，模型欄可省略（`model=""`）；這類行不計入一般審查指標（`counts_as_review=false`），也不觸發守衛。`資料結構審查` 這類只是含字樣的角色仍走一般 pattern。沒有新的指標鍵。
 - **head 括號內補充說明容忍**：pattern 的 head 段支援 `（head (?P<head>[0-9a-f]{7,40})(?:[；;][^）]*)?）`，當 head 後接全形或半形分號時，容忍括號內之補充說明，補充說明不進任何指標。此類解析成功但屬非標準寫法之審查行，計入 PR 層的 `nonstandard_verdict_lines`。
 - **指標加總與新欄位**：
   - PR 層：`nonstandard_verdict_lines`、`post_merge_verdicts`、`structure_note_verdicts`、`unparsed_verdict_lines`。

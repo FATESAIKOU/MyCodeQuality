@@ -7,7 +7,7 @@ import copy
 import json
 import re
 
-from taskquality.conventions import DEFAULT_CONFIG, extract_verdicts_detailed
+from taskquality.conventions import DEFAULT_CONFIG, evaluate_review_line, extract_verdicts_detailed
 from taskquality.score import score_ticket
 
 TICKET = "acme/widgets#11"
@@ -755,3 +755,52 @@ def test_c16_definite_rework_false_is_not_turned_into_null():
     rep = score_ticket(snap, inp, copy.deepcopy(DEFAULT_CONFIG))
     assert rep["metrics"]["rework_prs"] == 1
     assert rep["clean"] is False
+
+
+# ---- architecture / structure review role lines (design 93 §2.1, §2.3, §3; contracts C-6..C-8, C-12) ----
+
+def test_c6_arch_role_is_parsed_not_counted_and_role_is_narrow():
+    """C-6: 架構審查 with a model is parsed but not counted; 資料結構審查 stays on the general pattern."""
+    r = evaluate_review_line("架構審查：vendor/model-z 結論：核准（head 7c3e45b）", DEFAULT_CONFIG)
+    assert (r["parsed"], r["role"], r["model"], r["verdict_class"]) == (True, "架構審查", "vendor/model-z", "other")
+    assert (r["counts_as_review"], r["unparsed"], r["structure_note"]) == (False, False, False)
+
+    r2 = evaluate_review_line("資料結構審查：vendor/model-x 結論：通過（head 1234567）", DEFAULT_CONFIG)
+    assert (r2["parsed"], r2["role"], r2["model"], r2["verdict_class"]) == (True, "資料結構審查", "vendor/model-x", "pass")
+    assert r2["counts_as_review"] is False
+
+    r3 = evaluate_review_line("資料結構審查：結論：通過（head 1234567）", DEFAULT_CONFIG)
+    assert (r3["parsed"], r3["unparsed"]) == (False, True)
+
+
+def test_c7_arch_role_without_model_has_empty_string_model():
+    """C-7: a 結構審查 / 架構師結構審查 line may omit the model; model is "" (not null)."""
+    for line, vc in (
+        ("結構審查：結論：通過（head 7c3e45b）", "pass"),
+        ("架構師結構審查：結論：通過（head 7c3e45b）", "pass"),
+        ("架構審查：結論：核准（head 7c3e45b）", "other"),
+    ):
+        r = evaluate_review_line(line, DEFAULT_CONFIG)
+        assert r["parsed"] is True, line
+        assert r["model"] == "", line
+        assert r["verdict_class"] == vc, line
+        assert r["counts_as_review"] is False and r["unparsed"] is False, line
+
+
+def test_c8_arch_role_without_head_is_unparsed():
+    r = evaluate_review_line("架構審查：結論：核准", DEFAULT_CONFIG)
+    assert (r["parsed"], r["unparsed"]) == (False, True)
+
+
+def test_c9_general_role_without_model_stays_unparsed_even_if_arch_pattern_exists():
+    r = evaluate_review_line("審查：結論：通過（head 1234567）", DEFAULT_CONFIG)
+    assert (r["parsed"], r["unparsed"]) == (False, True)
+
+
+def test_c12_arch_dispatch_only_for_builtin_pattern():
+    """C-12: a custom verdict_pattern gets no arch dispatch; the arch line follows that pattern only."""
+    line = "架構審查：結論：核准（head 7c3e45b）"
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["verdict_pattern"] = "(?:" + DEFAULT_CONFIG["verdict_pattern"] + ")"
+    r = evaluate_review_line(line, cfg)
+    assert (r["parsed"], r["unparsed"]) == (False, True)

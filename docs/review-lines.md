@@ -70,7 +70,7 @@ r"^(?P<role>\S*審查)：(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)*)(
 3. `parsed`（布林值，必填）：是否**產生可用結論**：pattern 比對成功、`role`／`model`／`verdict`／`head` 均有值，且若是可計入角色，結論在白名單（`pass_verdicts`／`fail_verdicts`）內。若為 `false`，則 `role`、`model`、`note`、`verdict_class`、`head` 全為 `null`。
    - **pattern 匹配 ≠ 可計入**：`可以merge`、`可以` 的行 pattern 形狀是匹配的，但結論不在白名單，所以 `parsed=false`。（pattern 字串本身見 §1；`可以merge` 因為結論不在白名單而不是 pattern 不匹配。）
 4. `role`（字串或 `null`）：解析出的角色名稱（如 `"審查"`、`"結構審查"`）。
-5. `model`（字串或 `null`）：解析出的模型識別碼。
+5. `model`（字串或 `null`）：解析出的模型識別碼。架構／結構角色行（見 §3「架構／結構審查角色行」）可以省略模型，這時為空字串 `""`（不是 `null`）；`parsed` 為 `false` 時仍是 `null`。
 6. `note`（字串或 `null`）：全形註記內容。若無註記為 `null`；若註記為空括號 `（）` 則為 `""`。
 7. `verdict_class`（字串或 `null`）：依內建設定分類之結論類別，只能是 `"pass"`、`"fail"`、`"other"` 之一（`parsed` 為 `false` 時為 `null`）：
    - `"pass"`：`verdict.strip()` 屬於 `pass_verdicts`（`["可以 merge", "通過"]`）。
@@ -89,6 +89,21 @@ r"^(?P<role>\S*審查)：(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)*)(
 ---
 
 ## 3. 角色與結構審查規則
+
+### 架構／結構審查角色行（角色行，不是註記）
+- 判定：角色（`^\S*審查：` 取出的 role）**以「架構」「結構」「架構師」任一開頭，且以「審查」結尾**，才用架構 pattern。是開頭＋結尾，不是「含字樣」：`架構審查`、`結構審查`、`架構師結構審查` 都符合；`資料結構審查`、`安全審查` 不符合，照一般 pattern 處理。
+- 架構 pattern 與一般 pattern 的唯一差別：模型欄（與其後的分隔）可以省略。例：`架構審查：結論：核准（head 7c3e45b）` → `parsed=true`、`model=""`；`架構審查：vendor/model-z 結論：核准（head 7c3e45b）` → `model="vendor/model-z"`。
+- 這類行 `counts_as_review=false`、`structure_note=false`、`unparsed=false`（有 head 時）。結論不在白名單（如 `核准`）時 `verdict_class="other"`，但因為角色不可計入，**不**進審查序列、**不**觸發守衛、**不**讓任何指標變 `null`。
+- 缺 head → `unparsed=true`。一般角色（`審查`）缺模型仍是 `unparsed=true`（只放寬架構／結構角色）。
+架構 pattern（與 §1 一般 pattern 並列；只在角色符合上述規則時使用）：
+
+```python
+r"^(?P<role>\S*審查)：(?:(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)*)(?:(?:（(?P<note>[^）]*)） ?)| ))?結論：(?P<verdict>[^（]+?)(?:（[^）]*）)?（(?:(?![0-9a-f]{7})(?!head )[^）;；])*head (?P<head>[0-9a-f]{7,40})(?:[；;，,][^）]*)?）"
+```
+
+- 只有內建 pattern 才做架構分派；自訂 `verdict_pattern` 不套用（§2.4）。
+- 沒有新的 config 鍵、沒有新的計數；`role` 已經保留原文（`架構審查`／`架構師結構審查`）。
+- 若把 `架構審查` 加進 `review_roles`，它就成為可計入角色，白名單與守衛適用（`核准` → `unparsed`）；要計入請把結論字加進 `pass_verdicts`／`fail_verdicts`。
 
 ### 「審查：」與「結構審查：」的分別
 - 系統透過 `review_roles` 設定決定哪些角色計入審查序列，預設僅有 `["審查"]`。
@@ -183,6 +198,8 @@ $$\text{可以放行} \iff \text{parsed} \land (\text{verdict\_class} == \text{"
 | `markdown-bold-whole-line` | `**審查：vendor/model-x 結論：可以 merge（head 4cac21d）**` | false | 粗體標記黏在行首，role 解析為「**審查」，不計入一般審查序列 |
 | `markdown-quote-no-space` | `>審查：vendor/model-x 結論：可以 merge（head 4cac21d）` | false | 引用符號黏在行首，role 解析為「>審查」，不計入一般審查序列 |
 | `other-role-security` | `安全審查：vendor/model-s 結論：通過（head 1234567）` | false | 角色不在 review_roles |
+| `arch-role-no-model-approved` | `架構審查：結論：核准（head 7c3e45b）` | false | 架構角色可省略模型（`model=""`），不在 review_roles |
+| `non-arch-substring-role-general` | `資料結構審查：vendor/model-x 結論：通過（head 1234567）` | false | 「含架構字樣」但不是架構角色，走一般 pattern |
 
 ### 反例（`parsed: false`）
 
