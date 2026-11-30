@@ -403,7 +403,7 @@ S2–S6 都有 pre-merge 的 `unrecognized_verdict` 行，所以 `first_review_h
 
 | 檔案 | 改動 | 不改 |
 |---|---|---|
-| `src/taskquality/conventions.py` | 新 pattern 常數、`ARCH_VERDICT_PATTERN`、`evaluate_review_line`（含內部 `unrecognized_verdict`）、`extract_verdicts_detailed` 改用它並回傳內部 `unrecognized_verdict_lines`；`nonstandard` 判斷加逗號 | 不新增 config 鍵；不改 `match_ticket_ref`／`detect_rework`／`heads_match` |
+| `src/taskquality/conventions.py` | 內建 pattern 沿用 `DEFAULT_CONFIG["verdict_pattern"]`（不另設常數，見「實作後修訂」6）、`ARCH_VERDICT_PATTERN`、`evaluate_review_line`（含內部 `unrecognized_verdict`）、`extract_verdicts_detailed` 改用它並回傳內部 `unrecognized_verdict_lines`；`nonstandard` 判斷加逗號 | 不新增 config 鍵；不改 `match_ticket_ref`／`detect_rework`／`heads_match` |
 | `src/taskquality/score.py` | 讀 `unrecognized_verdict_lines`；per-PR 四項＋`first_review_head_stale` 守衛；ticket 層四項 metrics＋`clean` 的守衛；per-PR `missing` 加 `first_review_head_stale` 的 reason；`score_warnings` 的 `unparsed_verdict_lines` 訊息改成確切字串 `unparsed_verdict_lines: {n} verdict-like line(s) did not produce a usable verdict (pattern mismatch or conclusion not in pass_verdicts/fail_verdicts)`（代碼前綴不變） | 不新增 metrics 鍵、不新增報告頂層鍵；`unreviewed_merged_prs` 的公式不變；V 的使用不變；其餘指標公式不變；不另發 `unrecognized_verdict_lines` warning |
 | `src/taskquality/formats.py` | 不改 | 仍要求 role／model／verdict／head 四個具名群組；沒有新 config 鍵；snapshot／input 仍只收 1，config 仍收 1／2 |
 | `src/taskquality/__init__.py` | `SCHEMA_VERSION` 由 1 改 2（`score` 的報告）；`tool_version` 本 PR 不改（D-16；由 release PR 升 0.8.0，見「實作後修訂」5） | 不改 `ToolError`／`__all__`；config 的 `schema_version` 不是這裡的常數（見 `conventions.DEFAULT_CONFIG`） |
@@ -511,7 +511,7 @@ S2–S6 都有 pre-merge 的 `unrecognized_verdict` 行，所以 `first_review_h
 
 | 模組 | 職責 | 不做什麼 |
 |---|---|---|
-| `taskquality/conventions.py`（改） | 內建 pattern 常數、一行審查行的分類（`evaluate_review_line`，含內部 `unrecognized_verdict`）、V 的擷取、三個既有計數與一個內部計數 | 不讀檔、不連網、不讀時鐘、不算指標、不知道 `clean` |
+| `taskquality/conventions.py`（改） | 內建 pattern（`DEFAULT_CONFIG["verdict_pattern"]`，不另設常數）、一行審查行的分類（`evaluate_review_line`，含內部 `unrecognized_verdict`）、V 的擷取、三個既有計數與一個內部計數 | 不讀檔、不連網、不讀時鐘、不算指標、不知道 `clean` |
 | `taskquality/score.py`（改） | 讀內部計數，套「四項指標與 `clean` 回 null」的政策；warning 文字；指標與 V 的用法其餘不變；輸出報告版號 2 | 不解析 regex、不知道 pattern 長什麼樣、不把內部計數寫進報告 |
 | `taskquality/__init__.py`（改） | `SCHEMA_VERSION = 2`（報告版號）；`tool_version` 隨 release | 不把 config 版號搬來這裡；config 版號在 `conventions.DEFAULT_CONFIG` |
 | `taskquality/formats.py`（不改） | config 驗證仍要求四個具名群組；snapshot／input 仍只收 1，config 收 1／2 | 不新增 config 鍵；不因報告升版而改輸入驗證 |
@@ -680,7 +680,7 @@ tests/test_review_line_vectors.py ──> taskquality.conventions
 - **D-10（H2-2）已決定：不擴大守衛**。pattern 失敗的可計入行維持 v0.7.1（unparsed、不影響指標）；加兩筆向量。決定者：PM。
 - **D-11（H2-3）已決定：納入守衛**。`first_review_head_stale_prs` 與另三個 ticket 指標同規則；per-PR `first_review_head_stale` null＋missing reason；不新增鍵。決定者：PM。
 - **D-12（clean 非單調）已決定：維持 null**。不另開 false 優先；文件與 release note 寫明「有審查、結論不明」不應寫成「未審」。決定者：PM。
-- **D-13（版本，2026-11-30，PMO；取代 D-8；第四版依 D-14／D-15 調整落地）已決定：升版**。PMO 的理由：已有指標的語義變了（同一份資料前後算出不同值），對下游（MCC）等於不能直接比；「四項審查指標＋`first_review_head_stale_prs`＋`clean` 回 null」的守衛 PMO 也同意（寧可說不知道）。落地：`taskquality-report` **1→2**；`mcq-weekly-table` **1→2**，但**只有 schema 2 的報告能建表**（D-14），所以沒有每列 `report_schema_version`；`mcq-weekly-compare` 輸出格式 **維持 1**、輸入接受 1／2 但前後必須同版（混版 exit 2 `bad_schema_version`）、`before`／`after` 記輸入版號；`taskquality-snapshot`／`input`／`config`（1／2）／向量檔／`mcq-report-index`／`mcq-weekly-run`／`manifest`／`repos`／`population` **維持原版**（理由逐一列在 §7.4）。`tool_version` **0.8.0**（D-16）。單一 PR（D-15）。
+- **D-13（版本，2026-11-30，PMO；取代 D-8；第四版依 D-14／D-15 調整落地）已決定：升版**。PMO 的理由：已有指標的語義變了（同一份資料前後算出不同值），對下游（MCC）等於不能直接比；「四項審查指標＋`first_review_head_stale_prs`＋`clean` 回 null」的守衛 PMO 也同意（寧可說不知道）。落地：`taskquality-report` **1→2**；`mcq-weekly-table` **1→2**，但**只有 schema 2 的報告能建表**（D-14），所以沒有每列 `report_schema_version`；`mcq-weekly-compare` 輸出格式 **維持 1**、輸入接受 1／2 但前後必須同版（混版 exit 2 `bad_schema_version`）、`before`／`after` 記輸入版號；`taskquality-snapshot`／`input`／`config`（1／2）／向量檔／`mcq-report-index`／`mcq-weekly-run`／`manifest`／`repos`／`population` **維持原版**（理由逐一列在 §7.4）。`tool_version` **0.8.0**，由 release PR 升（D-16；`#93` 內不升，見「實作後修訂」5）。`#93` 為單一 PR（D-15）。
 - **D-14（M3-1，2026-11-30，PM）已決定：(b)＋簡化**。`mcq-report table` 只接受 `schema_version` 等於目前報告版號（2）的報告；任一檔不符 → 整批 exit 2 `bad_schema_version`，訊息含檔名與兩邊版號。因為 table 只吃當前版報告，**移除每列的 `report_schema_version`、compare 的 `report_schema_version_differs` 與相關契約**。`compare` 簡化成：兩輸入的 `schema_version` 必須相同且屬於可讀集合（1／2），不同 → exit 2 `bad_schema_version`；輸出記輸入版號。`mcqweekly collect` 因為都用 `score_ticket` 現算，不受影響（index 的 report 1／2 都接受）。舊週表（v1）仍可被 compare 讀，但不能與 v2 比。決定者：PM。
 - **D-15（M3-2，2026-11-30，PM）已決定：(a) 單一 PR**。PR-2 併入 PR-1，只剩一個 PR；內部 commits 1a 白名單＋守衛／1b 放寬／架構角色／升版，依序；每個 commit 單獨跑測試綠；以 squash merge 或 merge commit 合併，不 rebase 成逐 commit 進 main。不再有「中間態」。決定者：PM。
 - **D-16（release，2026-11-30，PM／PMO）已決定**：下次 release **0.8.0**（三個套件同一個 tag）；PMO 將通知 MCC；release note 要有「升版後第一次 v1／v2 的 compare 會 exit 2」的段落，草稿見 §7.5。T-3 的舊 table 殘留照舊（不做補丁）。決定者：PM；MCC 通知：PMO。

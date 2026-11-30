@@ -31,6 +31,15 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### 0.8.0
+
+- `taskquality-report` and `mcq-weekly-table` move to `schema_version` 2. The same input can produce different metric values under 0.7.1 and 0.8.0 (looser built-in grammar, verdict whitelist and its guard, architect/structure roles), so do not compare v1 and v2 numbers directly; `config_digest` changes as well.
+- The verdict whitelist guard can only turn values into `null`: a merged PR with a pre-merge line that matches the pattern but whose conclusion is not in `pass_verdicts`/`fail_verdicts` gets `first_review_pass`, `fix_rounds`, `approved_head_stale` and `first_review_head_stale` as `null`, and the ticket's matching metrics, `first_review_head_stale_prs` and `clean` are `null` too. The loosened grammar also counts review lines that 0.7.1 could not read, so `clean`, `unreviewed_merged_prs`, `first_review_pass`, `fix_rounds` and the denominators may change. Architect/structure role lines only change `unparsed_verdict_lines`.
+- `mcq-report table` only accepts reports with `schema_version: 2`; one v1 report in the directory fails the whole run with exit 2 `bad_schema_version`, and the message names the file and both versions.
+- `mcq-report compare` requires the same `schema_version` on both sides (1/1 or 2/2). The first comparison of a v1 weekly table against a v2 one exits 2 `bad_schema_version`; wait until both sides are v2.
+- Not collected in this release: review verdicts whose first line contains `結論：` but does not start with `…審查：` (the blind spot).
+- `tool_version` is `0.8.0`. Downstream: re-run `mcq-weekly collect` to produce v2 tables, and pin the new 0.8.0 tag instead of `main`.
+
 #### 0.7.1
 
 - Collect reliability fixes only (no interface change): a population lookup that hits a rate limit never leaves that repo's artifact list in the manifest (now covered by tests); the manifest is replaced only after the table was published, so a failed publish leaves it unchanged; call spacing is measured on a monotonic clock.
