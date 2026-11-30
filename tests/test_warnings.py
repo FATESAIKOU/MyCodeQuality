@@ -1,6 +1,8 @@
 """Tests for the two advisory warnings in the taskquality report (`warnings`, §3.0).
 
-- unrecognized_verdict: N verdict lines of the ticket's PRs are `other`.
+- unparsed_verdict_lines: N verdict-like lines of the ticket's merged PRs gave no usable verdict
+  (pattern mismatch, or a conclusion outside pass_verdicts/fail_verdicts; §4.3 exact text).
+- unrecognized_verdict: N verdict lines are `other` in V (--input override or a custom verdict_pattern).
 - ci_workflows_unmatched: a configured ci_workflows name matches no ci_run in the snapshot.
 All data is synthetic; the conclusion text is never expected in the output.
 """
@@ -62,21 +64,40 @@ def config(**changes):
     return cfg
 
 
-def warnings_of(snap, cfg=None):
-    return score_ticket(snap, None, cfg or config())["warnings"]
+def warnings_of(snap, cfg=None, inp=None):
+    return score_ticket(snap, inp, cfg or config())["warnings"]
 
 
-# ---- unrecognized_verdict ---------------------------------------------------
+# ---- unparsed_verdict_lines (conclusion not in the whitelist, §4.1) ----------
 
-def test_unrecognized_verdict_triggers_on_other_conclusion():
+def test_unparsed_warning_triggers_on_conclusion_not_in_whitelist():
     snap = snapshot(make_pr(21, comments=[comment(1, verdict_line("可以"))]))
     w = warnings_of(snap)
+    assert w == [
+        "unparsed_verdict_lines: 1 verdict-like line(s) did not produce a usable verdict "
+        "(pattern mismatch or conclusion not in pass_verdicts/fail_verdicts)"
+    ]
+    # the conclusion text itself is never echoed
+    assert "可以" not in w[0]
+
+
+# ---- unrecognized_verdict (other in V: --input override or custom pattern) ---
+
+def test_unrecognized_verdict_triggers_on_other_verdict_from_input():
+    snap = snapshot(make_pr(21))
+    inp = {
+        "kind": "taskquality-input",
+        "schema_version": 1,
+        "ticket": TICKET,
+        "prs": {"acme/widgets#21": {"verdicts": [
+            {"at": "2030-01-02T04:00:00Z", "role": "審查", "model": "m", "verdict": "other", "head": "1111111"},
+        ]}},
+    }
+    w = warnings_of(snap, inp=inp)
     assert w == [
         "unrecognized_verdict: 1 verdict line(s) matched the pattern "
         "but the conclusion is in neither pass_verdicts nor fail_verdicts"
     ]
-    # the conclusion text itself is never echoed
-    assert "可以" not in w[0]
 
 
 def test_unrecognized_verdict_silent_when_all_conclusions_recognized():
@@ -93,18 +114,18 @@ def test_unrecognized_verdict_silent_when_custom_pass_verdict_added():
     assert warnings_of(snap, config(pass_verdicts=["可以 merge", "通過", "可以"])) == []
 
 
-def test_unrecognized_verdict_counts_all_other_lines_of_ticket_prs():
+def test_unparsed_warning_counts_all_non_whitelisted_lines_of_ticket_prs():
     snap = snapshot(
         make_pr(21, comments=[comment(1, verdict_line("可以")), comment(2, verdict_line("要修")), comment(3, verdict_line("好"))]),
         make_pr(22, comments=[comment(4, verdict_line("ok"))]),
-        # not a ticket PR: excluded, so its other line is not counted
+        # not a ticket PR: excluded, so its line is not counted
         make_pr(23, comments=[comment(5, verdict_line("可以"))], title="Unrelated"),
         # role not in review_roles: filtered before classification, so not counted
         make_pr(24, comments=[comment(6, verdict_line("可以", role="結構審查"))]),
     )
     w = warnings_of(snap)
     assert len(w) == 1
-    assert w[0].startswith("unrecognized_verdict: 3 verdict line(s) ")
+    assert w[0].startswith("unparsed_verdict_lines: 3 verdict-like line(s) ")
 
 
 # ---- ci_workflows_unmatched --------------------------------------------------
@@ -169,8 +190,8 @@ def test_warnings_are_sorted_strings_of_both_kinds():
     assert w == [
         "ci_workflows_unmatched: ci (case differs from an existing workflow name)",
         "ci_workflows_unmatched: deploy",
-        "unrecognized_verdict: 1 verdict line(s) matched the pattern "
-        "but the conclusion is in neither pass_verdicts nor fail_verdicts",
+        "unparsed_verdict_lines: 1 verdict-like line(s) did not produce a usable verdict "
+        "(pattern mismatch or conclusion not in pass_verdicts/fail_verdicts)",
     ]
 
 
@@ -205,7 +226,7 @@ def test_cli_json_carries_warnings(tmp_path):
     snap = snapshot(make_pr(21, comments=[comment(1, verdict_line("可以"))]))
     proc = run_score(tmp_path, snap, None, "--json")
     assert proc.returncode == 0, proc.stderr
-    assert json.loads(proc.stdout)["warnings"][0].startswith("unrecognized_verdict: 1 ")
+    assert json.loads(proc.stdout)["warnings"][0].startswith("unparsed_verdict_lines: 1 ")
 
 
 def test_cli_summary_keeps_warning_on_one_line_even_with_control_chars(tmp_path):
@@ -223,6 +244,6 @@ def test_cli_summary_prints_every_warning_line_in_sorted_order(tmp_path):
     assert proc.stdout.splitlines()[-3:] == [
         "warning: ci_workflows_unmatched: ci (case differs from an existing workflow name)",
         "warning: ci_workflows_unmatched: deploy",
-        "warning: unrecognized_verdict: 1 verdict line(s) matched the pattern "
-        "but the conclusion is in neither pass_verdicts nor fail_verdicts",
+        "warning: unparsed_verdict_lines: 1 verdict-like line(s) did not produce a usable verdict "
+        "(pattern mismatch or conclusion not in pass_verdicts/fail_verdicts)",
     ]

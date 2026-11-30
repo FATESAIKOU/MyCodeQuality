@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from taskquality.conventions import DEFAULT_CONFIG, extract_verdicts_detailed, match_ticket_ref
+from taskquality.conventions import DEFAULT_CONFIG, evaluate_review_line, extract_verdicts_detailed, match_ticket_ref
 
 SNAPSHOT = {
     "kind": "taskquality-snapshot",
@@ -37,7 +37,8 @@ def run_tq(*args):
 
 
 # C-P1: review line convention, one row of the §1 table in docs/periodic.md per case.
-# Each row: (line, pattern recognizes it, role, verdict class counted in 審查; None = not counted).
+# Each row: (line, parsed, role, verdict class counted in 審查; None = not counted).
+# "recognized" is `parsed` from evaluate_review_line (pattern shape match alone is not enough, M-2).
 C_P1_ROWS = [
     ("審查：vendor/model-x 結論：可以 merge（head 4cac21d）", True, "審查", "pass"),
     ("審查：vendor/model-x（pipe a, high） 結論：可以 merge（head 1234567）", True, "審查", "pass"),
@@ -62,18 +63,18 @@ C_P1_ROWS = [
     ("**審查**：vendor/model-x 結論：可以 merge（head 4cac21d）", False, None, None),
     (" 審查：vendor/model-x 結論：可以 merge（head 4cac21d）", False, None, None),
     ("審查：vendor/model-y 結論：可以 merge", False, None, None),
-    ("審查：vendor/model-x 結論：可以merge（head 4cac21d）", True, "審查", "other"),
-    ("審查：vendor/model-x 結論：可以（head 4cac21d）", True, "審查", "other"),
+    ("審查：vendor/model-x 結論：可以merge（head 4cac21d）", False, None, None),
+    ("審查：vendor/model-x 結論：可以（head 4cac21d）", False, None, None),
 ]
 
 
 @pytest.mark.parametrize("row", C_P1_ROWS, ids=[f"row-{i + 1:02d}" for i in range(len(C_P1_ROWS))])
 def test_C_P1_review_line_table(row):
     line, recognized, role, verdict = row
-    m = re.compile(DEFAULT_CONFIG["verdict_pattern"]).match(line)
-    assert (m is not None) == recognized, line
+    r = evaluate_review_line(line, DEFAULT_CONFIG)
+    assert r["parsed"] is recognized, line
     if recognized:
-        assert m.group("role") == role, line
+        assert r["role"] == role, line
 
     pr = {
         "id": "acme/widgets#21",

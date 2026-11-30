@@ -24,7 +24,8 @@
 - `<結論字>` 只能是下列之一：
   - 通過：`可以 merge`、`通過`
   - 要修：`要修`、`要退回`、`要退回設計`
-  - 其他字會被當成 `other`，該 PR 的審查各項（`review_first_pass`、`fix_rounds` 等）會是 `null`（`unrecognized_verdict`）；`re_reviews` 不受影響，仍是數字（實測為 `0`）。報告的 `warnings` 會列出這種情況（`unrecognized_verdict: N …`，不含結論字本身）。
+  - 其他字**不是結論**：這一行沒有可用結論（`parsed=false`、`unparsed=true`），不會被當成通過或要修。報告的 `warnings` 會列出 `unparsed_verdict_lines: N …`（不含結論字本身）。
+  - 若 PR 在合併前有這種行，該 PR 的審查各項（`review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale`）與 ticket 的 `clean` 會是 `null`（`unrecognized_verdict`）；`re_reviews` 不在守衛內，依剩下的審查序列計算。合併後才貼的這類行不觸發守衛。
 - 補充說明寫在 `）` **之後**（同一行），或寫在第二行以下。不要寫進 head 的括號裡；括號內的補充（`（head 4cac21d；無高）`）會被容忍、照常計入審查，但記入 `nonstandard_verdict_lines`，不算標準寫法。
 - 這一行必須是留言的**第一行**，前面不能有空白或 markdown。
 - 結論與 `（head <7 碼>）` 必須寫在**同一行**（第一行）：只存留言的第一行，結論後面換行才寫的 `（head …）` 看不到，整行會被當成不是審查行（不是「結論字串帶換行」），這一輪就算不到。細節放第二行以後。
@@ -56,8 +57,8 @@
 | `**審查**：vendor/model-x 結論：可以 merge（head 4cac21d）` | ❌ markdown |
 | ` 審查：vendor/model-x 結論：可以 merge（head 4cac21d）`（行首有空白） | ❌ |
 | `審查：vendor/model-y 結論：可以 merge` | ❌ 沒有 head |
-| `審查：vendor/model-x 結論：可以merge（head 4cac21d）` | ⚠️ 結論是 `other`（少了空白），審查各項（`review_first_pass`、`fix_rounds` 等）變成 `null`；`re_reviews` 仍是 `0` |
-| `審查：vendor/model-x 結論：可以（head 4cac21d）` | ⚠️ 結論是 `other`（「可以」不在清單裡），審查各項（`review_first_pass`、`fix_rounds` 等）變成 `null`；`re_reviews` 仍是 `0` |
+| `審查：vendor/model-x 結論：可以merge（head 4cac21d）` | ❌ 結論不在白名單（`可以merge`；pattern 形狀匹配，但 `parsed=false`、`unparsed=true`、不進審查序列）。若這是 PR 唯一一行，`unreviewed_merged_prs` 加一，審查各項與 `clean` 回 `null`（`unrecognized_verdict`）。要計入，把字加進自己的 `pass_verdicts`／`fail_verdicts` |
+| `審查：vendor/model-x 結論：可以（head 4cac21d）` | ❌ 結論不在白名單（「可以」；`parsed=false`、`unparsed=true`）。處理同上 |
 
 ## 2. PR 內文寫單號
 

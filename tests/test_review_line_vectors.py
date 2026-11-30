@@ -11,7 +11,7 @@ import re
 
 import pytest
 
-from taskquality.conventions import DEFAULT_CONFIG, extract_verdicts_detailed
+from taskquality.conventions import DEFAULT_CONFIG, evaluate_review_line, extract_verdicts_detailed
 
 ROOT = Path(__file__).resolve().parent.parent
 VECTORS_FILE = ROOT / "tests" / "vectors" / "review_lines.json"
@@ -115,7 +115,33 @@ def test_docs_review_lines_referenced_vector_ids_exist():
 
 @pytest.mark.parametrize("vector", VECTORS, ids=[v["id"] for v in VECTORS])
 def test_review_line_vector(vector):
-    """Verify each review line vector matches extract_verdicts_detailed and DEFAULT_CONFIG."""
+    """Verify each review line vector against evaluate_review_line (the shared per-line rule).
+
+    The vector file is the literal oracle; only the 12 vector fields are compared.
+    Internal keys (verdict_raw, unrecognized_verdict) are not part of the vector.
+    """
+    line = vector["line"]
+    r = evaluate_review_line(line, DEFAULT_CONFIG)
+    actual = {
+        "id": vector["id"],
+        "line": line,
+        "parsed": r["parsed"],
+        "role": r["role"],
+        "model": r["model"],
+        "note": r["note"],
+        "verdict_class": r["verdict_class"],
+        "head": r["head"],
+        "counts_as_review": r["counts_as_review"],
+        "unparsed": r["unparsed"],
+        "nonstandard": r["nonstandard"],
+        "structure_note": r["structure_note"],
+    }
+    assert vector == actual
+
+
+@pytest.mark.parametrize("vector", VECTORS, ids=[v["id"] for v in VECTORS])
+def test_review_line_vector_agrees_with_extract(vector):
+    """extract_verdicts_detailed must count each vector line the same way evaluate_review_line does."""
     line = vector["line"]
     pr = {
         "id": "acme/widgets#1",
@@ -123,54 +149,13 @@ def test_review_line_vector(vector):
     }
     info = extract_verdicts_detailed(pr, None, DEFAULT_CONFIG)
 
-    pat = re.compile(DEFAULT_CONFIG["verdict_pattern"])
-    m = pat.match(line)
-    parsed = bool(m and all(m.group(g) is not None for g in ("role", "model", "verdict", "head")))
-
-    if parsed:
-        role = m.group("role")
-        model = m.group("model")
-        note = m.group("note")
-        raw_v = m.group("verdict").strip()
-        if raw_v in DEFAULT_CONFIG["pass_verdicts"]:
-            v_class = "pass"
-        elif raw_v in DEFAULT_CONFIG["fail_verdicts"]:
-            v_class = "fail"
-        else:
-            v_class = "other"
-        head = m.group("head").lower()
-    else:
-        role = None
-        model = None
-        note = None
-        v_class = None
-        head = None
-
-    counts_as_review = len(info["verdicts"]) == 1
-    unparsed = info["unparsed_verdict_lines"] == 1
-    nonstandard = info["nonstandard_verdict_lines"] == 1
-    structure_note = info["structure_note_verdicts"] == 1
-
-    if counts_as_review:
+    assert len(info["verdicts"]) == (1 if vector["counts_as_review"] else 0)
+    assert info["unparsed_verdict_lines"] == (1 if vector["unparsed"] else 0)
+    assert info["nonstandard_verdict_lines"] == (1 if vector["nonstandard"] else 0)
+    assert info["structure_note_verdicts"] == (1 if vector["structure_note"] else 0)
+    if vector["counts_as_review"]:
         v = info["verdicts"][0]
-        assert v["role"] == role
-        assert v["model"] == model
-        assert v["verdict"] == v_class
-        assert v["head"] == head
-
-    actual = {
-        "id": vector["id"],
-        "line": line,
-        "parsed": parsed,
-        "role": role,
-        "model": model,
-        "note": note,
-        "verdict_class": v_class,
-        "head": head,
-        "counts_as_review": counts_as_review,
-        "unparsed": unparsed,
-        "nonstandard": nonstandard,
-        "structure_note": structure_note,
-    }
-
-    assert vector == actual
+        assert v["role"] == vector["role"]
+        assert v["model"] == vector["model"]
+        assert v["verdict"] == vector["verdict_class"]
+        assert v["head"] == vector["head"]

@@ -61,19 +61,20 @@ r"^(?P<role>\S*審查)：(?P<model>[^\s（）]+)(?:（(?P<note>[^）]*)）)? 結
 
 1. `id`（字串，必填）：唯一識別碼，採 kebab-case（小寫英數字與連字號）。
 2. `line`（字串，必填）：PR 留言第一行逐字字串。
-3. `parsed`（布林值，必填）：是否成功由內建 pattern 比對且 `role`、`model`、`verdict`、`head` 均有值。若為 `false`，則 `role`、`model`、`note`、`verdict_class`、`head` 全為 `null`。
+3. `parsed`（布林值，必填）：是否**產生可用結論**：pattern 比對成功、`role`／`model`／`verdict`／`head` 均有值，且若是可計入角色，結論在白名單（`pass_verdicts`／`fail_verdicts`）內。若為 `false`，則 `role`、`model`、`note`、`verdict_class`、`head` 全為 `null`。
+   - **pattern 匹配 ≠ 可計入**：`可以merge`、`可以` 的行 pattern 形狀是匹配的，但結論不在白名單，所以 `parsed=false`。（內建預設的 pattern 字串不變，只有判定規則改了。）
 4. `role`（字串或 `null`）：解析出的角色名稱（如 `"審查"`、`"結構審查"`）。
 5. `model`（字串或 `null`）：解析出的模型識別碼。
 6. `note`（字串或 `null`）：全形註記內容。若無註記為 `null`；若註記為空括號 `（）` 則為 `""`。
 7. `verdict_class`（字串或 `null`）：依內建設定分類之結論類別，只能是 `"pass"`、`"fail"`、`"other"` 之一（`parsed` 為 `false` 時為 `null`）：
    - `"pass"`：`verdict.strip()` 屬於 `pass_verdicts`（`["可以 merge", "通過"]`）。
    - `"fail"`：`verdict.strip()` 屬於 `fail_verdicts`（`["要修", "要退回", "要退回設計"]`）。
-   - `"other"`：其餘未列入清單的結論字串（如 `"可以"`、`"LGTM"`）。
+   - `"other"`：只出現在**非可計入**的角色（如 `安全審查`）、舊式結構註記（`parsed=true`），或 `--input` 覆寫的結論。內建文法下，可計入角色（`審查`）的非白名單結論（如 `"可以"`、`"LGTM"`）不再是 `other`，而是 `parsed=false`（見第 10 點）。
 8. `head`（字串或 `null`）：小寫十六進位 commit SHA（7～40 碼）。
 9. `counts_as_review`（布林值，必填）：是否計入一般審查指標序列。
-   - 判定條件：`parsed` 為真 ∧ `role` 屬於 `review_roles`（內建預設為 `["審查"]`）∧ 未因註記規則（含「架構／結構」）被排除。
-10. `unparsed`（布林值，必填）：看似審查行但無法解析。
-    - 判定條件：`not parsed` 且開頭符合 `^\S*審查：`。此類留言在系統中會計入 `unparsed_verdict_lines` 警示計數。注意此計數不受 `merged_at` 時間限制影響（合併後才貼的行亦計）。
+   - 判定條件：`parsed` 為真 ∧ `role` 屬於 `review_roles`（內建預設為 `["審查"]`）∧ 未因註記規則（含「架構／結構」）被排除。`parsed` 已經包含白名單判定，所以結論在白名單內才算。
+10. `unparsed`（布林值，必填）：看似審查行但沒有可用結論。
+    - 判定條件（二選一）：(a) `not parsed` 且開頭符合 `^\S*審查：`（pattern 失敗）；(b) pattern 匹配、角色可計入、結論不在白名單（白名單失敗，例如 `可以merge`、`要修 (輕)`）。此類留言計入 `unparsed_verdict_lines` 警示計數。注意此計數不受 `merged_at` 時間限制影響（合併後才貼的行亦計）。
 11. `nonstandard`（布林值，必填）：是否為容忍但非標準之審查行。
     - 判定條件：`counts_as_review` 為真 ∧ head 後緊接全形分號 `；` 或半形分號 `;`。計入 `nonstandard_verdict_lines`。注意此計數不受 `merged_at` 時間限制影響（合併後才貼的行亦計）。
 12. `structure_note`（布林值，必填）：是否因舊式註記規則被排除出一般審查。
@@ -110,6 +111,9 @@ r"^(?P<role>\S*審查)：(?P<model>[^\s（）]+)(?:（(?P<note>[^）]*)）)? 結
 - **只採計合併前**：審查結論序列僅包含留言時間 `at ≤ merged_at` 的審查行（同一秒算在內）。
 - **合併後審查分離**：若審查行貼出的時間 `at > merged_at`，不納入一般結論序列，改計入 `post_merge_verdicts`。
 - **指標隔離**：合併後的審查行不會影響一次通過（`first_review_pass`）、修復輪數（`fix_rounds`）、重審次數（`re_reviews`）、`approved_head_stale` 或未審先合（`unreviewed_merged_prs`）之計算。
+- **合併前白名單失敗的守衛**（pattern 匹配後結論不在白名單，或 `--input` 覆寫為 `other`）：若 PR 在 `merged_at` 之前（含同秒；未合併的 PR 全部）有這種行，`first_review_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale` 回 `null`（`unrecognized_verdict`）；ticket 的 `review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale_prs` 也回 `null`；`clean` 回 `null`（`unrecognized_verdict`）。`re_reviews` 不在守衛內，依剩下的審查序列計算。
+- **守衛不擴大**：pattern 失敗（例如 `要修（head abc1234說明）`、`要修` 沒有 head）且角色可計入的行，只計入 `unparsed`，**不**觸發守衛，與 v0.7.1 相同。
+- **守衛的 `clean` 例外**：只有 c1（未審）或守衛指標造成的 `false` 會被守衛改成 `null`；CI 失敗或 rework 等已知的 `false` 維持 `false`。
 - **計數獨立（不受 merged_at 影響）**：`unparsed`、`nonstandard`、`structure_note` 這三個計數不受 `merged_at` 影響（PR 合併後才貼的審查行若符合條件，仍會計入 `unparsed_verdict_lines`、`nonstandard_verdict_lines`、`structure_note_verdicts`），只有審查結論序列（`verdicts`）與相關審查指標受 §4 時間過濾影響。
 
 ---
@@ -125,7 +129,7 @@ PR 能不能放行，另需依閘門自身規則綜合判定：必須取最新�
 $$\text{可以放行} \iff \text{parsed} \land (\text{verdict\_class} == \text{"pass"}) \land \text{counts\_as\_review}$$
 
 - 若 `parsed == false`：非合法審查行，不放行。
-- 若 `verdict_class == "other"`：結論字串非正式通過詞（例如寫成「可以」），審查指標為 `null`，不放行。
+- 若 `parsed == false`（含結論不在白名單，例如寫成「可以」）：非合法審查行，不放行。
 - 若 `verdict_class == "fail"`：審查要求退回或修改，不放行。
 - 若 `counts_as_review == false`：屬於結構審查或架構註記排除，不能代表一般審查放行。
 
@@ -185,4 +189,7 @@ $$\text{可以放行} \iff \text{parsed} \land (\text{verdict\_class} == \text{"
 | `periodic-row-19-model-spaces` | `審查：vendor/Model X (Medium) 結論：可以 merge（head 8521f31）` | true | 模型名稱包含空白 |
 | `periodic-row-21-markdown-bold` | `**審查**：vendor/model-x 結論：可以 merge（head 4cac21d）` | false | Markdown 粗體開頭 |
 | `periodic-row-22-leading-space` | ` 審查：vendor/model-x 結論：可以 merge（head 4cac21d）` | false | 行首有空白 |
+| `periodic-row-24-verdict-no-space-other` | `審查：vendor/model-x 結論：可以merge（head 4cac21d）` | true | 結論不在白名單（pattern 匹配，`parsed=false`） |
+| `periodic-row-25-verdict-unknown-other` | `審查：vendor/model-x 結論：可以（head 4cac21d）` | true | 結論不在白名單（「可以」不在清單） |
+| `verdict-extra-halfwidth-paren-unparsed` | `審查：vendor/model-x 結論：要修 (輕)（head e786beb）` | true | 結論不在白名單；合併前會觸發守衛（`clean` 回 `null`） |
 | `plain-comment-en` | `LGTM! Thanks for the fix.` | false | 一般英文留言 |

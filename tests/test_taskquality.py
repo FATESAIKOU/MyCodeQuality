@@ -463,8 +463,9 @@ def test_c_b3_verdict_identification(tmp_path):
     assert pr10["fix_rounds"] == 1
 
     pr20 = next(x for x in res["prs"] if x["pr"] == "acme/widgets#20")
-    # '未知狀態' is not in pass or fail -> other -> fix_rounds is null
-    assert pr20["verdicts"] == 1
+    # '未知狀態' is not in pass or fail: not a usable verdict (§4.1), so it is not in V and
+    # the pre-merge guard makes the per-PR review metrics null (unrecognized_verdict)
+    assert pr20["verdicts"] == 0
     assert pr20["first_review_pass"] is None
     assert pr20["fix_rounds"] is None
     missing_fields = [m["field"] for m in res["missing"]]
@@ -473,6 +474,59 @@ def test_c_b3_verdict_identification(tmp_path):
         m["field"] == "prs[acme/widgets#20].fix_rounds" and m["reason"] == "unrecognized_verdict"
         for m in res["missing"]
     )
+    assert res["metrics"]["unparsed_verdict_lines"] == 1
+
+
+def test_c_b3_other_verdict_from_input_is_still_unrecognized(tmp_path):
+    # `other` is still a verdict when it comes from --input (input path is unchanged, C-16):
+    # fix_rounds and first_review_pass are null because of unrecognized_verdict
+    snap = {
+        "kind": "taskquality-snapshot",
+        "schema_version": 1,
+        "ticket": "acme/widgets#11",
+        "prs": [
+            {
+                "id": "acme/widgets#20",
+                "title": "Closes #11",
+                "body": "",
+                "state": "closed",
+                "created_at": "2030-01-01T01:00:00Z",
+                "merged_at": "2030-01-01T05:00:00Z",
+                "head_sha": "def1234000000000000000000000000000000000",
+                "comments": [],
+                "reviews": [],
+                "ci_runs": [],
+            },
+        ],
+    }
+    inp = {
+        "kind": "taskquality-input",
+        "schema_version": 1,
+        "ticket": "acme/widgets#11",
+        "prs": {
+            "acme/widgets#20": {
+                "verdicts": [
+                    {"at": "2030-01-01T04:00:00Z", "role": "審查", "model": "m", "verdict": "other", "head": "def1234"},
+                ],
+            },
+        },
+    }
+    p_snap = tmp_path / "snap.json"
+    p_in = tmp_path / "input.json"
+    p_snap.write_text(json.dumps(snap))
+    p_in.write_text(json.dumps(inp))
+    r = run_tq("score", "--snapshot", str(p_snap), "--input", str(p_in), "--json")
+    assert r.returncode == 0, r.stderr
+    res = json.loads(r.stdout)
+    pr = res["prs"][0]
+    assert pr["verdicts"] == 1
+    assert pr["first_review_pass"] is None
+    assert pr["fix_rounds"] is None
+    assert any(
+        m["field"] == "prs[acme/widgets#20].fix_rounds" and m["reason"] == "unrecognized_verdict"
+        for m in res["missing"]
+    )
+    assert res["metrics"]["unparsed_verdict_lines"] == 0
 
 
 # Contract C-B4: Verdict sources & C-B4a Formal reviews
@@ -1084,7 +1138,7 @@ def test_c_b9a_clean_flag(tmp_path):
     res2 = json.loads(r2.stdout)
     assert res2["clean"] is False
 
-    # fix_rounds is null due to other -> clean is null with unrecognized_verdict
+    # conclusion outside the whitelist (pre-merge) -> guard: clean is null with unrecognized_verdict
     snap["prs"][0]["comments"] = [
         {"id": 1, "created_at": "2030-01-01T01:30:00Z", "first_line": "審查：m 結論：未知狀態（head aaaaaaa）"}
     ]
@@ -2005,7 +2059,7 @@ def test_c_b4a_review_dismissed(tmp_path):
 
 
 def test_c_b6_approved_head_stale_other(tmp_path):
-    """Last verdict is unrecognized (other) -> approved_head_stale is None (unrecognized_verdict)."""
+    """Last line has a conclusion outside the whitelist -> guard nulls approved_head_stale (unrecognized_verdict)."""
     snap = {
         "kind": "taskquality-snapshot",
         "schema_version": 1,

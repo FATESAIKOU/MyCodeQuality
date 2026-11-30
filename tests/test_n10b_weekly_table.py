@@ -310,7 +310,7 @@ def _tq_snapshot(*, state_merged=True, head_sha=HEAD, comments=None):
     return {"kind": "taskquality-snapshot", "schema_version": 1, "ticket": "acme/widgets#11", "prs": [pr]}
 
 
-def _comment(head, verdict="pass"):
+def _comment(head, verdict="可以 merge"):
     return {"id": 1, "created_at": "2030-01-02T04:00:00Z",
             "first_line": f"審查：vendor/model-x 結論：{verdict}（head {head}）"}
 
