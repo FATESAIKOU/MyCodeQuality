@@ -739,3 +739,10 @@ tests/test_review_line_vectors.py ──> taskquality.conventions
 5. **L3-3**：PR 清單逐檔列在 §9.1；含 `docs/weekly-driver.md`、`test_n10d_compare.py`、`test_weekly_collect.py`、`test_report_cli.py`、`test_taskquality.py`、`test_compare_examples.py`、`test_n10b_weekly_table.py`＋`tests/data`、`test_warnings.py`、`test_n37_review_line_parsing.py`；另補 `src/mcqreport/cli.py`。
 6. **L3-4／L3-5／L3-6**：`test_review_line_vectors.py` 的描述改成「用 `DEFAULT_CONFIG` 的 regex 匹配後自算期望值」；§4.2 的 r2 註記刪掉，改成 r3 重跑（含 `first_review_head_stale_prs`，0 mismatch）；prototype 的印出字樣不在設計本文，未動。
 7. **T-1／T-2／T-3**：T-1＝0.8.0（PM）；T-2＝PMO 通知 MCC，release note 草稿 §7.5 含「第一次 v1／v2 比較會 exit 2」；T-3 維持（舊 table 讀 v2 仍不 fail closed，靠整組換）。
+
+## 實作後修訂（2026-11-30，PM 核准；以本節為準，與上文衝突處照本節）
+
+1. **`clean` 的守衛（取代 §4.2 的「強制 null 優先於 `c1 == false`」）**：有 pre-merge `unrecognized_verdict` 行的 ticket，`clean` 只把「未審」（c1）與守衛指標（c3–c5）造成的 `false` 改成 `null`；**已知的 `false`（CI 失敗 c2／c6、rework c7）維持 `false`**。理由：`clean=false` 的意思是「已知不乾淨」，結論不可讀不該把已知不乾淨洗成不知道；`test_c_b9a_clean_flag` 與 `test_c16_definite_rework_false_is_not_turned_into_null` 釘住。四項指標與 `first_review_head_stale_prs` 的守衛不變。
+2. **ticket 層 reason**：`metric_missing[m] = (原 reason − {no_verdict}) ∪ {unrecognized_verdict}`（保留 `input_null` 等其他原因）。
+3. **C-14／半形括號**：模型欄的半形括號文字併入 `model`（§2.2 的 regex 如實），`審查：vendor/model-x (custom note) 結論：可以 merge（head 1111111）` 是 `parsed=true`、`model="vendor/model-x (custom note)"`；C-14 與 §7.2 裡「半形註記維持 unparsed」的字句作廢，以 row-03／row-19 的向量與 `test_halfwidth_paren_text_is_part_of_model_not_a_note` 為準。
+4. 全套測試需要已安裝套件的環境（例如 repo 外的 venv），單用 `PYTHONPATH=src` 會有環境性失敗（與本單無關）。
