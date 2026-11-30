@@ -69,10 +69,19 @@ def utc(value: datetime.datetime) -> str:
     return value.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# taskquality-report: 1 (old artifacts, read by re-scoring) and 2 (D-13). Only place this list is written.
+REPORT_SCHEMA_VERSIONS = (1, 2)
+
+
 def kind_accepts(kind: str, value) -> bool:
     """index.json files[] schema_version per kind (M1). Strict: bool is not an int. Config takes what taskquality reads;
-    snapshot, report and any unknown kind accept only 1."""
-    versions = CONFIG_SCHEMA_VERSIONS if kind == "taskquality-config" else (1,)
+    report accepts 1 or 2 (REPORT_SCHEMA_VERSIONS); snapshot and any unknown kind accept only 1."""
+    if kind == "taskquality-config":
+        versions = CONFIG_SCHEMA_VERSIONS
+    elif kind == "taskquality-report":
+        versions = REPORT_SCHEMA_VERSIONS
+    else:
+        versions = (1,)
     return type(value) is int and value in versions
 
 

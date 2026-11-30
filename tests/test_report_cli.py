@@ -687,3 +687,19 @@ def test_c_p13_new_metric_keys_leave_index_shape_alone(capsys, tmp_path):
     assert set(new_index["files"][0]) == {"kind", "name", "schema_version", "sha256"}
     assert new_index["files"][0]["sha256"] == hashlib.sha256((tmp_path / "new" / "qmetrics-repo.json").read_bytes()).hexdigest()
     assert new_index["files"][0]["sha256"] != old_index["files"][0]["sha256"]
+
+
+def test_d13_index_records_report_schema_version_as_is_and_index_stays_1(capsys, tmp_path):
+    """D-13: files[].schema_version is copied from each file (report 1 and 2 both appear);
+    the index's own schema_version stays 1."""
+    rep1 = write_json(tmp_path / "taskquality-report.json", {"kind": "taskquality-report", "schema_version": 1})
+    other = tmp_path / "w"
+    other.mkdir()
+    rep2 = write_json(other / "taskquality-report.json", {"kind": "taskquality-report", "schema_version": 2})
+    out1, out2 = tmp_path / "i1.json", tmp_path / "i2.json"
+    assert run(capsys, *index_args([rep1], out1))[0] == 0
+    assert run(capsys, *index_args([rep2], out2))[0] == 0
+    for out, want in ((out1, 1), (out2, 2)):
+        index = json.loads(out.read_text(encoding="utf-8"))
+        assert index["schema_version"] == 1
+        assert [(f["kind"], f["schema_version"]) for f in index["files"]] == [("taskquality-report", want)]

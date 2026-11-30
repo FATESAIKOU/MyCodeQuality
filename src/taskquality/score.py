@@ -79,7 +79,8 @@ def score_warnings(
         )
     if unparsed_count > 0:
         warnings.append(
-            f"unparsed_verdict_lines: {unparsed_count} verdict-like line(s) did not match verdict_pattern"
+            f"unparsed_verdict_lines: {unparsed_count} verdict-like line(s) did not produce a usable verdict "
+            "(pattern mismatch or conclusion not in pass_verdicts/fail_verdicts)"
         )
 
     # ci_workflows names checked against every ci_run in the snapshot; no runs at all means no hint
@@ -129,6 +130,7 @@ def score_ticket(snapshot: dict, input_data: dict | None, config: dict) -> dict:
     pr_results = []
     pr_missing_map = {}
     unrecognized_count = 0
+    has_unrecognized_merged = False
 
     for pr in ticket_prs_raw:
         pr_id = pr["id"]
@@ -214,6 +216,17 @@ def score_ticket(snapshot: dict, input_data: dict | None, config: dict) -> dict:
             first_review_head_stale = not head_sha.startswith(V[0]["head"])
         else:
             first_review_head_stale = None
+
+        # §4.1 guard: a pre-merge line with a non-whitelisted conclusion nulls this PR's per-PR metrics
+        if v_info["unrecognized_verdict_lines"] > 0:
+            first_review_pass = None
+            fix_rounds = None
+            approved_head_stale = None
+            first_review_head_stale = None
+            for field in ("first_review_pass", "fix_rounds", "approved_head_stale", "first_review_head_stale"):
+                missing_dict[field] = "unrecognized_verdict"
+            if state == "merged":
+                has_unrecognized_merged = True
 
         # CI Runs
         raw_runs = pr.get("ci_runs", [])
@@ -363,6 +376,17 @@ def score_ticket(snapshot: dict, input_data: dict | None, config: dict) -> dict:
     else:
         approved_head_stale = sum(1 for p in candidate_merged if p["approved_head_stale"] is True)
 
+    # §4.1 guard (ticket level): any merged PR with such a pre-merge line nulls these four metrics
+    if has_unrecognized_merged:
+        review_first_pass = None
+        fix_rounds = None
+        approved_head_stale = None
+        first_review_head_stale_prs = None
+        # "no_verdict" (no usable candidate) becomes "unrecognized_verdict"; other reasons are kept
+        for m_name in ("review_first_pass", "fix_rounds", "approved_head_stale", "first_review_head_stale_prs"):
+            reasons = metric_missing.get(m_name, set()) - {"no_verdict"}
+            metric_missing[m_name] = reasons | {"unrecognized_verdict"}
+
     # ci_first_green
     if any(p["ci_first_green"] is None and pr_missing_map[p["pr"]].get("ci_first_green") == "ci_incomplete" for p in merged_prs):
         ci_first_green = None
@@ -494,7 +518,23 @@ def score_ticket(snapshot: dict, input_data: dict | None, config: dict) -> dict:
             c7 = (rework_prs == 0)
 
         all_conds = [c1, c2, c3, c4, c5, c6, c7]
-        if any(c is False for c in all_conds):
+        # §4.1: the guard forces null over clean=false caused by "unreviewed" (c1) or the guarded
+        # metrics (c3–c5). A definite false from CI (c2, c6) or rework (c7) is not unknown and stays false.
+        definite_false = any(c is False for c in (c2, c6, c7))
+        if has_unrecognized_merged and not definite_false:
+            clean = None
+            for name, value in (
+                ("review_first_pass", review_first_pass),
+                ("fix_rounds", fix_rounds),
+                ("approved_head_stale", approved_head_stale),
+            ):
+                if value is None:
+                    clean_reasons.update(metric_missing.get(name, set()))
+            for c in all_conds:
+                if isinstance(c, tuple) and c[0] is None and c[1]:
+                    clean_reasons.update(c[1])
+            clean_reasons.add("unrecognized_verdict")
+        elif any(c is False for c in all_conds):
             clean = False
         elif all(c is True for c in all_conds):
             clean = True
@@ -573,6 +613,7 @@ def score_ticket(snapshot: dict, input_data: dict | None, config: dict) -> dict:
             "fix_rounds",
             "re_reviews",
             "approved_head_stale",
+            "first_review_head_stale",
             "ci_first_green",
             "rework",
         ]:

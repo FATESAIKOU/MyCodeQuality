@@ -14,7 +14,7 @@ from mcqreport.compare import compare_tables, render_md as render_compare_md
 from mcqreport.index import build_index
 from mcqreport.names import code_name, task_name
 from mcqreport.selection import EVENTS, select_tickets, summary_text
-from mcqreport.table import build_table, render_md
+from mcqreport.table import REPORT_SCHEMA_VERSION, build_table, render_md
 
 EXIT_OK = 0
 EXIT_TOOL_ERROR = 2
@@ -176,6 +176,9 @@ def _load_reports(directory):
         report = read_json_file(path, name)
         if not isinstance(report, dict) or report.get("kind") != "taskquality-report":
             raise ToolError("bad_report", f"{name} is not a taskquality-report")
+        version = report.get("schema_version")
+        if type(version) is not int or version != REPORT_SCHEMA_VERSION:
+            raise ToolError("bad_schema_version", f"{name} schema_version {version!r} must be {REPORT_SCHEMA_VERSION}")
         ticket = report.get("ticket")
         if not isinstance(ticket, str):
             raise ToolError("bad_report", f"{name} needs a string ticket")

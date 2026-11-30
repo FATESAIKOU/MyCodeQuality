@@ -1,6 +1,6 @@
 {
   "clean": false,
-  "config_digest": "sha256:d81a3345c0f0d7c2b0630be4dc96f4f4c9d999b3f09ff644079308deef9a520e",
+  "config_digest": "sha256:d6b5df677f7fca58575033f8b81d3118148ed813901555efcd3caa77bda8d785",
   "counters": null,
   "excluded_prs": [],
   "kind": "taskquality-report",
@@ -98,7 +98,7 @@
       "verdicts_source": "comments"
     }
   ],
-  "schema_version": 1,
+  "schema_version": 2,
   "status": "complete",
   "ticket": "acme/widgets#11",
   "tool_version": "0.7.1",

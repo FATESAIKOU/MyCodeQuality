@@ -75,10 +75,10 @@ def flags(without_review=(), without_ci=(), mismatch=()):
     }
 
 
-def table(summary_obj, rows=None, window=("2030-01-01T00:00:00Z", "2030-01-08T00:00:00Z"), flags_obj=None):
+def table(summary_obj, rows=None, window=("2030-01-01T00:00:00Z", "2030-01-08T00:00:00Z"), flags_obj=None, version=1):
     out = {
         "kind": "mcq-weekly-table",
-        "schema_version": 1,
+        "schema_version": version,
         "tool_version": __version__,
         "window": {"from": window[0], "to": window[1]},
         "rows": rows if rows is not None else [],
@@ -329,13 +329,13 @@ def test_N10d_same_digest_and_version_gives_no_warning():
     ("mutate", "code"),
     [
         (lambda t: t.update(kind="mcq-weekly-compare"), "bad_kind"),
-        (lambda t: t.update(schema_version=2), "bad_schema_version"),
+        (lambda t: t.update(schema_version=3), "bad_schema_version"),
         (lambda t: t.update(schema_version=True), "bad_schema_version"),
         (lambda t: t["summary"].pop("prs_merged"), "bad_table"),
         (lambda t: t["summary"].update(ci_first_green=None), "bad_table"),
         (lambda t: t.update(rows=[1]), "bad_table"),
     ],
-    ids=["kind", "schema-2", "schema-bool", "missing-column", "ratio-null", "row-not-object"],
+    ids=["kind", "schema-3", "schema-bool", "missing-column", "ratio-null", "row-not-object"],
 )
 def test_N10d_wrong_table_is_exit_2_with_one_line_error(tmp_path, capsys, mutate, code):
     bad = table(summary())
@@ -386,10 +386,36 @@ def test_N10d_compare_object_has_kind_versions_windows_and_counts():
                   window=("2030-01-08T00:00:00Z", "2030-01-15T00:00:00Z"))
     out = compare_tables(before, after)
     assert out["kind"] == "mcq-weekly-compare"
-    assert out["schema_version"] == 1
+    assert out["schema_version"] == 1  # compare output format stays 1 (§7.4)
     assert out["tool_version"] == __version__
-    assert out["before"] == {"window": before["window"], "tickets": 20}
-    assert out["after"]["window"] == after["window"]
+    assert out["before"] == {"window": before["window"], "tickets": 20, "schema_version": 1}
+    assert out["after"] == {"window": after["window"], "tickets": 20, "schema_version": 1}
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_N10d_same_version_tables_compare_and_record_the_input_version(version):
+    before = table(summary(), version=version)
+    after = table(summary(prs_merged=31), version=version)
+    out = compare_tables(before, after)
+    assert out["before"]["schema_version"] == version
+    assert out["after"]["schema_version"] == version
+    assert out["schema_version"] == 1
+    assert "report_schema_version_differs" not in out["warnings"]
+
+
+@pytest.mark.parametrize(("before_v", "after_v"), [(1, 2), (2, 1)])
+def test_N10d_mixed_versions_are_refused_with_both_numbers(tmp_path, capsys, before_v, after_v):
+    before, after = tmp_path / "before.json", tmp_path / "after.json"
+    before.write_text(json.dumps(table(summary(), version=before_v)), encoding="utf-8")
+    after.write_text(json.dumps(table(summary(), version=after_v)), encoding="utf-8")
+    out_path = tmp_path / "c.json"
+    rc = main(["compare", str(before), str(after), "--out", str(out_path)])
+    out, err = capsys.readouterr()
+    assert rc == 2 and out == ""
+    assert err.startswith("mcq-report: error bad_schema_version: ")
+    assert f"before schema_version {before_v}" in err and f"after schema_version {after_v}" in err
+    assert err.count("\n") == 1
+    assert not out_path.exists()
 
 
 def test_N10d_markdown_one_metric_per_row_with_sample_wording_and_dashes():

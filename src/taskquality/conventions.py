@@ -21,7 +21,7 @@ DEFAULT_CONFIG = {
     ],
     "verdict_sources": ["comments"],
     "github_review_role": "審查",
-    "verdict_pattern": r"^(?P<role>\S*審查)：(?P<model>[^\s（）]+)(?:（(?P<note>[^）]*)）)? 結論：(?P<verdict>[^（]+)（head (?P<head>[0-9a-f]{7,40})(?:[；;][^）]*)?）",
+    "verdict_pattern": r"^(?P<role>\S*審查)：(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)*)(?:(?:（(?P<note>[^）]*)） ?)| )結論：(?P<verdict>[^（]+?)(?:（[^）]*）)?（(?:(?![0-9a-f]{7})(?!head )[^）;；])*head (?P<head>[0-9a-f]{7,40})(?:[；;，,][^）]*)?）",
     "review_roles": ["審查"],
     "pass_verdicts": ["可以 merge", "通過"],
     "fail_verdicts": ["要修", "要退回", "要退回設計"],
@@ -129,6 +129,89 @@ def detect_rework(
 VERDICT_LINE_PREFIX_RE = re.compile(r"^\S*審查：")
 STRUCTURE_NOTE_MARKERS = ("架構", "結構")
 
+# §2.1 / §2.3: built-in grammar has two patterns; the arch one is picked by role (§3.1)
+ARCH_VERDICT_PATTERN = r"^(?P<role>\S*審查)：(?:(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)*)(?:(?:（(?P<note>[^）]*)） ?)| ))?結論：(?P<verdict>[^（]+?)(?:（[^）]*）)?（(?:(?![0-9a-f]{7})(?!head )[^）;；])*head (?P<head>[0-9a-f]{7,40})(?:[；;，,][^）]*)?）"
+ARCH_ROLE_PREFIXES = ("架構", "結構", "架構師")
+ARCH_ROLE_SUFFIX = "審查"
+ROLE_CAPTURE_RE = re.compile(r"^(\S*審查)：")
+_ARCH_VERDICT_RE = re.compile(ARCH_VERDICT_PATTERN)
+
+
+def is_builtin_grammar(config: dict) -> bool:
+    """True when verdict_pattern is exactly the built-in string (§2.4).
+
+    Only then does the whitelist (§4) apply; a custom pattern keeps the v0.7.1 behaviour.
+    """
+    return config["verdict_pattern"] == DEFAULT_CONFIG["verdict_pattern"]
+
+
+def _is_arch_role_line(line: str) -> bool:
+    """§3.1: role starts with 架構／結構／架構師 and ends with 審查 (not merely contains it)."""
+    m = ROLE_CAPTURE_RE.match(line)
+    if m is None:
+        return False
+    role = m.group(1)
+    return role.startswith(ARCH_ROLE_PREFIXES) and role.endswith(ARCH_ROLE_SUFFIX)
+
+
+def evaluate_review_line(line: str, config: dict, *, compiled=None) -> dict:
+    """Classify one comment first line (§2.5). Reads nothing outside `line` and `config`.
+
+    Keys: parsed, role, model, note, verdict_class, head, counts_as_review, unparsed,
+    nonstandard, structure_note, and the internal verdict_raw / unrecognized_verdict.
+    `unrecognized_verdict` is only for the score guard (§4); it is never reported as a vector field.
+    """
+    # §2.1: the arch pattern applies only to the built-in grammar and an arch role
+    arch = is_builtin_grammar(config) and _is_arch_role_line(line)
+    verdict_re = _ARCH_VERDICT_RE if arch else (compiled or re.compile(config["verdict_pattern"]))
+    result = {
+        "parsed": False, "role": None, "model": None, "note": None, "verdict_class": None,
+        "head": None, "counts_as_review": False, "unparsed": False, "nonstandard": False,
+        "structure_note": False, "verdict_raw": None, "unrecognized_verdict": False,
+    }
+    m = verdict_re.match(line)
+    if m is None:
+        result["unparsed"] = VERDICT_LINE_PREFIX_RE.match(line) is not None
+        return result
+    # the arch pattern may omit the model (§2.3); the general pattern never does
+    required = ("role", "verdict", "head") if arch else ("role", "model", "verdict", "head")
+    if any(m.group(g) is None for g in required):
+        # v0.7.1: a line with a missing required group is skipped silently
+        return result
+
+    role = m.group("role")
+    model = m.group("model")
+    if model is None:
+        model = ""  # §2.3: an arch line without a model has model "" (not null)
+    note = m.group("note") if "note" in verdict_re.groupindex else None
+    verdict_raw = m.group("verdict").strip()
+    head = m.group("head").lower()
+    head_end = m.end("head")
+    if verdict_raw in config["pass_verdicts"]:
+        v_kind = "pass"
+    elif verdict_raw in config["fail_verdicts"]:
+        v_kind = "fail"
+    else:
+        v_kind = "other"
+    result.update(parsed=True, role=role, model=model, note=note, head=head,
+                  verdict_class=v_kind, verdict_raw=verdict_raw)
+
+    if role not in config["review_roles"]:
+        return result
+    if note and any(marker in note for marker in STRUCTURE_NOTE_MARKERS):
+        result.update(structure_note=True)
+        return result
+    if v_kind == "other" and is_builtin_grammar(config):
+        # Countable candidate whose conclusion is not whitelisted: not a usable verdict (§4.1)
+        result.update(parsed=False, role=None, model=None, note=None, verdict_class=None,
+                      head=None, verdict_raw=None, unparsed=True, unrecognized_verdict=True)
+        return result
+
+    result.update(counts_as_review=True)
+    if line[head_end : head_end + 1] in ("；", ";", "，", ","):
+        result.update(nonstandard=True)
+    return result
+
 
 def extract_verdicts_detailed(
     pr: dict,
@@ -142,14 +225,16 @@ def extract_verdicts_detailed(
     - `verdicts`: V_list, or None when input explicitly provides verdicts as null
     - `post_merge_verdicts`: review verdicts of a merged PR whose `at` is after `merged_at`
     - `unparsed_verdict_lines`: comment first lines that look like verdict lines
-      (`^\\S*審查：`) but do not match verdict_pattern (comments source only)
+      (`^\\S*審查：`) but give no usable verdict (no pattern match, or conclusion not whitelisted)
     - `structure_note_verdicts`: verdict lines dropped because their `note`
       group mentions architecture/structure (only when the pattern has a `note` group)
+    - `unrecognized_verdict_lines`: internal count for the score guard (§4.1); pre-merge only
     """
     pr_id = pr["id"]
     unparsed_verdict_lines = 0
     structure_note_verdicts = 0
     nonstandard_verdict_lines = 0
+    unrecognized_at = []
 
     if input_prs_override and pr_id in input_prs_override and "verdicts" in input_prs_override[pr_id]:
         verdicts_source = "input"
@@ -174,44 +259,27 @@ def extract_verdicts_detailed(
         verdicts_source = "+".join(s for s in ["comments", "reviews"] if s in config["verdict_sources"])
         V = []
         verdict_re = re.compile(config["verdict_pattern"])
-        has_note_group = "note" in verdict_re.groupindex
 
         if "comments" in config["verdict_sources"]:
             for c in pr.get("comments", []):
-                line = c.get("first_line") or ""
-                m = verdict_re.match(line)
-                if m is None:
-                    if VERDICT_LINE_PREFIX_RE.match(line):
-                        unparsed_verdict_lines += 1
-                    continue
-                if any(m.group(g) is None for g in ("role", "model", "verdict", "head")):
-                    continue
-                role = m.group("role")
-                if role in config["review_roles"]:
-                    if has_note_group:
-                        note = m.group("note")
-                        if note and any(marker in note for marker in STRUCTURE_NOTE_MARKERS):
-                            structure_note_verdicts += 1
-                            continue
-                    raw_verdict = m.group("verdict").strip()
-                    if raw_verdict in config["pass_verdicts"]:
-                        v_kind = "pass"
-                    elif raw_verdict in config["fail_verdicts"]:
-                        v_kind = "fail"
-                    else:
-                        v_kind = "other"
-                    head = m.group("head").lower()
-                    head_end = m.end("head")
-                    if line[head_end : head_end + 1] in ("；", ";"):
-                        nonstandard_verdict_lines += 1
+                r = evaluate_review_line(c.get("first_line") or "", config, compiled=verdict_re)
+                if r["unparsed"]:
+                    unparsed_verdict_lines += 1
+                if r["structure_note"]:
+                    structure_note_verdicts += 1
+                if r["nonstandard"]:
+                    nonstandard_verdict_lines += 1
+                if r["unrecognized_verdict"]:
+                    unrecognized_at.append(c["created_at"])
+                if r["counts_as_review"]:
                     V.append({
                         "at": c["created_at"],
                         "source_order": 0,
                         "id": c["id"],
-                        "role": role,
-                        "model": m.group("model"),
-                        "verdict": v_kind,
-                        "head": head,
+                        "role": r["role"],
+                        "model": r["model"],
+                        "verdict": r["verdict_class"],
+                        "head": r["head"],
                     })
 
         if "reviews" in config["verdict_sources"]:
@@ -240,6 +308,11 @@ def extract_verdicts_detailed(
     # N37 decision 3: only verdicts at or before merged_at count; later ones are separate.
     post_merge_verdicts = 0
     merged_at = pr.get("merged_at")
+    # §4.1: the guard counts only pre-merge unrecognized lines (all of them when not merged)
+    if merged_at is None:
+        unrecognized_verdict_lines = len(unrecognized_at)
+    else:
+        unrecognized_verdict_lines = sum(1 for at in unrecognized_at if at <= merged_at)
     if V and merged_at is not None:
         kept = [v for v in V if v["at"] <= merged_at]
         post_merge_verdicts = len(V) - len(kept)
@@ -252,4 +325,5 @@ def extract_verdicts_detailed(
         "structure_note_verdicts": structure_note_verdicts,
         "unparsed_verdict_lines": unparsed_verdict_lines,
         "nonstandard_verdict_lines": nonstandard_verdict_lines,
+        "unrecognized_verdict_lines": unrecognized_verdict_lines,
     }

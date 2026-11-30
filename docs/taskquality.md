@@ -133,7 +133,7 @@
   "ticket_ref_keywords": ["closes", "close", "closed", "fixes", "fix", "fixed", "resolves", "resolve", "resolved", "refs", "ref"],
   "verdict_sources": ["comments"],
   "github_review_role": "審查",
-  "verdict_pattern": "^(?P<role>\\S*審查)：(?P<model>[^\\s（）]+)(?:（(?P<note>[^）]*)）)? 結論：(?P<verdict>[^（]+)（head (?P<head>[0-9a-f]{7,40})(?:[；;][^）]*)?）",
+  "verdict_pattern": "^(?P<role>\\S*審查)：(?P<model>[^（）\\s]+(?: (?!結論：)[^（）\\s]+)*)(?:(?:（(?P<note>[^）]*)） ?)| )結論：(?P<verdict>[^（]+?)(?:（[^）]*）)?（(?:(?![0-9a-f]{7})(?!head )[^）;；])*head (?P<head>[0-9a-f]{7,40})(?:[；;，,][^）]*)?）",
   "review_roles": ["審查"],
   "pass_verdicts": ["可以 merge", "通過"],
   "fail_verdicts": ["要修", "要退回", "要退回設計"],
@@ -164,7 +164,7 @@
 
 ## 4. 報告格式（Report）
 
-`taskquality score --json` 產出之報告結構如下：
+`taskquality score --json` 產出之報告結構如下。報告的 `schema_version` 目前為 `2`（0.7.1 以前為 `1`）：鍵集合與 v0.7.1 相同，但指標值的語義變了（白名單、守衛、放寬、架構角色），同一份輸入前後可能算出不同值，兩版不可直接比。`mcq-report table` 只收 `schema_version` 2 的報告。
 
 ```json
 {
@@ -241,7 +241,7 @@
       "verdicts_source": "comments"
     }
   ],
-  "schema_version": 1,
+  "schema_version": 2,
   "status": "complete",
   "ticket": "acme/widgets#11",
   "tool_version": "0.7.1",
@@ -284,13 +284,15 @@
 ### 提示（`warnings`）
 `warnings` 是只加不改的提示：不影響任何指標、`clean`、`missing` 或 `config_digest`，人看的摘要（不帶 `--json`）會以 `warning: <代碼>` 一行一個印出。字串依字典序排序、去重；沒有觸發時是 `[]`。目前有三種：
 
-- `unparsed_verdict_lines: N verdict-like line(s) did not match verdict_pattern`：工單已合併 PR（merged PR）留言中，有 N 筆第一行符合 `^\S*審查：` 但整行不符合 `verdict_pattern`（與 metrics 的加總範圍一致，只看 comments 來源）。留言的實際文字不會出現在提示裡。
-- `unrecognized_verdict: N verdict line(s) …`：工單各 PR 的審查行中，有 N 筆結論字既不在 `pass_verdicts` 也不在 `fail_verdicts`（即 `other`）。這些審查行已被認得（格式正確），只是結論字不在清單裡，所以審查各項會是 `null`（`unrecognized_verdict`）。**結論字的實際文字不會出現在提示裡**。處理：若那是團隊慣用的通過字（例如只寫「可以」），在自己的 config 的 `pass_verdicts` 加上它；若是要修的字，加進 `fail_verdicts`。不要靠改內建預設。
+- `unparsed_verdict_lines: N verdict-like line(s) did not produce a usable verdict (pattern mismatch or conclusion not in pass_verdicts/fail_verdicts)`：工單已合併 PR（merged PR）留言中，有 N 筆第一行符合 `^\S*審查：` 但沒有可用結論：整行不符合 `verdict_pattern`，或結論字不在 `pass_verdicts`／`fail_verdicts`（與 metrics 的加總範圍一致，只看 comments 來源）。留言的實際文字不會出現在提示裡。
+- `unrecognized_verdict: N verdict line(s) …`：審查行中有 N 筆的結論字是 `other` 而且進入了審查序列。內建文法下，留言的結論字不在清單裡會變成 `unparsed`（見上一行），所以這個提示只會在 `--input` 覆寫 `verdict: "other"`、或自訂 `verdict_pattern` 時出現。**結論字的實際文字不會出現在提示裡**。處理：若那是團隊慣用的通過字（例如只寫「可以」），在自己的 config 的 `pass_verdicts` 加上它；若是要修的字，加進 `fail_verdicts`。不要靠改內建預設。
 - `ci_workflows_unmatched: <名稱>`：config 的 `ci_workflows` 有一項，與快照中任何 CI run 的 workflow 名稱都不相等（通常是改名，或寫錯）。這一項因此對不上任何 run，PR 會靜靜地變成 `no_ci_runs`。快照裡一筆 CI run 都沒有時不提示（那是 `no_ci_runs` 本來的訊息）；`ci_workflows` 是 `null` 時也不提示。若只差大小寫，訊息改為 `ci_workflows_unmatched: <名稱> (case differs from an existing workflow name)`，並不列出實際名稱。比對範圍是整個快照的 CI run（包括被排除的 PR 與 `run_attempt` 不是 1 的 run）：警告只抓「名稱在整個快照裡都對不到」；工單本身沒有符合的 run 時，仍由 `missing` 的 `no_ci_runs` 反映。處理：把 config 的名字改成 GitHub Actions 顯示的 workflow `name:` 一字不差的寫法。
 
 ### 審查行解析與新欄位（N37）
 - **合併前結論序列過濾**：對已合併（`merged`）的 PR，結論序列 V 只採計 `at ≤ merged_at`（同一秒算在內）；`at > merged_at` 的審查行另外計入 PR 層的 `post_merge_verdicts`，不進入一次通過、修訂輪數、重審、approved_head_stale 或未審先合的判斷。`open` 與 `closed_unmerged` PR 不進行時間過濾。`--input` 覆寫的 `verdicts` 亦同樣適用此過濾規則。
 - **結構審查註記排除**：若 config 的 `verdict_pattern` 定義了名為 `note` 的擷取群組，且 `role` 屬於 `review_roles`，當 `note` 內容含有「架構」或「結構」字樣時，該審查行不進入 V，改計入 `structure_note_verdicts`。若 pattern 未包含 `note` 群組，此規則不作用。
+- **結論白名單與守衛（1a）**：內建文法下，可計入角色（`review_roles`，預設 `審查`）的留言結論字必須在 `pass_verdicts`／`fail_verdicts` 內；不在清單裡的行不進 V、計入 `unparsed_verdict_lines`，並讓合併前有這種行的 PR 的審查各項與 `clean` 變成 `null`（`unrecognized_verdict`）。合併後才貼的這類行不觸發守衛。pattern 形狀失敗（例如 `要修（head abc1234說明）`）維持舊行為，不觸發守衛。自訂 `verdict_pattern`（與內建字串不相等）不套用白名單與守衛，維持 v0.7.1 行為。`unrecognized_verdict_lines` 是內部計數，不出現在報告頂層、`metrics` 或 `prs`，也不發 warning。
+- **架構／結構角色行（93 commit 2）**：角色以「架構」「結構」「架構師」開頭且以「審查」結尾（例如 `架構審查：…`）的行，用架構 pattern，模型欄可省略（`model=""`）；這類行不計入一般審查指標（`counts_as_review=false`），也不觸發守衛。`資料結構審查` 這類只是含字樣的角色仍走一般 pattern。沒有新的指標鍵。
 - **head 括號內補充說明容忍**：pattern 的 head 段支援 `（head (?P<head>[0-9a-f]{7,40})(?:[；;][^）]*)?）`，當 head 後接全形或半形分號時，容忍括號內之補充說明，補充說明不進任何指標。此類解析成功但屬非標準寫法之審查行，計入 PR 層的 `nonstandard_verdict_lines`。
 - **指標加總與新欄位**：
   - PR 層：`nonstandard_verdict_lines`、`post_merge_verdicts`、`structure_note_verdicts`、`unparsed_verdict_lines`。
@@ -332,7 +334,7 @@
 - `input_missing`: 外部輸入檔案未提供（或整個鍵未給定）。
 - `input_null`: 外部輸入檔案顯式給予 `null`。
 - `no_verdict`: PR 無任何合格的審查結論。
-- `unrecognized_verdict`: 審查結論字無法比對至 `pass_verdicts` 或 `fail_verdicts`（即 `other`）。
+- `unrecognized_verdict`: 審查結論字不可用：留言的結論字不在 `pass_verdicts`／`fail_verdicts`（白名單失敗，內建文法）。合併前有這種行的 PR，其審查各項（`review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale`）與 ticket 的 `review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale_prs`、`clean` 為 `null`，理由都是這個代碼。`--input` 覆寫的 `other` 不走守衛：只讓 `first_review_pass`、`fix_rounds`、`approved_head_stale`、`clean` 為 `null`（同樣理由），`first_review_head_stale` 與 `first_review_head_stale_prs` 照舊計算。
 - `no_ci_runs`: PR 無符合條件的 attempt 1 CI 記錄。
 - `ci_incomplete`: 首個 head 上的 CI 尚未全部完成。
 - `pr_open`: 仍有 PR 處於開啟狀態，工單尚未結束。

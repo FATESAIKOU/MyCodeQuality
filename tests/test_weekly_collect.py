@@ -427,13 +427,31 @@ def test_c7_table_keeps_format_and_adds_top_level_keys_only(tmp_path):
                 issues={R1: [issue_row(1, CLOSED), issue_row(2, CLOSED)]})  # #2 must be in the c/d population (M3)
     assert collect(tmp_path, gh) == 0
     t = table_of(tmp_path)
-    assert t["kind"] == "mcq-weekly-table" and t["schema_version"] == 1
+    assert t["kind"] == "mcq-weekly-table" and t["schema_version"] == 2  # D-13: the table follows the report version
     assert t["incomplete"] is False and t["incomplete_reasons"] == []
     assert t["provisional_tickets"] == 1
     assert t["failed_tickets"] == []
     assert t["notes"] == ["cross-repo PRs are not counted (search_repos = own repo)"]
     assert set(t) >= {"kind", "schema_version", "tool_version", "window", "incomplete", "incomplete_reasons", "rows", "summary", "flags",
                       "failed_tickets", "provisional_tickets", "notes"}
+
+
+@pytest.mark.parametrize("index_version, ok", [(1, True), (2, True), (3, False)])
+def test_c24_index_taskquality_report_accepts_1_and_2_only(tmp_path, index_version, ok):
+    """C-24: index files[] taskquality-report takes 1 and 2 (collect re-scores; the report body is not read)."""
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(410, task_name(R1, 1)))},
+                zips={410: artifact_zip(R1, 1, index_schema={"taskquality-report": index_version})},
+                issues={R1: [issue_row(1, CLOSED)]})
+    rc = collect(tmp_path, gh, extra=["--no-missing-check"])
+    t = table_of(tmp_path)
+    if ok:
+        assert rc == 0
+        assert t["failed_tickets"] == []
+        assert t["schema_version"] == 2
+        assert all("report_schema_version" not in r for r in t["rows"])
+    else:
+        assert rc == 3
+        assert t["failed_tickets"] == [{"ticket": f"{R1}#1", "stage": "verify", "code": "files_bad_shape"}]
 
 
 def test_extra9_collect_table_reads_in_compare_end_to_end(tmp_path):

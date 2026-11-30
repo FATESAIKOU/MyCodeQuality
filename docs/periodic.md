@@ -15,16 +15,22 @@
 ```
 
 - `審查`、`結論` 後面是**全形冒號** `：`。
-- `<model>` 與 `結論` 之間是**一個半形空白**。
+- `<model>` 與 `結論` 之間是**一個半形空白**；若有註記，註記的 `）` 之後可接零或一個半形空白。
 - `<model>` 後可接**一個**全形括號註記 `（<註記>）`（內容不含 `）`，可含空白），註記不進入審查指標。若註記內容含有「架構」或「結構」字樣（例如 `（架構師結構審）`），視為結構審查、不進入審查指標，改計入 `structure_note_verdicts`。這條是舊寫法的相容規則；架構師的結構審查一律寫成 `結構審查：` 開頭。半形括號 `(…)` 不當註記：它會整段併進 `<model>`，該行照一般審查計入，即使內容含「結構」也不算結構審查；請一律用全形。
-- 括號是**全形** `（` `）`；`head` 與 SHA 之間是一個半形空白。
+- 括號是**全形** `（` `）`；`head` 與 SHA 之間是一個半形空白。`head` 括號前可以有前綴（例如 `（原審 head 4cac21d）`、`（r4 修正，head 30b3c96）`），但前綴不能含第二個 SHA 或分號（`（審查對象 1111111；head 2222222）` 不算）。
+- 結論後可以有**一組**全形括號補充（例如 `要修（輕）（head e786beb）`）；兩組不行，半形括號 `(輕)` 會併進結論字，不在白名單就不算結論。
+- head 後的補充可以用 `；`、`;`、`，`、`,` 開頭；直接接文字（`（head 4cac21d說明）`）不算。
 - SHA 是**小寫**十六進位，7～40 碼。
-- `<provider>/<model>` 中間不能有空白或全形括號。
+- `<provider>/<model>`（模型欄）中間可以有半形空白與半形括號（例如 `Vendor Model X (Medium)`）；不能有全形空白或全形括號。
 - 對於已合併（`merged`）的 PR，結論序列只採計 `at ≤ merged_at`（同一秒算在內）；合併後才貼的審查行另計入 `post_merge_verdicts`，不進入一次通過、要修輪數、重審、approved_head_stale 或未審先合的判斷。
 - `<結論字>` 只能是下列之一：
   - 通過：`可以 merge`、`通過`
   - 要修：`要修`、`要退回`、`要退回設計`
-  - 其他字會被當成 `other`，該 PR 的審查各項（`review_first_pass`、`fix_rounds` 等）會是 `null`（`unrecognized_verdict`）；`re_reviews` 不受影響，仍是數字（實測為 `0`）。報告的 `warnings` 會列出這種情況（`unrecognized_verdict: N …`，不含結論字本身）。
+  - 其他字**不是結論**：這一行沒有可用結論（`parsed=false`、`unparsed=true`），不會被當成通過或要修。報告的 `warnings` 會列出 `unparsed_verdict_lines: N …`（不含結論字本身）。
+  - 若 PR 在合併前有這種行，該 PR 的審查各項（`review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale`）與 ticket 的 `clean` 會是 `null`（`unrecognized_verdict`）；`re_reviews` 不在守衛內，依剩下的審查序列計算。合併後才貼的這類行不觸發守衛。
+  - 半形括號的結論（`要修 (輕)（head 1111111）`）形狀匹配但結論字不在白名單，**會觸發守衛**；全形兩組（`要修（輕）（補充）（head 1111111）`）pattern 不匹配，**不觸發守衛**（只計入 `unparsed`，與 v0.7.1 相同）。
+  - 同一行有兩個結論時，第一個結論與 head 勝出，第二個被忽略。
+  - `clean` 不是單調的：一個 PR 都沒留言時 `clean=false`（未審）；只貼一行無法辨識的審查行時 `clean=null`（守衛）。加一行無法辨識的行會讓 `false` 變成 `null`，這不是變好，只是「不知道」。
 - 補充說明寫在 `）` **之後**（同一行），或寫在第二行以下。不要寫進 head 的括號裡；括號內的補充（`（head 4cac21d；無高）`）會被容忍、照常計入審查，但記入 `nonstandard_verdict_lines`，不算標準寫法。
 - 這一行必須是留言的**第一行**，前面不能有空白或 markdown。
 - 結論與 `（head <7 碼>）` 必須寫在**同一行**（第一行）：只存留言的第一行，結論後面換行才寫的 `（head …）` 看不到，整行會被當成不是審查行（不是「結論字串帶換行」），這一輪就算不到。細節放第二行以後。
@@ -49,15 +55,16 @@
 | `審查：vendor/model-x 結論：可以 merge（head 4cac21）` | ❌ 只有 6 碼 |
 | `審查：vendor/model-x 結論：可以 merge（head: 4cac21d）` | ❌ `head:` 多了冒號 |
 | `審查：vendor/model-x 結論：可以 merge（head 4cac21d；無高）` | ✅ 通過（容忍 head 括號內有補充，計入 nonstandard_verdict_lines） |
-| `審查：vendor/model-x 結論：可以 merge（無阻擋項）（head 4cac21d）` | ❌ head 前多一組括號 |
-| `審查：vendor/model-x 結論：要修（輕）（head e786beb）` | ❌ 同上 |
-| `審查：vendor/Model X (Medium) 結論：可以 merge（head 8521f31）` | ❌ 模型名有空白 |
+| `審查：vendor/model-x 結論：可以 merge（無阻擋項）（head 4cac21d）` | ✅ 通過（結論後多一組括號，不進任何指標） |
+| `審查：vendor/model-x 結論：要修（輕）（head e786beb）` | ✅ 要修（同上） |
+| `審查：vendor/Model X (Medium) 結論：可以 merge（head 8521f31）` | ✅ 通過（模型名可含一個半形空白與半形括號） |
 | `審查（第一輪）：vendor/model-x 結論：要修（head 9a05dc4）` | ❌ 角色字後面加了括號 |
 | `**審查**：vendor/model-x 結論：可以 merge（head 4cac21d）` | ❌ markdown |
 | ` 審查：vendor/model-x 結論：可以 merge（head 4cac21d）`（行首有空白） | ❌ |
 | `審查：vendor/model-y 結論：可以 merge` | ❌ 沒有 head |
-| `審查：vendor/model-x 結論：可以merge（head 4cac21d）` | ⚠️ 結論是 `other`（少了空白），審查各項（`review_first_pass`、`fix_rounds` 等）變成 `null`；`re_reviews` 仍是 `0` |
-| `審查：vendor/model-x 結論：可以（head 4cac21d）` | ⚠️ 結論是 `other`（「可以」不在清單裡），審查各項（`review_first_pass`、`fix_rounds` 等）變成 `null`；`re_reviews` 仍是 `0` |
+| `審查：vendor/model-x 結論：可以merge（head 4cac21d）` | ❌ 結論不在白名單（`可以merge`；pattern 形狀匹配，但 `parsed=false`、`unparsed=true`、不進審查序列）。若這是 PR 唯一一行，`unreviewed_merged_prs` 加一，審查各項與 `clean` 回 `null`（`unrecognized_verdict`）。要計入，把字加進自己的 `pass_verdicts`／`fail_verdicts` |
+| `審查：vendor/model-x 結論：可以（head 4cac21d）` | ❌ 結論不在白名單（「可以」；`parsed=false`、`unparsed=true`）。處理同上 |
+| `架構審查：結論：核准（head 7c3e45b）` | 認得，但不進審查指標（架構角色可省略模型；`model` 為空字串） |
 
 ## 2. PR 內文寫單號
 
@@ -94,7 +101,7 @@ Refs #<N>            ← 只是相關（多 PR 的單、不想自動關單時）
 
 ## 3. 不要改內建 config
 
-這些慣例是現行內建 config 的行為。要放寬或改寫其中任何一條，都會改變內建 `config_digest`，讓升版前後的數字不能比較。個別 repo 真的需要不同設定時，用該 repo 的 config 檔，它只影響那個 repo，而且 digest 看得出來。
+這些慣例是現行內建 config 的行為。要放寬或改寫其中任何一條，都會改變內建 `config_digest`，讓升版前後的數字不能比較。內建 pattern 已放寬（模型含空白、註記後空白可省、head 前綴、結論後一組括號、head 後逗號），所以內建 `config_digest` 已變；放寬會讓原本讀不到的真審查被計入，前後數字不可直接比（見 [docs/review-lines.md](review-lines.md) §4）。個別 repo 真的需要不同設定時，用該 repo 的 config 檔，它只影響那個 repo，而且 digest 看得出來。
 
 若團隊習慣只寫「可以」（不寫「可以 merge」），在自己的 config（v1 或 v2）的 `pass_verdicts` 加上它即可，例如 `["可以 merge", "通過", "可以"]`。**不要改內建預設**：那會改變 `config_digest`。報告的 `warnings` 會提醒 `unrecognized_verdict`，見 [taskquality.md](taskquality.md)。
 
@@ -113,13 +120,13 @@ Refs #<N>            ← 只是相關（多 PR 的單、不想自動關單時）
 - 任務的 `final`：距離 `closedAt` 已經滿 `settle-days` 天，而且報告的 `status` 不是 `in_progress`，`missing` 裡也沒有 `ci_incomplete`。否則是 `prov`。
 - 使用方**只應相信 `index.json` 的 `repo` 與 `ticket`**，名稱只拿來篩選。
 
-**`index.json`**（`kind: mcq-report-index`、`schema_version: 1`）：
+**`index.json`**（`kind: mcq-report-index`、`schema_version: 1`；`files[].schema_version` 原樣記錄各檔的版號，報告新版是 `2`、舊 artifact 可能是 `1`）：
 
 ```json
 {
   "files": [
     {"kind": "taskquality-config", "name": "taskquality-config.json", "schema_version": 1, "sha256": "…"},
-    {"kind": "taskquality-report", "name": "taskquality-report.json", "schema_version": 1, "sha256": "…"},
+    {"kind": "taskquality-report", "name": "taskquality-report.json", "schema_version": 2, "sha256": "…"},
     {"kind": "taskquality-snapshot", "name": "taskquality-snapshot.json", "schema_version": 1, "sha256": "…"}
   ],
   "kind": "mcq-report-index",
@@ -313,7 +320,7 @@ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"])' out/i
 1. MCQ 合併後，由維護者打 tag（例如 `v0.4.1`）並寫 release note，標明哪些輸出欄位新增、哪些定義改了。
 2. 各 repo 開一個 PR，**同時**改兩個 ref：`uses:` 的 `@<完整 commit SHA>`，以及 `qmetrics-ref`。兩者要是同一個版本。`.github/workflows/` 的改動需要有 workflow 權限的人推送並 merge。
 3. 那個 PR 的 CI 與一次 `workflow_dispatch` 試跑，確認 artifact 名稱與 `index.json` 正常。
-4. 使用方從 `index.json` 的 `qmetrics_ref`、`tool_version` 與 score 的 `config_digest` 看出定義在哪一刻變了，**不要把升版前後的數字直接相比**。
+4. 使用方從 `index.json` 的 `qmetrics_ref`、`tool_version` 與 score 的 `config_digest` 看出定義在哪一刻變了，**不要把升版前後的數字直接相比**。報告與週表的 `schema_version` 由 1 升到 2（D-13）：`mcq-report table` 只收報告版號 2（v1 整批 exit 2 `bad_schema_version`）；`mcq-report compare` 只比同版（1 對 1、2 對 2），混版 exit 2 `bad_schema_version`。**第一次 v1 對 v2 的比較會 exit 2**：要比，請用兩邊都是同一版的週表（舊表用當時的工具產出）。
 5. `uses:` 不寫 `@main` 或 `@v4` 這種會移動的 ref；workflow 內的第三方 action 一律用完整 SHA，並在後面的註解寫版本號。
 
 ## 9. 導入到一個 repo

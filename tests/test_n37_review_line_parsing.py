@@ -7,7 +7,7 @@ import copy
 import json
 import re
 
-from taskquality.conventions import DEFAULT_CONFIG, extract_verdicts_detailed
+from taskquality.conventions import DEFAULT_CONFIG, evaluate_review_line, extract_verdicts_detailed
 from taskquality.score import score_ticket
 
 TICKET = "acme/widgets#11"
@@ -239,6 +239,15 @@ def test_decision2_structure_note_excluded_with_pattern():
     assert rep_no_note["prs"][0]["structure_note_verdicts"] == 0
 
 
+def test_halfwidth_paren_text_is_part_of_model_not_a_note():
+    """§2.2: model tokens may hold half-width parens and spaces; only full-width （）is a note."""
+    line = "審查：vendor/model-x (custom note) 結論：可以 merge（head 1111111）"
+    pr = make_pr(21, comments=[comment(1, "2030-01-02T04:00:00Z", line)])
+    info = extract_verdicts_detailed(pr, None, DEFAULT_CONFIG)
+    assert [(v["model"], v["verdict"]) for v in info["verdicts"]] == [("vendor/model-x (custom note)", "pass")]
+    assert info["unparsed_verdict_lines"] == 0
+
+
 def test_decision4_unparsed_verdict_lines_and_warning():
     """Decision 4: comment first lines matching ^\\S*審查： but not verdict_pattern
 
@@ -248,8 +257,8 @@ def test_decision4_unparsed_verdict_lines_and_warning():
     pr = make_pr(
         21,
         comments=[
-            # Half-width parenthesis with spaces fails pattern
-            comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x (custom note) 結論：可以 merge（head 1111111）"),
+            # head text right after the SHA fails pattern (§2.2: no separator)
+            comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：可以 merge（head 1111111說明）"),
             # Regular comment does not match ^\S*審查：
             comment(2, "2030-01-02T04:05:00Z", "一般留言：這是一則普通討論"),
             # Valid verdict line
@@ -264,7 +273,10 @@ def test_decision4_unparsed_verdict_lines_and_warning():
     assert pr_res["verdicts"] == 1
     assert rep["metrics"]["unparsed_verdict_lines"] == 1
 
-    expected_warning = "unparsed_verdict_lines: 1 verdict-like line(s) did not match verdict_pattern"
+    expected_warning = (
+        "unparsed_verdict_lines: 1 verdict-like line(s) did not produce a usable verdict "
+        "(pattern mismatch or conclusion not in pass_verdicts/fail_verdicts)"
+    )
     assert rep["warnings"] == [expected_warning]
     assert "custom note" not in rep["warnings"][0]
 
@@ -391,7 +403,7 @@ def test_m6_metrics_unparsed_verdict_lines_only_counts_merged_prs():
         state="open",
         merged_at=None,
         comments=[
-            comment(2, "2030-01-02T04:00:00Z", "審查：vendor/model-x (custom note) 結論：可以 merge（head 1111111）"),
+            comment(2, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：可以 merge（head 1111111說明）"),
         ],
     )
     # Closed unmerged PR: 1 unparsed line
@@ -400,7 +412,7 @@ def test_m6_metrics_unparsed_verdict_lines_only_counts_merged_prs():
         state="closed",
         merged_at=None,
         comments=[
-            comment(3, "2030-01-02T04:00:00Z", "審查：vendor/model-x (custom note 2) 結論：可以 merge（head 1111111）"),
+            comment(3, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：可以 merge（head 1111111說明）"),
         ],
     )
     snap = snapshot(pr_merged, pr_open, pr_closed)
@@ -423,7 +435,7 @@ def test_m7_structure_review_prefix_unparsed_verdict_line():
     pr = make_pr(
         21,
         comments=[
-            comment(1, "2030-01-02T04:00:00Z", "結構審查：vendor/model-x (broken format) 結論：通過（head 1111111）"),
+            comment(1, "2030-01-02T04:00:00Z", "結構審查：vendor/model-x 結論：通過（head 1111111說明）"),
         ],
     )
     snap = snapshot(pr)
@@ -433,7 +445,8 @@ def test_m7_structure_review_prefix_unparsed_verdict_line():
     assert pr_res["unparsed_verdict_lines"] == 1
     assert rep["metrics"]["unparsed_verdict_lines"] == 1
     assert rep["warnings"] == [
-        "unparsed_verdict_lines: 1 verdict-like line(s) did not match verdict_pattern"
+        "unparsed_verdict_lines: 1 verdict-like line(s) did not produce a usable verdict "
+        "(pattern mismatch or conclusion not in pass_verdicts/fail_verdicts)"
     ]
 
 
@@ -506,7 +519,7 @@ def test_l4_decision3_reviews_source_and_merged_open_scope():
         ],
         comments=[
             # 1 unparsed line in merged PR
-            comment(10, "2030-01-02T04:30:00Z", "審查：vendor/model-x (broken) 結論：通過（head 1111111）"),
+            comment(10, "2030-01-02T04:30:00Z", "審查：vendor/model-x 結論：通過（head 1111111說明）"),
         ],
     )
     pr_open = make_pr(
@@ -518,7 +531,7 @@ def test_l4_decision3_reviews_source_and_merged_open_scope():
         ],
         comments=[
             # 1 unparsed line in open PR
-            comment(11, "2030-01-02T06:30:00Z", "審查：vendor/model-x (broken open) 結論：通過（head 1111111）"),
+            comment(11, "2030-01-02T06:30:00Z", "審查：vendor/model-x 結論：通過（head 1111111說明）"),
         ],
     )
 
@@ -542,7 +555,290 @@ def test_l4_decision3_reviews_source_and_merged_open_scope():
     assert rep["metrics"]["post_merge_verdicts"] == 1
     assert rep["metrics"]["unparsed_verdict_lines"] == 1
     assert rep["warnings"] == [
-        "unparsed_verdict_lines: 1 verdict-like line(s) did not match verdict_pattern"
+        "unparsed_verdict_lines: 1 verdict-like line(s) did not produce a usable verdict "
+        "(pattern mismatch or conclusion not in pass_verdicts/fail_verdicts)"
     ]
 
 
+
+
+# ---- verdict whitelist and pre-merge guard (design 93 §4, contracts C-12, C-15, C-16, C-20, C-25) ----
+
+GREEN_CI = [{
+    "run_id": 1,
+    "workflow": "ci",
+    "event": "pull_request",
+    "head_sha": "1" * 40,
+    "run_attempt": 1,
+    "created_at": "2030-01-02T03:10:00Z",
+    "status": "completed",
+    "conclusion": "success",
+}]
+
+
+def _score(*prs):
+    return score_ticket(snapshot(*prs), None, copy.deepcopy(DEFAULT_CONFIG))
+
+
+def test_c12_custom_verdict_pattern_keeps_v0_7_1_behaviour():
+    """C-12: a verdict_pattern that is not byte-equal to the built-in one gets no whitelist.
+
+    `other` stays in V and nothing is unrecognized. The v0.7.1-string-vs-new-builtin half is in
+    test_c12_v0_7_1_pattern_string_is_not_builtin_and_keeps_old_behaviour.
+    """
+    line = "審查：vendor/model-x 結論：可以（head 4cac21d）"
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["verdict_pattern"] = "(?:" + DEFAULT_CONFIG["verdict_pattern"] + ")"
+    pr = {"id": "acme/widgets#1", "comments": [comment(1, "2030-01-01T00:00:00Z", line)]}
+    info = extract_verdicts_detailed(pr, None, cfg)
+    assert [(v["role"], v["verdict"]) for v in info["verdicts"]] == [("審查", "other")]
+    assert info["unparsed_verdict_lines"] == 0
+    assert info["unrecognized_verdict_lines"] == 0
+
+    # the built-in pattern for the same line: not a usable verdict
+    info_b = extract_verdicts_detailed(pr, None, copy.deepcopy(DEFAULT_CONFIG))
+    assert info_b["verdicts"] == []
+    assert info_b["unrecognized_verdict_lines"] == 1
+
+
+V0_7_1_VERDICT_PATTERN = (
+    r"^(?P<role>\S*審查)：(?P<model>[^\s（）]+)(?:（(?P<note>[^）]*)）)? 結論：(?P<verdict>[^（]+)（head (?P<head>[0-9a-f]{7,40})(?:[；;][^）]*)?）"
+)
+
+
+def test_c12_v0_7_1_pattern_string_is_not_builtin_and_keeps_old_behaviour():
+    """C-12 (second half, commit 1b): the v0.7.1 pattern string differs from the new built-in,
+    so the old string gets v0.7.1 behaviour (other stays in V); the built-in string does not."""
+    line = "審查：vendor/model-x 結論：可以（head 4cac21d）"
+    cfg_old = copy.deepcopy(DEFAULT_CONFIG)
+    cfg_old["verdict_pattern"] = V0_7_1_VERDICT_PATTERN
+    assert cfg_old["verdict_pattern"] != DEFAULT_CONFIG["verdict_pattern"]
+    pr = {"id": "acme/widgets#1", "comments": [comment(1, "2030-01-01T00:00:00Z", line)]}
+    info_old = extract_verdicts_detailed(pr, None, cfg_old)
+    assert [(v["role"], v["verdict"]) for v in info_old["verdicts"]] == [("審查", "other")]
+    assert info_old["unrecognized_verdict_lines"] == 0
+
+    info_new = extract_verdicts_detailed(pr, None, copy.deepcopy(DEFAULT_CONFIG))
+    assert info_new["verdicts"] == []
+    assert info_new["unparsed_verdict_lines"] == 1
+    assert info_new["unrecognized_verdict_lines"] == 1
+
+
+def test_c15_unrecognized_count_is_internal_and_pre_merge_only():
+    """C-15: the internal count is pre-merge only for merged PRs; unparsed still counts every line."""
+    merged_at = "2030-01-02T05:00:00Z"
+    pr = {
+        "id": "acme/widgets#1",
+        "merged_at": merged_at,
+        "comments": [
+            comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：可以（head 4cac21d）"),
+            comment(2, "2030-01-02T06:00:00Z", "審查：vendor/model-x 結論：好（head 4cac21d）"),
+        ],
+    }
+    info = extract_verdicts_detailed(pr, None, DEFAULT_CONFIG)
+    assert info["unrecognized_verdict_lines"] == 1
+    assert info["unparsed_verdict_lines"] == 2
+    assert info["verdicts"] == []
+
+    # the internal count never reaches the report: not a top-level key, not in metrics or pr rows
+    rep = _score(make_pr(1, comments=pr["comments"]))
+    assert "unrecognized_verdict_lines" not in rep
+    assert "unrecognized_verdict_lines" not in rep["metrics"]
+    assert "unrecognized_verdict_lines" not in rep["prs"][0]
+
+
+def test_c16_only_free_narrative_merged_pr_is_unreviewed_and_guarded():
+    rep = _score(make_pr(1, comments=[
+        comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：可以（head 1111111）"),
+    ], ci_runs=GREEN_CI))
+    assert rep["metrics"]["unreviewed_merged_prs"] == 1
+    assert rep["metrics"]["unparsed_verdict_lines"] == 1
+    assert rep["metrics"]["review_first_pass"] is None
+    assert rep["metrics"]["fix_rounds"] is None
+    assert rep["metrics"]["approved_head_stale"] is None
+    assert rep["metrics"]["first_review_head_stale_prs"] is None
+    assert rep["clean"] is None
+    missing = {(m["field"], m["reason"]) for m in rep["missing"]}
+    assert ("clean", "unrecognized_verdict") in missing
+    assert ("metrics.review_first_pass", "unrecognized_verdict") in missing
+    assert ("metrics.first_review_head_stale_prs", "unrecognized_verdict") in missing
+
+
+def test_c16_mixed_sequence_nulls_metrics_and_re_reviews_uses_remaining_verdicts():
+    rep = _score(make_pr(1, comments=[
+        comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：通過（head 1111111）"),
+        comment(2, "2030-01-02T04:30:00Z", "審查：vendor/model-x 結論：可以（head 2222222）"),
+    ], ci_runs=GREEN_CI))
+    pr = rep["prs"][0]
+    assert pr["verdicts"] == 1
+    assert pr["first_review_pass"] is None
+    assert pr["fix_rounds"] is None
+    assert pr["approved_head_stale"] is None
+    assert pr["re_reviews"] == 0
+    assert rep["clean"] is None
+
+
+def test_c16_post_merge_free_narrative_does_not_trigger_guard():
+    rep = _score(make_pr(1, comments=[
+        comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：通過（head 1111111）"),
+        comment(2, "2030-01-02T06:00:00Z", "審查：vendor/model-x 結論：可以（head 1111111）"),
+    ], ci_runs=GREEN_CI))
+    pr = rep["prs"][0]
+    assert pr["first_review_pass"] is True
+    assert pr["fix_rounds"] == 0
+    assert pr["unparsed_verdict_lines"] == 1
+    assert rep["metrics"]["unparsed_verdict_lines"] == 1
+    assert rep["metrics"]["review_first_pass"] == {"num": 1, "den": 1}
+
+
+def test_c16_per_pr_first_review_head_stale_has_missing_reason():
+    rep = _score(make_pr(1, comments=[
+        comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：通過（head 1111111）"),
+        comment(2, "2030-01-02T04:30:00Z", "審查：vendor/model-x 結論：好（head 1111111）"),
+    ], ci_runs=GREEN_CI))
+    assert rep["prs"][0]["first_review_head_stale"] is None
+    assert {"field": "prs[acme/widgets#1].first_review_head_stale", "reason": "unrecognized_verdict"} in rep["missing"]
+    assert rep["metrics"]["first_review_head_stale_prs"] is None
+
+
+def test_c20_non_countable_pattern_failure_does_not_trigger_guard():
+    """C-20 / H2-2: pattern failures on countable roles stay v0.7.1 (no guard)."""
+    for second in ("審查：vendor/model-x 結論：要修（head abc1234說明）", "審查：vendor/model-x 結論：要修"):
+        rep = _score(make_pr(1, comments=[
+            comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：通過（head 1111111）"),
+            comment(2, "2030-01-02T04:30:00Z", second),
+        ], ci_runs=GREEN_CI))
+        pr = rep["prs"][0]
+        assert pr["unparsed_verdict_lines"] == 1, second
+        assert pr["first_review_pass"] is True, second
+        assert pr["fix_rounds"] == 0, second
+        assert rep["clean"] is True, second
+
+
+def test_c25_halfwidth_paren_conclusion_triggers_guard():
+    """C-25: pattern matches, conclusion `要修 (輕)` is not whitelisted -> guard fires."""
+    rep = _score(make_pr(1, comments=[
+        comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：通過（head 1111111）"),
+        comment(2, "2030-01-02T04:30:00Z", "審查：vendor/model-x 結論：要修 (輕)（head abc1234）"),
+    ], ci_runs=GREEN_CI))
+    pr = rep["prs"][0]
+    assert pr["unparsed_verdict_lines"] == 1
+    assert pr["first_review_pass"] is None
+    assert pr["fix_rounds"] is None
+    assert rep["metrics"]["unparsed_verdict_lines"] == 1
+    assert rep["clean"] is None
+
+
+def test_c25_two_group_paren_conclusion_does_not_trigger_guard():
+    rep = _score(make_pr(1, comments=[
+        comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：通過（head 1111111）"),
+        comment(2, "2030-01-02T04:30:00Z", "審查：vendor/model-x 結論：要修（輕）（補充）（head abc1234）"),
+    ], ci_runs=GREEN_CI))
+    pr = rep["prs"][0]
+    assert pr["unparsed_verdict_lines"] == 1
+    assert pr["first_review_pass"] is True
+    assert pr["fix_rounds"] == 0
+    assert rep["clean"] is True
+
+
+def test_c16_definite_rework_false_is_not_turned_into_null():
+    """A known rework false (c7) stays false when the guard is active: the guard only nulls unknowns."""
+    snap = snapshot(make_pr(1, comments=[
+        comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：可以（head 1111111）"),
+    ], ci_runs=GREEN_CI))
+    inp = {
+        "kind": "taskquality-input",
+        "schema_version": 1,
+        "ticket": TICKET,
+        "prs": {"acme/widgets#1": {"rework": True}},
+    }
+    rep = score_ticket(snap, inp, copy.deepcopy(DEFAULT_CONFIG))
+    assert rep["metrics"]["rework_prs"] == 1
+    assert rep["clean"] is False
+
+
+# ---- architecture / structure review role lines (design 93 §2.1, §2.3, §3; contracts C-6..C-8, C-12) ----
+
+def test_c6_arch_role_is_parsed_not_counted_and_role_is_narrow():
+    """C-6: 架構審查 with a model is parsed but not counted; 資料結構審查 stays on the general pattern."""
+    r = evaluate_review_line("架構審查：vendor/model-z 結論：核准（head 7c3e45b）", DEFAULT_CONFIG)
+    assert (r["parsed"], r["role"], r["model"], r["verdict_class"]) == (True, "架構審查", "vendor/model-z", "other")
+    assert (r["counts_as_review"], r["unparsed"], r["structure_note"]) == (False, False, False)
+
+    r2 = evaluate_review_line("資料結構審查：vendor/model-x 結論：通過（head 1234567）", DEFAULT_CONFIG)
+    assert (r2["parsed"], r2["role"], r2["model"], r2["verdict_class"]) == (True, "資料結構審查", "vendor/model-x", "pass")
+    assert r2["counts_as_review"] is False
+
+    r3 = evaluate_review_line("資料結構審查：結論：通過（head 1234567）", DEFAULT_CONFIG)
+    assert (r3["parsed"], r3["unparsed"]) == (False, True)
+
+
+def test_c7_arch_role_without_model_has_empty_string_model():
+    """C-7: a 結構審查 / 架構師結構審查 line may omit the model; model is "" (not null)."""
+    for line, vc in (
+        ("結構審查：結論：通過（head 7c3e45b）", "pass"),
+        ("架構師結構審查：結論：通過（head 7c3e45b）", "pass"),
+        ("架構審查：結論：核准（head 7c3e45b）", "other"),
+    ):
+        r = evaluate_review_line(line, DEFAULT_CONFIG)
+        assert r["parsed"] is True, line
+        assert r["model"] == "", line
+        assert r["verdict_class"] == vc, line
+        assert r["counts_as_review"] is False and r["unparsed"] is False, line
+
+
+def test_c8_arch_role_without_head_is_unparsed():
+    r = evaluate_review_line("架構審查：結論：核准", DEFAULT_CONFIG)
+    assert (r["parsed"], r["unparsed"]) == (False, True)
+
+
+def test_c9_general_role_without_model_stays_unparsed_even_if_arch_pattern_exists():
+    r = evaluate_review_line("審查：結論：通過（head 1234567）", DEFAULT_CONFIG)
+    assert (r["parsed"], r["unparsed"]) == (False, True)
+
+
+def test_c12_arch_dispatch_only_for_builtin_pattern():
+    """C-12: a custom verdict_pattern gets no arch dispatch; the arch line follows that pattern only."""
+    line = "架構審查：結論：核准（head 7c3e45b）"
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["verdict_pattern"] = "(?:" + DEFAULT_CONFIG["verdict_pattern"] + ")"
+    r = evaluate_review_line(line, cfg)
+    assert (r["parsed"], r["unparsed"]) == (False, True)
+
+
+# Snapshot-level check for the loosened grammar (review f1f3137, low-1): the per-line vectors only
+# pin "parsed"; these pin what a merged PR with one such review line does to the metrics.
+# Each line is the only review of a merged PR. Under the built-in grammar it is a usable pass:
+# clean, no unreviewed PR, review_first_pass 1/1, fix_rounds 0. The v0.7.1 pattern does not
+# accept the same line (model with a space / no space before 結論 / head prefix), so the PR
+# stays unreviewed and clean is False. (v0.7.1 pattern: V0_7_1_VERDICT_PATTERN below.)
+LOOSENED_SINGLE_LINES = [
+    # R1: model with a halfwidth space and halfwidth parens
+    "審查：Vendor Model X (Medium) 結論：可以 merge（head 1111111）",
+    # R2: full-width note with no space before 結論
+    "審查：vendor/model-x（pipe a）結論：可以 merge（head 1111111）",
+    # R3: head prefix before the SHA
+    "審查：vendor/model-x 結論：可以 merge（原審 head 1111111）",
+]
+
+
+def test_loosened_single_review_line_counts_at_snapshot_level():
+    for line in LOOSENED_SINGLE_LINES:
+        pr = make_pr(31, comments=[comment(1, "2030-01-02T04:00:00Z", line)], ci_runs=GREEN_CI)
+        rep = score_ticket(snapshot(pr), None, DEFAULT_CONFIG)
+        assert rep["clean"] is True, line
+        assert rep["metrics"]["unreviewed_merged_prs"] == 0, line
+        assert rep["metrics"]["review_first_pass"] == {"num": 1, "den": 1}, line
+        assert rep["metrics"]["fix_rounds"] == 0, line
+
+
+def test_loosened_single_review_line_v0_7_1_comparison():
+    # Same snapshot scored with the v0.7.1 pattern: each line is unparsed, the PR is unreviewed.
+    cfg_old = copy.deepcopy(DEFAULT_CONFIG)
+    cfg_old["verdict_pattern"] = V0_7_1_VERDICT_PATTERN
+    for line in LOOSENED_SINGLE_LINES:
+        pr = make_pr(31, comments=[comment(1, "2030-01-02T04:00:00Z", line)], ci_runs=GREEN_CI)
+        rep = score_ticket(snapshot(pr), None, cfg_old)
+        assert rep["clean"] is False, line
+        assert rep["metrics"]["unreviewed_merged_prs"] == 1, line
+        assert rep["metrics"]["unparsed_verdict_lines"] == 1, line

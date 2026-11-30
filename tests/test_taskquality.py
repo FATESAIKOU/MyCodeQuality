@@ -167,7 +167,7 @@ EXPECTED_GOLDEN_REPORT = {
             "verdicts_source": "comments",
         }
     ],
-    "schema_version": 1,
+    "schema_version": 2,
     "status": "complete",
     "ticket": "acme/widgets#11",
     "tool_version": "0.7.1",
@@ -463,14 +463,127 @@ def test_c_b3_verdict_identification(tmp_path):
     assert pr10["fix_rounds"] == 1
 
     pr20 = next(x for x in res["prs"] if x["pr"] == "acme/widgets#20")
-    # '未知狀態' is not in pass or fail -> other -> fix_rounds is null
-    assert pr20["verdicts"] == 1
+    # '未知狀態' is not in pass or fail: not a usable verdict (§4.1), so it is not in V and
+    # the pre-merge guard makes the per-PR review metrics null (unrecognized_verdict)
+    assert pr20["verdicts"] == 0
     assert pr20["first_review_pass"] is None
     assert pr20["fix_rounds"] is None
     missing_fields = [m["field"] for m in res["missing"]]
     assert "prs[acme/widgets#20].fix_rounds" in missing_fields
     assert any(
         m["field"] == "prs[acme/widgets#20].fix_rounds" and m["reason"] == "unrecognized_verdict"
+        for m in res["missing"]
+    )
+    assert res["metrics"]["unparsed_verdict_lines"] == 1
+
+
+def test_c_b3_other_verdict_from_input_is_still_unrecognized(tmp_path):
+    # `other` is still a verdict when it comes from --input (input path is unchanged, C-16):
+    # fix_rounds and first_review_pass are null because of unrecognized_verdict
+    snap = {
+        "kind": "taskquality-snapshot",
+        "schema_version": 1,
+        "ticket": "acme/widgets#11",
+        "prs": [
+            {
+                "id": "acme/widgets#20",
+                "title": "Closes #11",
+                "body": "",
+                "state": "closed",
+                "created_at": "2030-01-01T01:00:00Z",
+                "merged_at": "2030-01-01T05:00:00Z",
+                "head_sha": "def1234000000000000000000000000000000000",
+                "comments": [],
+                "reviews": [],
+                "ci_runs": [],
+            },
+        ],
+    }
+    inp = {
+        "kind": "taskquality-input",
+        "schema_version": 1,
+        "ticket": "acme/widgets#11",
+        "prs": {
+            "acme/widgets#20": {
+                "verdicts": [
+                    {"at": "2030-01-01T04:00:00Z", "role": "審查", "model": "m", "verdict": "other", "head": "def1234"},
+                ],
+            },
+        },
+    }
+    p_snap = tmp_path / "snap.json"
+    p_in = tmp_path / "input.json"
+    p_snap.write_text(json.dumps(snap))
+    p_in.write_text(json.dumps(inp))
+    r = run_tq("score", "--snapshot", str(p_snap), "--input", str(p_in), "--json")
+    assert r.returncode == 0, r.stderr
+    res = json.loads(r.stdout)
+    pr = res["prs"][0]
+    assert pr["verdicts"] == 1
+    assert pr["first_review_pass"] is None
+    assert pr["fix_rounds"] is None
+    assert pr["approved_head_stale"] is None
+    assert any(
+        m["field"] == "prs[acme/widgets#20].fix_rounds" and m["reason"] == "unrecognized_verdict"
+        for m in res["missing"]
+    )
+    assert any(
+        m["field"] == "prs[acme/widgets#20].approved_head_stale" and m["reason"] == "unrecognized_verdict"
+        for m in res["missing"]
+    )
+    assert res["metrics"]["unparsed_verdict_lines"] == 0
+
+
+def test_c_b3_last_input_verdict_other_nulls_approved_head_stale(tmp_path):
+    # Single-verdict variant above covers V[0]; this one makes the *last* verdict the `other`
+    # one (score.py `last_v["verdict"] == "other"` branch) while the first is a real pass.
+    # Input path only: the built-in grammar never puts `other` into V (C-10/C-16).
+    snap = {
+        "kind": "taskquality-snapshot",
+        "schema_version": 1,
+        "ticket": "acme/widgets#11",
+        "prs": [
+            {
+                "id": "acme/widgets#21",
+                "title": "Closes #11",
+                "body": "",
+                "state": "closed",
+                "created_at": "2030-01-01T01:00:00Z",
+                "merged_at": "2030-01-01T05:00:00Z",
+                "head_sha": "def1234000000000000000000000000000000000",
+                "comments": [],
+                "reviews": [],
+                "ci_runs": [],
+            },
+        ],
+    }
+    inp = {
+        "kind": "taskquality-input",
+        "schema_version": 1,
+        "ticket": "acme/widgets#11",
+        "prs": {
+            "acme/widgets#21": {
+                "verdicts": [
+                    {"at": "2030-01-01T02:00:00Z", "role": "審查", "model": "m", "verdict": "pass", "head": "def1234"},
+                    {"at": "2030-01-01T04:00:00Z", "role": "審查", "model": "m", "verdict": "other", "head": "def1234"},
+                ],
+            },
+        },
+    }
+    p_snap = tmp_path / "snap.json"
+    p_in = tmp_path / "input.json"
+    p_snap.write_text(json.dumps(snap))
+    p_in.write_text(json.dumps(inp))
+    r = run_tq("score", "--snapshot", str(p_snap), "--input", str(p_in), "--json")
+    assert r.returncode == 0, r.stderr
+    res = json.loads(r.stdout)
+    pr = res["prs"][0]
+    assert pr["verdicts"] == 2
+    assert pr["approved_head_stale"] is None
+    assert pr["first_review_pass"] is True  # V[0] is a real pass, so only the last-verdict branch nulls
+    assert pr["fix_rounds"] is None
+    assert any(
+        m["field"] == "prs[acme/widgets#21].approved_head_stale" and m["reason"] == "unrecognized_verdict"
         for m in res["missing"]
     )
 
@@ -1084,7 +1197,7 @@ def test_c_b9a_clean_flag(tmp_path):
     res2 = json.loads(r2.stdout)
     assert res2["clean"] is False
 
-    # fix_rounds is null due to other -> clean is null with unrecognized_verdict
+    # conclusion outside the whitelist (pre-merge) -> guard: clean is null with unrecognized_verdict
     snap["prs"][0]["comments"] = [
         {"id": 1, "created_at": "2030-01-01T01:30:00Z", "first_line": "審查：m 結論：未知狀態（head aaaaaaa）"}
     ]
@@ -2004,8 +2117,10 @@ def test_c_b4a_review_dismissed(tmp_path):
     assert any(m["field"] == "prs[acme/widgets#101].first_review_pass" and m["reason"] == "no_verdict" for m in res["missing"])
 
 
-def test_c_b6_approved_head_stale_other(tmp_path):
-    """Last verdict is unrecognized (other) -> approved_head_stale is None (unrecognized_verdict)."""
+def test_c_b6_free_narrative_guard_nulls_approved_head_stale(tmp_path):
+    """Last line's conclusion (`未知狀態`) is outside the whitelist -> the per-PR guard nulls
+    approved_head_stale (unrecognized_verdict). It never reaches V as `other`; the `other`
+    branch itself is covered by test_c_b3_last_input_verdict_other_nulls_approved_head_stale."""
     snap = {
         "kind": "taskquality-snapshot",
         "schema_version": 1,
@@ -2649,3 +2764,20 @@ def test_extract_verdicts_optional_named_group(tmp_path):
     assert v2[0]["head"] == "1111111"
 
 
+
+
+
+def test_C18_score_keys_match_golden_and_only_version_moved(tmp_path):
+    """C-18 (commit 3): top-level, metrics and prs key sets are unchanged from the golden (v0.7.1 shape);
+    the report version is 2."""
+    snap_p, in_p = tmp_path / "snap.json", tmp_path / "input.json"
+    snap_p.write_text(json.dumps(GOLDEN_SNAPSHOT))
+    in_p.write_text(json.dumps(GOLDEN_INPUT))
+    r = run_tq("score", "--snapshot", str(snap_p), "--input", str(in_p), "--json")
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert got["schema_version"] == 2
+    got = {k: v for k, v in got.items() if k != "config_digest"}  # the golden omits the digest (see C-B1)
+    assert set(got) == set(EXPECTED_GOLDEN_REPORT) - {"config_digest"}
+    assert set(got["metrics"]) == set(EXPECTED_GOLDEN_REPORT["metrics"])
+    assert got == {k: v for k, v in EXPECTED_GOLDEN_REPORT.items() if k != "config_digest"}
