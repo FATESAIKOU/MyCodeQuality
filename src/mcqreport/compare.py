@@ -15,6 +15,8 @@ from mcqreport.common import ToolError, render_json
 
 TABLE_KIND = "mcq-weekly-table"
 COMPARE_KIND = "mcq-weekly-compare"
+# Input tables: 1 or 2; the two inputs must be the same version (D-14). Output format stays 1 (§7.4).
+TABLE_SCHEMA_VERSIONS = (1, 2)
 SCHEMA_VERSION = 1
 MIN_SAMPLE = 20
 DECIMALS = 4
@@ -50,8 +52,9 @@ def _check_table(obj, label: str) -> None:
     """Refuse anything that is not a version-1 weekly table, and any summary missing a column."""
     if not isinstance(obj, dict) or obj.get("kind") != TABLE_KIND:
         raise ToolError("bad_kind", f"{label} must be a {TABLE_KIND} file")
-    if type(obj.get("schema_version")) is not int or obj["schema_version"] != SCHEMA_VERSION:
-        raise ToolError("bad_schema_version", f"{label} schema_version must be {SCHEMA_VERSION}")
+    version = obj.get("schema_version")
+    if type(version) is not int or version not in TABLE_SCHEMA_VERSIONS:
+        raise ToolError("bad_schema_version", f"{label} schema_version must be one of {TABLE_SCHEMA_VERSIONS}, got {version!r}")
     rows, summary, window = obj.get("rows"), obj.get("summary"), obj.get("window")
     if not isinstance(rows, list) or not isinstance(summary, dict) or not isinstance(window, dict):
         raise ToolError("bad_table", f"{label} needs rows (list), window and summary (objects)")
@@ -163,6 +166,11 @@ def compare_tables(before, after) -> dict:
     """Pure function of two parsed weekly tables. Returns the mcq-weekly-compare object."""
     _check_table(before, "before")
     _check_table(after, "after")
+    if before["schema_version"] != after["schema_version"]:
+        raise ToolError(
+            "bad_schema_version",
+            f"before schema_version {before['schema_version']} and after schema_version {after['schema_version']} differ; compare only same-version tables",
+        )
     bs, a_s = before["summary"], after["summary"]
     metrics = [_count_metric(k, bs.get(k), a_s.get(k)) for k in COUNT_KEYS]
     metrics += [_ratio_metric(k, bs[k], a_s[k]) for k in RATIO_KEYS]
@@ -176,8 +184,8 @@ def compare_tables(before, after) -> dict:
         "kind": COMPARE_KIND,
         "schema_version": SCHEMA_VERSION,
         "tool_version": __version__,
-        "before": {"window": before["window"], "tickets": bs.get("tickets")},
-        "after": {"window": after["window"], "tickets": a_s.get("tickets")},
+        "before": {"window": before["window"], "tickets": bs.get("tickets"), "schema_version": before["schema_version"]},
+        "after": {"window": after["window"], "tickets": a_s.get("tickets"), "schema_version": after["schema_version"]},
         "metrics": metrics,
         "warnings": _warnings(before, after),
     }

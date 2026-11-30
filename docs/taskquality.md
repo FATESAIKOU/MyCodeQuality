@@ -164,7 +164,7 @@
 
 ## 4. 報告格式（Report）
 
-`taskquality score --json` 產出之報告結構如下：
+`taskquality score --json` 產出之報告結構如下。報告的 `schema_version` 目前為 `2`（0.7.1 以前為 `1`）：鍵集合與 v0.7.1 相同，但指標值的語義變了（白名單、守衛、放寬、架構角色），同一份輸入前後可能算出不同值，兩版不可直接比。`mcq-report table` 只收 `schema_version` 2 的報告。
 
 ```json
 {
@@ -241,7 +241,7 @@
       "verdicts_source": "comments"
     }
   ],
-  "schema_version": 1,
+  "schema_version": 2,
   "status": "complete",
   "ticket": "acme/widgets#11",
   "tool_version": "0.7.1",

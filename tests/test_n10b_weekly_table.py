@@ -72,7 +72,7 @@ def _report(ticket, prs, *, usage="absent", cycle=None, old=False):
             p.pop("first_review_head_stale", None)
     report = {
         "kind": "taskquality-report",
-        "schema_version": 1,
+        "schema_version": 2,
         "tool_version": "0.7.1",
         "config_digest": "sha256:" + "0" * 64,
         "ticket": ticket,
@@ -525,3 +525,49 @@ def test_usage_null_rows_counts_rows_without_usage():
     assert summary["usage_by_role_model"] == []
     none = build_table([reps[0]], WINDOW)["summary"]
     assert none["usage_by_role_model"] is None and none["usage_null_rows"] == 1
+
+
+# ---- C-21／C-22: report schema gate for `mcq-report table` (D-13) -----------------------------
+
+def test_C22_table_refuses_a_whole_batch_with_a_v1_report(tmp_path, capsys):
+    """C-22: one schema_version 1 report makes the whole batch exit 2; no table file is written."""
+    v1 = _report("acme/widgets#51", [_pr(1, merged_at=BASE)])
+    v1["schema_version"] = 1
+    v2 = _report("acme/widgets#52", [_pr(2, merged_at=BASE)])
+    reports_dir = _write_dir(tmp_path / "reports", [v2, v1])
+    out = tmp_path / "t.json"
+    rc, stdout, err = _cli(capsys, *_table_args(reports_dir, out))
+    assert rc == 2
+    assert stdout == ""
+    assert err == "mcq-report: error bad_schema_version: acme_widgets-51.json schema_version 1 must be 2\n"
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("bad", ["2", True, None])
+def test_C22_non_integer_or_bool_schema_version_is_refused(tmp_path, capsys, bad):
+    r = _report("acme/widgets#53", [_pr(3, merged_at=BASE)])
+    r["schema_version"] = bad
+    rc, _, err = _cli(capsys, *_table_args(_write_dir(tmp_path / "reports", [r]), tmp_path / "t.json"))
+    assert rc == 2
+    assert err.startswith("mcq-report: error bad_schema_version: acme_widgets-53.json schema_version ")
+
+
+def test_C22_table_is_schema_2_and_has_no_report_schema_version_column(tmp_path, capsys):
+    from mcqreport.table import REPORT_SCHEMA_VERSION
+    reports_dir = _write_dir(tmp_path / "reports", [_report("acme/widgets#54", [_pr(4, merged_at=BASE)])])
+    out = tmp_path / "t.json"
+    rc, _, err = _cli(capsys, *_table_args(reports_dir, out))
+    assert rc == 0, err
+    table = json.loads(out.read_text(encoding="utf-8"))
+    assert table["schema_version"] == 2 == REPORT_SCHEMA_VERSION
+    assert all("report_schema_version" not in row for row in table["rows"])
+    assert "report_schema_version" not in table and "report_schema_version" not in table["summary"]
+
+
+def test_C21_report_schema_version_equals_taskquality_contract():
+    """C-21/C-22: mcqreport's contract constant and the taskquality report version are pinned together."""
+    import taskquality
+    from mcqreport.table import REPORT_SCHEMA_VERSION
+    from mcqreport.table import SCHEMA_VERSION as TABLE_VERSION
+    assert REPORT_SCHEMA_VERSION == taskquality.SCHEMA_VERSION == 2
+    assert TABLE_VERSION == 2

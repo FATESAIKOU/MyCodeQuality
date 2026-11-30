@@ -25,6 +25,7 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 每個 repo：列出 artifact（REST，每 repo 一次分頁列表）→ 每張單取一份（名稱只用來篩：`mcq-task--<owner>.<repo>--i<N>--<YYYYMMDD>--<final|prov>--<8 碼>`，`YYYYMMDD` 是關單的 UTC 日，必須落在窗內；`final` 優先，同層級取 `created_at` 最新，平手取較大的 `id`）→ 下載 zip 到 `<work>/artifacts/<id>/` → 驗證 → 用 artifact 內的 snapshot 與 config **離線重算**（不讀舊版 report 的數字，不連網）→ 缺漏檢查 → 發佈。
 
 - **窗**：`--from`、`--to` 必須是 UTC 日界 `YYYY-MM-DDT00:00:00Z`，from < to，否則 exit 2（artifact 名稱的日期就是 UTC 日）。窗含起、不含迄。
+- **版號**：index 自己的 `schema_version` 是 1；`files[]` 的 `taskquality-report` 接受 1 與 2（舊 artifact 1、新 artifact 2；collect 不讀報告內容，用 snapshot／config 重算，所以產出的週表是 2）；snapshot 仍只 1、config 1／2。注意：standalone `mcq-report table` 只收報告版號 2，collect 不受它的閘門影響。
 - **只相信 `index.json`**：`kind: mcq-report-index`、`schema_version: 1`、`report: "task"`；`repo`（大小寫無關）與 `ticket` 必須同時吻合請求的 repo 與名稱上的 `#N`；`files[]` 必含 snapshot 與 config，每個 name 都要存在、`sha256` 吻合、不能有清單外的檔；snapshot 的 `ticket` 要等於 index 的 `ticket`；`validate_snapshot`、`validate_config` 必須通過。任一不符 → 該單 `failed(stage=verify)`，其餘照跑。
 - **zip 安全**：只收扁平的檔名（`[A-Za-z0-9._-]+`）；拒絕 `..`、絕對路徑、反斜線、子目錄、symlink、重複名、超過大小上限（單檔 16 MiB、總量 32 MiB、zip 本身 32 MiB）→ `failed(stage=download)`，什麼都不寫入。解壓先寫到 `<work>/artifacts/<id>.tmp`，成功後才原子更名；中途失敗會清掉，不留半成品。
 - **快取**：`<work>/artifacts/<id>/`，目錄 0700、檔案 0600；命中快取仍跑完整驗證；快取的目錄或檔案若是 symlink → exit 2。驗證失敗的快取會被刪掉重抓（`--offline` 下則記 failed）。

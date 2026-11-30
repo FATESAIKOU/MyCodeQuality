@@ -117,13 +117,13 @@ Refs #<N>            ← 只是相關（多 PR 的單、不想自動關單時）
 - 任務的 `final`：距離 `closedAt` 已經滿 `settle-days` 天，而且報告的 `status` 不是 `in_progress`，`missing` 裡也沒有 `ci_incomplete`。否則是 `prov`。
 - 使用方**只應相信 `index.json` 的 `repo` 與 `ticket`**，名稱只拿來篩選。
 
-**`index.json`**（`kind: mcq-report-index`、`schema_version: 1`）：
+**`index.json`**（`kind: mcq-report-index`、`schema_version: 1`；`files[].schema_version` 原樣記錄各檔的版號，報告新版是 `2`、舊 artifact 可能是 `1`）：
 
 ```json
 {
   "files": [
     {"kind": "taskquality-config", "name": "taskquality-config.json", "schema_version": 1, "sha256": "…"},
-    {"kind": "taskquality-report", "name": "taskquality-report.json", "schema_version": 1, "sha256": "…"},
+    {"kind": "taskquality-report", "name": "taskquality-report.json", "schema_version": 2, "sha256": "…"},
     {"kind": "taskquality-snapshot", "name": "taskquality-snapshot.json", "schema_version": 1, "sha256": "…"}
   ],
   "kind": "mcq-report-index",
@@ -317,7 +317,7 @@ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"])' out/i
 1. MCQ 合併後，由維護者打 tag（例如 `v0.4.1`）並寫 release note，標明哪些輸出欄位新增、哪些定義改了。
 2. 各 repo 開一個 PR，**同時**改兩個 ref：`uses:` 的 `@<完整 commit SHA>`，以及 `qmetrics-ref`。兩者要是同一個版本。`.github/workflows/` 的改動需要有 workflow 權限的人推送並 merge。
 3. 那個 PR 的 CI 與一次 `workflow_dispatch` 試跑，確認 artifact 名稱與 `index.json` 正常。
-4. 使用方從 `index.json` 的 `qmetrics_ref`、`tool_version` 與 score 的 `config_digest` 看出定義在哪一刻變了，**不要把升版前後的數字直接相比**。
+4. 使用方從 `index.json` 的 `qmetrics_ref`、`tool_version` 與 score 的 `config_digest` 看出定義在哪一刻變了，**不要把升版前後的數字直接相比**。報告與週表的 `schema_version` 由 1 升到 2（D-13）：`mcq-report table` 只收報告版號 2（v1 整批 exit 2 `bad_schema_version`）；`mcq-report compare` 只比同版（1 對 1、2 對 2），混版 exit 2 `bad_schema_version`。**第一次 v1 對 v2 的比較會 exit 2**：要比，請用兩邊都是同一版的週表（舊表用當時的工具產出）。
 5. `uses:` 不寫 `@main` 或 `@v4` 這種會移動的 ref；workflow 內的第三方 action 一律用完整 SHA，並在後面的註解寫版本號。
 
 ## 9. 導入到一個 repo

@@ -18,7 +18,7 @@
 mcq-report table --reports <目錄> --from <UTC> --to <UTC> [--population <population.json>] --out <table.json> [--md <table.md>]
 ```
 
-- `--reports`：目錄內每個 `*.json` 都必須是 `kind: "taskquality-report"`，否則 exit 2。依檔名排序讀入，最後依 `ticket` 排序輸出。同一張單出現兩份 → exit 2。
+- `--reports`：目錄內每個 `*.json` 都必須是 `kind: "taskquality-report"` 且 `schema_version: 2`，否則 exit 2。任一檔版號不是 2（含缺、非整數、布林）→ **整批** exit 2 `bad_schema_version`，訊息含檔名、實際值與期望值 2，不產生表檔。`mcq-report table` 不讀 v1 報告（要重建舊週表，請用當時的工具或已存的 v1 表）；`mcqweekly collect` 是例外，它用 snapshot／config 重算（見 weekly-driver）。依檔名排序讀入，最後依 `ticket` 排序輸出。同一張單出現兩份 → exit 2。
 - `--from`、`--to`：只寫進輸出（`window`），表不依它篩選。格式為 `YYYY-MM-DDTHH:MM:SSZ`。
 - `--population`：選填，見 §1a。
 - `--costs`：保留給 #63 驅動（成本匯出目錄）；本單還不支援，給了就 exit 2（`not supported yet`）。
@@ -31,7 +31,7 @@ mcq-report table --reports <目錄> --from <UTC> --to <UTC> [--population <popul
 ```json
 {
   "kind": "mcq-weekly-table",
-  "schema_version": 1,
+  "schema_version": 2,
   "tool_version": "0.7.1",
   "window": {"from": "...", "to": "..."},
   "incomplete": false,

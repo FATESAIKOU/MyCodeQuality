@@ -167,7 +167,7 @@ EXPECTED_GOLDEN_REPORT = {
             "verdicts_source": "comments",
         }
     ],
-    "schema_version": 1,
+    "schema_version": 2,
     "status": "complete",
     "ticket": "acme/widgets#11",
     "tool_version": "0.7.1",
@@ -2703,3 +2703,20 @@ def test_extract_verdicts_optional_named_group(tmp_path):
     assert v2[0]["head"] == "1111111"
 
 
+
+
+
+def test_C18_score_keys_match_golden_and_only_version_moved(tmp_path):
+    """C-18 (commit 3): top-level, metrics and prs key sets are unchanged from the golden (v0.7.1 shape);
+    the report version is 2."""
+    snap_p, in_p = tmp_path / "snap.json", tmp_path / "input.json"
+    snap_p.write_text(json.dumps(GOLDEN_SNAPSHOT))
+    in_p.write_text(json.dumps(GOLDEN_INPUT))
+    r = run_tq("score", "--snapshot", str(snap_p), "--input", str(in_p), "--json")
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert got["schema_version"] == 2
+    got = {k: v for k, v in got.items() if k != "config_digest"}  # the golden omits the digest (see C-B1)
+    assert set(got) == set(EXPECTED_GOLDEN_REPORT) - {"config_digest"}
+    assert set(got["metrics"]) == set(EXPECTED_GOLDEN_REPORT["metrics"])
+    assert got == {k: v for k, v in EXPECTED_GOLDEN_REPORT.items() if k != "config_digest"}

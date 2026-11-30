@@ -10,7 +10,7 @@
 mcq-report compare <before.json> <after.json> --out <compare.json> [--md <compare.md>]
 ```
 
-- `before.json`、`after.json`：`mcq-weekly-table`、`schema_version` 1 的檔案。其他 kind 或版本 → exit 2。
+- `before.json`、`after.json`：`mcq-weekly-table`，`schema_version` 1 或 2。其他 kind 或版本 → exit 2。**兩份必須同版**：1 對 2 → exit 2 `bad_schema_version`（訊息含兩邊版號），不輸出 compare 檔（混版沒有共同基準，不輸出「不可比」文件）。
 - `--out`：必填，寫入 `mcq-weekly-compare` JSON（鍵排序、縮排 2、結尾換行；同輸入位元組相同）。
 - `--md`：選填，寫一張人看的 Markdown 表，一個指標一列。
 
@@ -23,13 +23,14 @@ mcq-report compare <before.json> <after.json> --out <compare.json> [--md <compar
   "kind": "mcq-weekly-compare",
   "schema_version": 1,
   "tool_version": "<mcq-report 版本>",
-  "before": {"window": {"from": "...", "to": "..."}, "tickets": 20},
-  "after": {"window": {"from": "...", "to": "..."}, "tickets": 20},
+  "before": {"window": {"from": "...", "to": "..."}, "tickets": 20, "schema_version": 1},
+  "after": {"window": {"from": "...", "to": "..."}, "tickets": 20, "schema_version": 1},
   "metrics": [ ... ],
   "warnings": []
 }
 ```
 
+- `before`／`after` 的 `schema_version` 記下輸入週表的版號（同版，1 或 2）。輸出 `schema_version` 仍是 1（輸出格式沒變）。
 - `tool_version`＝mcq-report 版本（產生這份比較的工具，不是兩份週表的版本；兩份週表各自的版本在 `rows` 裡，見「新舊不可直接比」）。
 - `tickets` 同時在 `before`／`after` 與 `metrics` 的計數欄，兩處同值；`metrics` 那一筆是為了和其他計數欄一起逐欄比。
 

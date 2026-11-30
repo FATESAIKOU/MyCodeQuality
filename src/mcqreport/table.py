@@ -12,7 +12,10 @@ from mcqreport import __version__ as TOOL_VERSION
 from mcqreport.common import ToolError, parse_utc
 
 KIND = "mcq-weekly-table"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+# Accepted input: a taskquality-report with this schema_version (D-13/D-14). A contract constant, not an
+# import: mcqreport does not import taskquality. tests/ pin it to taskquality.SCHEMA_VERSION.
+REPORT_SCHEMA_VERSION = 2
 SAMPLE_MIN = 20
 WEEK_SECONDS = 7 * 86400
 DASH = "—"
