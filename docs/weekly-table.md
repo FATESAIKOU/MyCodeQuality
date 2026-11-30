@@ -93,6 +93,12 @@ mcq-report table --reports <目錄> --from <UTC> --to <UTC> [--population <popul
 - **collect 加的頂層鍵（#80）**：`failed_tickets`（驅動加的，依 (ticket, stage, code) 排序的失敗清單）、`provisional_tickets`（整數，沒有時為 0；只計有 `prov` artifact 且已算出列的單，不進 `incomplete_reasons`，也不單獨讓 `incomplete` 為 `true`）、`notes`（字串清單，排序去重；至少含 `"cross-repo PRs are not counted (search_repos = own repo)"`，有 `no_artifact` 時再加 `"tickets closed before workflow adoption have no artifact"`；有 artifact 但不在 c/d 母體的單，加 `"N tickets with artifacts were outside the c/d population and skipped"`（N 為數量，沒有就不加）；`--no-missing-check` 加 `"level filter not applied (--no-missing-check)"`，`--offline` 加 `"level filter not applied (--offline)"`）。`rows`、`summary`、`flags` 的定義不變；`mcq-report compare` 讀取這些表不需改（有端到端測試）。
 - collect 的 `incomplete_reasons` 可能出現：repo 層 `list_failed`、`truncated`、`rate_limited`、`quota_unknown`；單層 `no_artifact`、`expired`、`stage:code`（failed）。
 
+## 1b. 範例（v2，collect 形狀）
+
+可執行的 v2 週表範例在 `docs/examples/weekly-table/`：`table.json`／`table.md`（完整，含 failed、provisional、白名單守衛造成的 `null` 審查指標、`no_artifact` 與母體外 artifact 的 note）與 `table-small.json`／`table-small.md`（兩張單的簡短版）。它們由 `tests/weekly_table_examples.py` 用假 gh 與合成 artifact 真的跑 `mcq-weekly collect` 後原樣取出，不是手寫；`tests/test_table_examples.py` 會重新產生並釘住位元組。檔案怎麼產、各情境與 v1→v2 差異見該目錄的 `README.md`。
+
+v1→v2 只換版號與值：頂層鍵集合相同，`schema_version` 為 2、`tool_version` 為 `0.8.0`，但同一份輸入在 0.7.1 與 0.8.0 下可能算出不同數字（文法放寬、白名單守衛、架構／結構角色），v1 與 v2 的數字不要直接相比。
+
 ## 程式介面（給 #63）
 
 ```python

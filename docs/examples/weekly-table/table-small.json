@@ -1,0 +1,175 @@
+{
+  "failed_tickets": [],
+  "flags": {
+    "flags_null_prs": 0,
+    "merged_without_ci": [
+      {
+        "pr": "acme/widgets#2002",
+        "ticket": "acme/widgets#202"
+      }
+    ],
+    "merged_without_review": [],
+    "verdict_format_mismatch": []
+  },
+  "incomplete": false,
+  "incomplete_reasons": [],
+  "kind": "mcq-weekly-table",
+  "notes": [
+    "cross-repo PRs are not counted (search_repos = own repo)"
+  ],
+  "provisional_tickets": 1,
+  "rows": [
+    {
+      "ci_first_green": {
+        "den": 1,
+        "num": 1
+      },
+      "closed_at": "2026-11-22T10:00:00Z",
+      "config_digest": "sha256:d6b5df677f7fca58575033f8b81d3118148ed813901555efcd3caa77bda8d785",
+      "cycle_seconds": 100800,
+      "first_review_head_stale_prs": 0,
+      "fix_prs_within_7d": 0,
+      "fix_rounds": 0,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 1,
+        "num": 1
+      },
+      "review_rounds": 1,
+      "status": "complete",
+      "ticket": "acme/widgets#201",
+      "tool_version": "0.8.0",
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0,
+      "usage": [
+        {
+          "cache_read_tokens": 90000,
+          "cache_write_tokens": 4000,
+          "cost_micro_usd": 410000,
+          "input_tokens": 120000,
+          "model": "model-x",
+          "output_tokens": 8000,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 120000,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 30000,
+          "cache_write_tokens": 0,
+          "cost_micro_usd": 90000,
+          "input_tokens": 40000,
+          "model": "model-y",
+          "output_tokens": 2000,
+          "provider": "vendor",
+          "role": "review",
+          "weighted_micro_units": 40000,
+          "weighted_null_rows": 0
+        }
+      ]
+    },
+    {
+      "ci_first_green": null,
+      "closed_at": "2026-11-22T10:00:00Z",
+      "config_digest": "sha256:d6b5df677f7fca58575033f8b81d3118148ed813901555efcd3caa77bda8d785",
+      "cycle_seconds": 90000,
+      "first_review_head_stale_prs": 0,
+      "fix_prs_within_7d": 0,
+      "fix_rounds": 0,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_without_ci": 1,
+      "review_first_pass": {
+        "den": 1,
+        "num": 1
+      },
+      "review_rounds": 1,
+      "status": "complete",
+      "ticket": "acme/widgets#202",
+      "tool_version": "0.8.0",
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0,
+      "usage": null
+    }
+  ],
+  "schema_version": 2,
+  "summary": {
+    "ci_first_green": {
+      "den": 1,
+      "null_rows": 1,
+      "num": 1,
+      "sample_sufficient": false
+    },
+    "cycle_seconds_dist": {
+      "median": null,
+      "n": 2,
+      "p90": null,
+      "sample_sufficient": false
+    },
+    "first_review_head_stale_prs": 0,
+    "first_review_head_stale_prs_null_rows": 0,
+    "fix_prs_within_7d": 0,
+    "fix_prs_within_7d_null_rows": 0,
+    "fix_rounds": 0,
+    "fix_rounds_null_rows": 0,
+    "post_merge_verdicts": 0,
+    "post_merge_verdicts_null_rows": 0,
+    "prs_merged": 2,
+    "prs_merged_null_rows": 0,
+    "prs_without_ci": 1,
+    "prs_without_ci_null_rows": 0,
+    "review_first_pass": {
+      "den": 2,
+      "null_rows": 0,
+      "num": 2,
+      "sample_sufficient": false
+    },
+    "review_rounds": 2,
+    "review_rounds_dist": {
+      "median": null,
+      "n": 2,
+      "p90": null,
+      "sample_sufficient": false
+    },
+    "review_rounds_null_rows": 0,
+    "tickets": 2,
+    "unparsed_verdict_lines": 0,
+    "unparsed_verdict_lines_null_rows": 0,
+    "unreviewed_merged_prs": 0,
+    "unreviewed_merged_prs_null_rows": 0,
+    "usage_by_role_model": [
+      {
+        "cache_read_tokens": 90000,
+        "cache_write_tokens": 4000,
+        "cost_micro_usd": 410000,
+        "input_tokens": 120000,
+        "model": "model-x",
+        "output_tokens": 8000,
+        "provider": "vendor",
+        "role": "impl",
+        "weighted_micro_units": 120000,
+        "weighted_null_rows": 0
+      },
+      {
+        "cache_read_tokens": 30000,
+        "cache_write_tokens": 0,
+        "cost_micro_usd": 90000,
+        "input_tokens": 40000,
+        "model": "model-y",
+        "output_tokens": 2000,
+        "provider": "vendor",
+        "role": "review",
+        "weighted_micro_units": 40000,
+        "weighted_null_rows": 0
+      }
+    ],
+    "usage_null_rows": 1
+  },
+  "tool_version": "0.8.0",
+  "window": {
+    "from": "2026-11-21T00:00:00Z",
+    "to": "2026-11-28T00:00:00Z"
+  }
+}
