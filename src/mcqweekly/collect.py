@@ -75,7 +75,7 @@ REPORT_SCHEMA_VERSIONS = (1, 2)
 
 def kind_accepts(kind: str, value) -> bool:
     """index.json files[] schema_version per kind (M1). Strict: bool is not an int. Config takes what taskquality reads;
-    snapshot, report and any unknown kind accept only 1."""
+    report accepts 1 or 2 (REPORT_SCHEMA_VERSIONS); snapshot and any unknown kind accept only 1."""
     if kind == "taskquality-config":
         versions = CONFIG_SCHEMA_VERSIONS
     elif kind == "taskquality-report":

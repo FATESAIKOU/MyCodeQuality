@@ -31,7 +31,7 @@ mcq-report compare <before.json> <after.json> --out <compare.json> [--md <compar
 ```
 
 - `before`／`after` 的 `schema_version` 記下輸入週表的版號（同版，1 或 2）。輸出 `schema_version` 仍是 1（輸出格式沒變）。
-- `tool_version`＝mcq-report 版本（產生這份比較的工具，不是兩份週表的版本；兩份週表各自的版本在 `rows` 裡，見「新舊不可直接比」）。
+- `tool_version`＝mcq-report 版本（產生這份比較的工具，不是兩份週表的版本；兩份週表各自的版本在 `before`／`after` 的 `schema_version` 裡，見「新舊不可直接比」）。
 - `tickets` 同時在 `before`／`after` 與 `metrics` 的計數欄，兩處同值；`metrics` 那一筆是為了和其他計數欄一起逐欄比。
 
 `metrics` 的順序固定，依序是：計數欄、比率欄、分布欄、`flags`（三張逐 PR 清單的筆數，再加 `flags_null_prs`）。每個 summary 欄位都在內（`usage_by_role_model` 不是數值欄，不比）。
@@ -50,7 +50,7 @@ mcq-report compare <before.json> <after.json> --out <compare.json> [--md <compar
 - **比率**：兩邊的 `den` 都 ≥ 20 才算 `delta_ratio`＝`after_num/after_den − before_num/before_den`。結果是字串，四捨五入到小數 4 位（恰好在中間時遠離 0 進位，例如 `0.01875` → `"0.0188"`、`-0.01875` → `"-0.0188"`），用精確分數運算，位元組不受浮點影響。任一邊 `den` < 20 → `delta_ratio` 是 null，並加 `"conclusion": "sample_insufficient"`。
 - **分布**（`median`、`p90`）：兩邊 `n` 都 ≥ 20 才給 `delta_median`、`delta_p90`。否則兩者都是 null，並加 `"conclusion": "sample_insufficient"`。
 - **樣本門檻 20**：樣本不足時不下結論。Markdown 的「說明」欄寫「樣本不足，不下結論」。
-- **新舊不可直接比**：兩邊 rows 的 `config_digest` 集合不同 → `warnings` 含 `config_digest_differs`；`tool_version` 集合不同 → 含 `tool_version_differs`。這只是警告，不會擋下輸出；Markdown 會把它寫在表的上方。
+- **新舊不可直接比**：輸入的週表版號（`before.schema_version`、`after.schema_version`）必須相同；混版（例如 1 與 2）直接拒絕，exit 2 `bad_schema_version`，不產生輸出（版號 2 的指標語義與版號 1 不同，數字不可直接相減）。同版之後，兩邊 rows 的 `config_digest` 集合不同 → `warnings` 含 `config_digest_differs`；`tool_version` 集合不同 → 含 `tool_version_differs`。這兩個只是警告，不會擋下輸出；Markdown 會把它寫在表的上方。
 - **週表不完整**：任一邊的表頂層 `incomplete` 為 true → `warnings` 含 `before_incomplete` 或 `after_incomplete`（或兩個都有）；Markdown 另寫一行「週表不完整」。舊表沒有 `incomplete` 鍵，視為 false。這只是警告，不會擋下輸出。
 
 `warnings` 永遠存在，沒有問題時是空陣列；內容已排序。

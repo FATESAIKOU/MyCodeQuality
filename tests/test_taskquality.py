@@ -522,11 +522,70 @@ def test_c_b3_other_verdict_from_input_is_still_unrecognized(tmp_path):
     assert pr["verdicts"] == 1
     assert pr["first_review_pass"] is None
     assert pr["fix_rounds"] is None
+    assert pr["approved_head_stale"] is None
     assert any(
         m["field"] == "prs[acme/widgets#20].fix_rounds" and m["reason"] == "unrecognized_verdict"
         for m in res["missing"]
     )
+    assert any(
+        m["field"] == "prs[acme/widgets#20].approved_head_stale" and m["reason"] == "unrecognized_verdict"
+        for m in res["missing"]
+    )
     assert res["metrics"]["unparsed_verdict_lines"] == 0
+
+
+def test_c_b3_last_input_verdict_other_nulls_approved_head_stale(tmp_path):
+    # Single-verdict variant above covers V[0]; this one makes the *last* verdict the `other`
+    # one (score.py `last_v["verdict"] == "other"` branch) while the first is a real pass.
+    # Input path only: the built-in grammar never puts `other` into V (C-10/C-16).
+    snap = {
+        "kind": "taskquality-snapshot",
+        "schema_version": 1,
+        "ticket": "acme/widgets#11",
+        "prs": [
+            {
+                "id": "acme/widgets#21",
+                "title": "Closes #11",
+                "body": "",
+                "state": "closed",
+                "created_at": "2030-01-01T01:00:00Z",
+                "merged_at": "2030-01-01T05:00:00Z",
+                "head_sha": "def1234000000000000000000000000000000000",
+                "comments": [],
+                "reviews": [],
+                "ci_runs": [],
+            },
+        ],
+    }
+    inp = {
+        "kind": "taskquality-input",
+        "schema_version": 1,
+        "ticket": "acme/widgets#11",
+        "prs": {
+            "acme/widgets#21": {
+                "verdicts": [
+                    {"at": "2030-01-01T02:00:00Z", "role": "審查", "model": "m", "verdict": "pass", "head": "def1234"},
+                    {"at": "2030-01-01T04:00:00Z", "role": "審查", "model": "m", "verdict": "other", "head": "def1234"},
+                ],
+            },
+        },
+    }
+    p_snap = tmp_path / "snap.json"
+    p_in = tmp_path / "input.json"
+    p_snap.write_text(json.dumps(snap))
+    p_in.write_text(json.dumps(inp))
+    r = run_tq("score", "--snapshot", str(p_snap), "--input", str(p_in), "--json")
+    assert r.returncode == 0, r.stderr
+    res = json.loads(r.stdout)
+    pr = res["prs"][0]
+    assert pr["verdicts"] == 2
+    assert pr["approved_head_stale"] is None
+    assert pr["first_review_pass"] is True  # V[0] is a real pass, so only the last-verdict branch nulls
+    assert pr["fix_rounds"] is None
+    assert any(
+        m["field"] == "prs[acme/widgets#21].approved_head_stale" and m["reason"] == "unrecognized_verdict"
+        for m in res["missing"]
+    )
 
 
 # Contract C-B4: Verdict sources & C-B4a Formal reviews
@@ -2058,8 +2117,10 @@ def test_c_b4a_review_dismissed(tmp_path):
     assert any(m["field"] == "prs[acme/widgets#101].first_review_pass" and m["reason"] == "no_verdict" for m in res["missing"])
 
 
-def test_c_b6_approved_head_stale_other(tmp_path):
-    """Last line has a conclusion outside the whitelist -> guard nulls approved_head_stale (unrecognized_verdict)."""
+def test_c_b6_free_narrative_guard_nulls_approved_head_stale(tmp_path):
+    """Last line's conclusion (`未知狀態`) is outside the whitelist -> the per-PR guard nulls
+    approved_head_stale (unrecognized_verdict). It never reaches V as `other`; the `other`
+    branch itself is covered by test_c_b3_last_input_verdict_other_nulls_approved_head_stale."""
     snap = {
         "kind": "taskquality-snapshot",
         "schema_version": 1,

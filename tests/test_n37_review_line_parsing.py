@@ -583,8 +583,8 @@ def _score(*prs):
 def test_c12_custom_verdict_pattern_keeps_v0_7_1_behaviour():
     """C-12: a verdict_pattern that is not byte-equal to the built-in one gets no whitelist.
 
-    `other` stays in V and nothing is unrecognized. (In 1a the built-in pattern is still the v0.7.1
-    string, so the v0.7.1-pattern-vs-new-builtin half of C-12 is checked in commit 1b.)
+    `other` stays in V and nothing is unrecognized. The v0.7.1-string-vs-new-builtin half is in
+    test_c12_v0_7_1_pattern_string_is_not_builtin_and_keeps_old_behaviour.
     """
     line = "審查：vendor/model-x 結論：可以（head 4cac21d）"
     cfg = copy.deepcopy(DEFAULT_CONFIG)
@@ -804,3 +804,41 @@ def test_c12_arch_dispatch_only_for_builtin_pattern():
     cfg["verdict_pattern"] = "(?:" + DEFAULT_CONFIG["verdict_pattern"] + ")"
     r = evaluate_review_line(line, cfg)
     assert (r["parsed"], r["unparsed"]) == (False, True)
+
+
+# Snapshot-level check for the loosened grammar (review f1f3137, low-1): the per-line vectors only
+# pin "parsed"; these pin what a merged PR with one such review line does to the metrics.
+# Each line is the only review of a merged PR. Under the built-in grammar it is a usable pass:
+# clean, no unreviewed PR, review_first_pass 1/1, fix_rounds 0. The v0.7.1 pattern does not
+# accept the same line (model with a space / no space before 結論 / head prefix), so the PR
+# stays unreviewed and clean is False. (v0.7.1 pattern: V0_7_1_VERDICT_PATTERN below.)
+LOOSENED_SINGLE_LINES = [
+    # R1: model with a halfwidth space and halfwidth parens
+    "審查：Vendor Model X (Medium) 結論：可以 merge（head 1111111）",
+    # R2: full-width note with no space before 結論
+    "審查：vendor/model-x（pipe a）結論：可以 merge（head 1111111）",
+    # R3: head prefix before the SHA
+    "審查：vendor/model-x 結論：可以 merge（原審 head 1111111）",
+]
+
+
+def test_loosened_single_review_line_counts_at_snapshot_level():
+    for line in LOOSENED_SINGLE_LINES:
+        pr = make_pr(31, comments=[comment(1, "2030-01-02T04:00:00Z", line)], ci_runs=GREEN_CI)
+        rep = score_ticket(snapshot(pr), None, DEFAULT_CONFIG)
+        assert rep["clean"] is True, line
+        assert rep["metrics"]["unreviewed_merged_prs"] == 0, line
+        assert rep["metrics"]["review_first_pass"] == {"num": 1, "den": 1}, line
+        assert rep["metrics"]["fix_rounds"] == 0, line
+
+
+def test_loosened_single_review_line_v0_7_1_comparison():
+    # Same snapshot scored with the v0.7.1 pattern: each line is unparsed, the PR is unreviewed.
+    cfg_old = copy.deepcopy(DEFAULT_CONFIG)
+    cfg_old["verdict_pattern"] = V0_7_1_VERDICT_PATTERN
+    for line in LOOSENED_SINGLE_LINES:
+        pr = make_pr(31, comments=[comment(1, "2030-01-02T04:00:00Z", line)], ci_runs=GREEN_CI)
+        rep = score_ticket(snapshot(pr), None, cfg_old)
+        assert rep["clean"] is False, line
+        assert rep["metrics"]["unreviewed_merged_prs"] == 1, line
+        assert rep["metrics"]["unparsed_verdict_lines"] == 1, line

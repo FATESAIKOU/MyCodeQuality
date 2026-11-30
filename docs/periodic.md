@@ -21,13 +21,16 @@
 - 結論後可以有**一組**全形括號補充（例如 `要修（輕）（head e786beb）`）；兩組不行，半形括號 `(輕)` 會併進結論字，不在白名單就不算結論。
 - head 後的補充可以用 `；`、`;`、`，`、`,` 開頭；直接接文字（`（head 4cac21d說明）`）不算。
 - SHA 是**小寫**十六進位，7～40 碼。
-- `<provider>/<model>` 中間不能有空白或全形括號。
+- `<provider>/<model>`（模型欄）中間可以有半形空白與半形括號（例如 `Vendor Model X (Medium)`）；不能有全形空白或全形括號。
 - 對於已合併（`merged`）的 PR，結論序列只採計 `at ≤ merged_at`（同一秒算在內）；合併後才貼的審查行另計入 `post_merge_verdicts`，不進入一次通過、要修輪數、重審、approved_head_stale 或未審先合的判斷。
 - `<結論字>` 只能是下列之一：
   - 通過：`可以 merge`、`通過`
   - 要修：`要修`、`要退回`、`要退回設計`
   - 其他字**不是結論**：這一行沒有可用結論（`parsed=false`、`unparsed=true`），不會被當成通過或要修。報告的 `warnings` 會列出 `unparsed_verdict_lines: N …`（不含結論字本身）。
   - 若 PR 在合併前有這種行，該 PR 的審查各項（`review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale`）與 ticket 的 `clean` 會是 `null`（`unrecognized_verdict`）；`re_reviews` 不在守衛內，依剩下的審查序列計算。合併後才貼的這類行不觸發守衛。
+  - 半形括號的結論（`要修 (輕)（head 1111111）`）形狀匹配但結論字不在白名單，**會觸發守衛**；全形兩組（`要修（輕）（補充）（head 1111111）`）pattern 不匹配，**不觸發守衛**（只計入 `unparsed`，與 v0.7.1 相同）。
+  - 同一行有兩個結論時，第一個結論與 head 勝出，第二個被忽略。
+  - `clean` 不是單調的：一個 PR 都沒留言時 `clean=false`（未審）；只貼一行無法辨識的審查行時 `clean=null`（守衛）。加一行無法辨識的行會讓 `false` 變成 `null`，這不是變好，只是「不知道」。
 - 補充說明寫在 `）` **之後**（同一行），或寫在第二行以下。不要寫進 head 的括號裡；括號內的補充（`（head 4cac21d；無高）`）會被容忍、照常計入審查，但記入 `nonstandard_verdict_lines`，不算標準寫法。
 - 這一行必須是留言的**第一行**，前面不能有空白或 markdown。
 - 結論與 `（head <7 碼>）` 必須寫在**同一行**（第一行）：只存留言的第一行，結論後面換行才寫的 `（head …）` 看不到，整行會被當成不是審查行（不是「結論字串帶換行」），這一輪就算不到。細節放第二行以後。
@@ -44,7 +47,6 @@
 | `審查：vendor/model-x 結論：要修（head 30b3c96） 高 1、中 3，報告見 REPORT-12-review.md` | ✅ 要修（補充寫在 `）` 之後） |
 | `審查：vendor/model-x 結論：可以 merge （head 4cac21d）` | ✅ 通過（結論字前後的空白會被去掉） |
 | `結構審查：vendor/model-z 結論：通過（head 7c3e45b）` | 認得，但不進審查指標 |
-| `架構審查：結論：核准（head 7c3e45b）` | 認得，但不進審查指標（架構角色可省略模型；`model` 為空字串） |
 | `審查:vendor/model-x 結論：可以 merge（head 4cac21d）` | ❌ 半形冒號，不算結論 |
 | `審查：vendor/model-x結論：可以 merge（head 4cac21d）` | ❌ 模型與「結論」之間少了空白 |
 | `審查：vendor/model-x　結論：可以 merge（head 4cac21d）` | ❌ 全形空白 |
@@ -62,6 +64,7 @@
 | `審查：vendor/model-y 結論：可以 merge` | ❌ 沒有 head |
 | `審查：vendor/model-x 結論：可以merge（head 4cac21d）` | ❌ 結論不在白名單（`可以merge`；pattern 形狀匹配，但 `parsed=false`、`unparsed=true`、不進審查序列）。若這是 PR 唯一一行，`unreviewed_merged_prs` 加一，審查各項與 `clean` 回 `null`（`unrecognized_verdict`）。要計入，把字加進自己的 `pass_verdicts`／`fail_verdicts` |
 | `審查：vendor/model-x 結論：可以（head 4cac21d）` | ❌ 結論不在白名單（「可以」；`parsed=false`、`unparsed=true`）。處理同上 |
+| `架構審查：結論：核准（head 7c3e45b）` | 認得，但不進審查指標（架構角色可省略模型；`model` 為空字串） |
 
 ## 2. PR 內文寫單號
 

@@ -334,7 +334,7 @@
 - `input_missing`: 外部輸入檔案未提供（或整個鍵未給定）。
 - `input_null`: 外部輸入檔案顯式給予 `null`。
 - `no_verdict`: PR 無任何合格的審查結論。
-- `unrecognized_verdict`: 審查結論字不可用：留言的結論字不在 `pass_verdicts`／`fail_verdicts`（白名單失敗，內建文法），或 `--input` 覆寫的 `other`。合併前有這種行的 PR，其審查各項（`review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale`）與 ticket 的 `first_review_head_stale_prs`、`clean` 為 `null`，理由都是這個代碼。
+- `unrecognized_verdict`: 審查結論字不可用：留言的結論字不在 `pass_verdicts`／`fail_verdicts`（白名單失敗，內建文法）。合併前有這種行的 PR，其審查各項（`review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale`）與 ticket 的 `review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale_prs`、`clean` 為 `null`，理由都是這個代碼。`--input` 覆寫的 `other` 不走守衛：只讓 `first_review_pass`、`fix_rounds`、`approved_head_stale`、`clean` 為 `null`（同樣理由），`first_review_head_stale` 與 `first_review_head_stale_prs` 照舊計算。
 - `no_ci_runs`: PR 無符合條件的 attempt 1 CI 記錄。
 - `ci_incomplete`: 首個 head 上的 CI 尚未全部完成。
 - `pr_open`: 仍有 PR 處於開啟狀態，工單尚未結束。

@@ -37,6 +37,7 @@ r"^(?P<role>\S*審查)：(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)*)(
 
 補充規則：
 - 同一行若有第二個 `結論：`，第一個結論與 head 勝出，第二個被忽略（`審查：vendor/model-x 結論：可以 merge（head 1234567）結論：要修（head 7654321）` 的 `verdict_class` 是 `pass`）。
+- head 括號之後的補充（`；`／`,` 起頭）可再出現 `head ` 字樣：第二個 `head ` 不影響解析，`head` 取第一個，該行為 `nonstandard=true`（`審查：vendor/model-x 結論：可以 merge（head 1111111；後續 head 2222222）` → `parsed=true`、`head=1111111`、`nonstandard=true`）。head 括號外的 `head ` 不算 head（`審查：vendor/model-x 結論：可以 merge（head 1111111）後續 head 2222222` 的 head 仍是第一個）。
 - **pattern 匹配 ≠ 可計入**：形狀匹配但結論不在 `pass_verdicts`／`fail_verdicts` 的行，`parsed=false`、`unparsed=true`（見 §2 與 §4）。
 - 自訂 `verdict_pattern`：只有與內建字串逐字相等時才套用上述新規則；不相等時維持 v0.7.1 行為。要新語義，請用 `taskquality defaults` 印出的 pattern 逐字貼上，不要手改。
 
@@ -132,8 +133,10 @@ r"^(?P<role>\S*審查)：(?:(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)
 - **只採計合併前**：審查結論序列僅包含留言時間 `at ≤ merged_at` 的審查行（同一秒算在內）。
 - **合併後審查分離**：若審查行貼出的時間 `at > merged_at`，不納入一般結論序列，改計入 `post_merge_verdicts`。
 - **指標隔離**：合併後的審查行不會影響一次通過（`first_review_pass`）、修復輪數（`fix_rounds`）、重審次數（`re_reviews`）、`approved_head_stale` 或未審先合（`unreviewed_merged_prs`）之計算。
-- **合併前白名單失敗的守衛**（pattern 匹配後結論不在白名單，或 `--input` 覆寫為 `other`）：若 PR 在 `merged_at` 之前（含同秒；未合併的 PR 全部）有這種行，`first_review_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale` 回 `null`（`unrecognized_verdict`）；ticket 的 `review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale_prs` 也回 `null`；`clean` 回 `null`（`unrecognized_verdict`）。`re_reviews` 不在守衛內，依剩下的審查序列計算。
-- **守衛不擴大**：pattern 失敗（例如 `要修（head abc1234說明）`、`要修` 沒有 head）且角色可計入的行，只計入 `unparsed`，**不**觸發守衛，與 v0.7.1 相同。
+- **合併前白名單失敗的守衛**（pattern 匹配後結論不在白名單）：若 PR 在 `merged_at` 之前（含同秒；未合併的 PR 全部）有這種行，`first_review_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale` 回 `null`（`unrecognized_verdict`）；ticket 的 `review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale_prs` 也回 `null`；`clean` 回 `null`（`unrecognized_verdict`）。`re_reviews` 不在守衛內，依剩下的審查序列計算。
+- **`--input` 覆寫為 `other` 的效果**（與上面不同，是 input 路徑）：只讓 `first_review_pass`、`fix_rounds`、`approved_head_stale`、`clean` 回 `null`（`unrecognized_verdict`）；`first_review_head_stale` 與 `first_review_head_stale_prs`（以及 `re_reviews`）照舊計算，不受影響。守衛本身只由留言的白名單失敗驅動（`unrecognized_verdict_lines`），`--input` 的 `other` 不會讓 `first_review_head_stale` 變 `null`。
+- **守衛不擴大**：pattern 失敗（例如 `要修（head abc1234說明）`、`要修` 沒有 head、兩組全形括號 `要修（輕）（補充）（head …）`）且角色可計入的行，只計入 `unparsed`，**不**觸發守衛，與 v0.7.1 相同。
+- **半形括號觸發守衛**（C-25）：`要修 (輕)（head 1111111）` 的結論字是 `要修 (輕)`，形狀匹配但不在白名單，因此計入 `unrecognized_verdict` 並觸發守衛；全形的 `要修（輕）（補充）（head 1111111）` 是兩組括號，pattern 不匹配，不觸發守衛。
 - **守衛的 `clean` 例外**：只有 c1（未審）或守衛指標造成的 `false` 會被守衛改成 `null`；CI 失敗或 rework 等已知的 `false` 維持 `false`。
 - **計數獨立（不受 merged_at 影響）**：`unparsed`、`nonstandard`、`structure_note` 這三個計數不受 `merged_at` 影響（PR 合併後才貼的審查行若符合條件，仍會計入 `unparsed_verdict_lines`、`nonstandard_verdict_lines`、`structure_note_verdicts`），只有審查結論序列（`verdicts`）與相關審查指標受 §4 時間過濾影響。
 
@@ -149,7 +152,6 @@ PR 能不能放行，另需依閘門自身規則綜合判定：必須取最新�
 
 $$\text{可以放行} \iff \text{parsed} \land (\text{verdict\_class} == \text{"pass"}) \land \text{counts\_as\_review}$$
 
-- 若 `parsed == false`：非合法審查行，不放行。
 - 若 `parsed == false`（含結論不在白名單，例如寫成「可以」）：非合法審查行，不放行。
 - 若 `verdict_class == "fail"`：審查要求退回或修改，不放行。
 - 若 `counts_as_review == false`：屬於結構審查或架構註記排除，不能代表一般審查放行。

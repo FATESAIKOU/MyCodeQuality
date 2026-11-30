@@ -49,7 +49,7 @@ def _nonneg_int(value) -> bool:
 
 
 def _check_table(obj, label: str) -> None:
-    """Refuse anything that is not a version-1 weekly table, and any summary missing a column."""
+    """Refuse anything that is not a weekly table (kind), any schema_version outside TABLE_SCHEMA_VERSIONS (1 or 2), and any summary missing a column."""
     if not isinstance(obj, dict) or obj.get("kind") != TABLE_KIND:
         raise ToolError("bad_kind", f"{label} must be a {TABLE_KIND} file")
     version = obj.get("schema_version")

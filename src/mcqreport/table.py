@@ -248,7 +248,7 @@ def _reason_key(item):
 def build_table(reports, window, closed_at=None, incomplete_reasons=None):
     """Build the weekly table dict.
 
-    reports: taskquality-report dicts (already read and kind-checked; one per ticket).
+    reports: taskquality-report dicts (already read, with kind and schema_version checked; one per ticket).
     window: {"from": UTC, "to": UTC}; written to the output only, rows are not filtered by it.
     closed_at: optional {ticket: UTC string or None}; a missing ticket gives null.
     incomplete_reasons: optional [{"repo" or "ticket": ..., "reason": ...}] from the driver (#63).

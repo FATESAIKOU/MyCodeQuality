@@ -11,7 +11,7 @@
 | 3 | verdict 白名單 | 可計入角色且結論不在 `pass_verdicts`／`fail_verdicts` → `parsed=false`、`unparsed=true`、不進 V；另以**內部**計數 `unrecognized_verdict_lines` 讓四項指標、`first_review_head_stale_prs` 與 `clean` 回 `null` | 不新增 metrics 鍵；報告版號的升版另由 D-13 決定（不是因為這個內部計數）；守衛只處理白名單失敗，不把不可讀的結論當成可計入（§4、D-1(a)／H2-3） |
 | 4 | 盲區 | 本版**不收** | 沒有 role 錨點，無法安全區分一般留言；行形不一致；沒有 head 例證（§5） |
 | 5 | 自訂 `verdict_pattern` | 逐字等於內建字串才套新規則；不同則維持 v0.7.1 行為 | 給使用者明確的相容邊界（§2.4、C-12） |
-| 6 | `schema_version` | **報告 1→2；每週表 1→2；`mcq-report table` 只接受 schema 2 的報告（v1 整批 exit 2 `bad_schema_version`）；compare 輸出格式維持 1、前後輸入同版才比**；config／snapshot／input／向量／index／run／manifest／repos／population 維持原版；`tool_version` 0.8.0 | 指標值語義變了（同一份輸入前後可能算出不同值），PMO 裁定報告版號要升；週表是同一批指標的報告，跟著升；獨立 table 不得把 v1 語義的列標成 v2；compare 的 delta 依輸入版號，混版直接拒絕（§7.4、D-13／D-14） |
+| 6 | `schema_version` | **報告 1→2；每週表 1→2；`mcq-report table` 只接受 schema 2 的報告（v1 整批 exit 2 `bad_schema_version`）；compare 輸出格式維持 1、前後輸入同版才比**；config／snapshot／input／向量／index／run／manifest／repos／population 維持原版；`tool_version` 不在本 PR 升（由緊接著的 release PR 升 0.8.0，見「實作後修訂」5）| 指標值語義變了（同一份輸入前後可能算出不同值），PMO 裁定報告版號要升；週表是同一批指標的報告，跟著升；獨立 table 不得把 v1 語義的列標成 v2；compare 的 delta 依輸入版號，混版直接拒絕（§7.4、D-13／D-14） |
 | 7 | PR 切分 | **1 個 PR**（內部 commits：1a 白名單＋守衛／1b 放寬／架構角色／升版）；以 squash merge 或 merge commit 合併 | 不再有 PR-2 或 1b 的中間態：合併後 main 只有最終語義與版號；每個 commit 自己綠燈；向量檔不會互相衝突（§9、D-15） |
 | 8 | 同一行兩個結論 | 第一個結論與 head 勝出；model 的重複段用 `(?!結論：)` 擋住第二個結論被吞進 model | 避免 M-1 的 pass→fail／head 換掉回歸；加 C-19 與向量（§2.2、§6.3） |
 | 9 | pattern 失敗的可計入行 | **不擴大守衛**；維持 v0.7.1（`unparsed`、不影響指標） | 擴大會讓 baseline 中其餘 73 行不重複 unparsed 的 PR 全部變 null；v0.7.1 同樣忽略這類否定，不是回歸（§4.3、C-20） |
@@ -36,7 +36,6 @@
 新增模組常數（都在 `conventions.py`，不是 config 鍵）：
 
 ```python
-BUILTIN_VERDICT_PATTERN = DEFAULT_CONFIG["verdict_pattern"]  # 下面的「一般審查」pattern
 ARCH_VERDICT_PATTERN = r"..."                                 # 下面的「架構／結構」pattern
 ARCH_ROLE_PREFIXES = ("架構", "結構", "架構師")
 ARCH_ROLE_SUFFIX = "審查"
@@ -46,7 +45,7 @@ ARCH_ROLE_SUFFIX = "審查"
 
 1. 用 `^\S*審查：` 取出 role 前綴（可重用 `VERDICT_LINE_PREFIX_RE` 的概念，但要比對到 role 群組）。
 2. `role.startswith(ARCH_ROLE_PREFIXES) and role.endswith(ARCH_ROLE_SUFFIX)` → 用 `ARCH_VERDICT_PATTERN`。
-3. 其餘 → 用 `config["verdict_pattern"]`（內建時就是新的 `BUILTIN_VERDICT_PATTERN`）。
+3. 其餘 → 用 `config["verdict_pattern"]`（內建時就是 `DEFAULT_CONFIG["verdict_pattern"]`；不另設常數，見「實作後修訂」6）。
 4. 兩者都不匹配 → 該行 `parsed=false`；若符合 `^\S*審查：` 則 `unparsed=true`。
 
 **不是「含字樣」**：`資料結構審查` 雖然含「結構」，但開頭是「資」，所以走一般 pattern；有模型時 parsed、角色不在 `review_roles` → 不計入（與 v0.7.1 相同），沒有模型時 unparsed。`架構審查`、`結構審查`、`架構師結構審查` 都符合「開頭＋結尾」。`架構師` 已含在「架構」前綴內，列出三個前綴是照 PM 的裁定明寫，不影響結果。
@@ -407,7 +406,7 @@ S2–S6 都有 pre-merge 的 `unrecognized_verdict` 行，所以 `first_review_h
 | `src/taskquality/conventions.py` | 新 pattern 常數、`ARCH_VERDICT_PATTERN`、`evaluate_review_line`（含內部 `unrecognized_verdict`）、`extract_verdicts_detailed` 改用它並回傳內部 `unrecognized_verdict_lines`；`nonstandard` 判斷加逗號 | 不新增 config 鍵；不改 `match_ticket_ref`／`detect_rework`／`heads_match` |
 | `src/taskquality/score.py` | 讀 `unrecognized_verdict_lines`；per-PR 四項＋`first_review_head_stale` 守衛；ticket 層四項 metrics＋`clean` 的守衛；per-PR `missing` 加 `first_review_head_stale` 的 reason；`score_warnings` 的 `unparsed_verdict_lines` 訊息改成確切字串 `unparsed_verdict_lines: {n} verdict-like line(s) did not produce a usable verdict (pattern mismatch or conclusion not in pass_verdicts/fail_verdicts)`（代碼前綴不變） | 不新增 metrics 鍵、不新增報告頂層鍵；`unreviewed_merged_prs` 的公式不變；V 的使用不變；其餘指標公式不變；不另發 `unrecognized_verdict_lines` warning |
 | `src/taskquality/formats.py` | 不改 | 仍要求 role／model／verdict／head 四個具名群組；沒有新 config 鍵；snapshot／input 仍只收 1，config 仍收 1／2 |
-| `src/taskquality/__init__.py` | `SCHEMA_VERSION` 由 1 改 2（`score` 的報告）；`tool_version` 改 0.8.0（D-16） | 不改 `ToolError`／`__all__`；config 的 `schema_version` 不是這裡的常數（見 `conventions.DEFAULT_CONFIG`） |
+| `src/taskquality/__init__.py` | `SCHEMA_VERSION` 由 1 改 2（`score` 的報告）；`tool_version` 本 PR 不改（D-16；由 release PR 升 0.8.0，見「實作後修訂」5） | 不改 `ToolError`／`__all__`；config 的 `schema_version` 不是這裡的常數（見 `conventions.DEFAULT_CONFIG`） |
 | `src/mcqreport/table.py` | 週表輸出 `SCHEMA_VERSION` 由 1 改 2；新增 `REPORT_SCHEMA_VERSION = 2`（**預期輸入報告版號**；與 `taskquality.SCHEMA_VERSION` 相等，由測試釘住。`mcqreport` 不 import `taskquality`，所以是契約常數，不是引用） | summary／flags 公式與其他列欄位不變；不新增列鍵；不新增頂層鍵 |
 | `src/mcqreport/cli.py` | `_load_reports` 加版本閘門：每個 report 的 `schema_version` 必須是整數且等於 `REPORT_SCHEMA_VERSION`（2）；否則 `ToolError("bad_schema_version", "<檔名> schema_version <實際值> must be 2")`，整批 exit 2，不產生 table 檔 | 其他命令（index／name／select）的版本規則不變；不改 compare 的錯誤處理 |
 | `src/mcqreport/compare.py` | 把「可讀輸入版號」與「輸出格式版號」分開：`TABLE_SCHEMA_VERSIONS = (1, 2)`、輸出 `SCHEMA_VERSION = 1`；前後輸入必須同版（混版 → exit 2 `bad_schema_version`）；`before`／`after` 各加 `schema_version` | metrics 公式、樣本門檻、delta 規則、輸出頂層鍵集合不變；**不新增 `report_schema_version_differs` warning**（每列不再有版號）；不把混版輸出成 `not_comparable` |
@@ -489,7 +488,7 @@ S2–S6 都有 pre-merge 的 `unrecognized_verdict` 行，所以 `first_review_h
 - **`compare` 混版**：現行規則是「`SCHEMA_VERSION` 同時當輸入與輸出，兩個輸入都必須等於 1，否則 exit 2 `bad_schema_version`」——跨版根本進不來。升版後改成：接受 1／2，但兩份輸入必須相同；不同版 → exit 2 `bad_schema_version`（訊息含兩邊版號），**明確拒絕**，不輸出 `not_comparable` 文件。理由：混版 delta 沒有共同基準，輸出只會被誤讀；拒絕與現行「只接受同版」的錯誤處理一致。若 MCC 之後需要機器可讀的「不可比」結果，再另開決定。
 - **`mcqreport` 的依賴邊界**：`src/mcqreport/cli.py` 的檔頭明寫「Does not import qmetrics or taskquality」；所以 `REPORT_SCHEMA_VERSION` 是 `mcqreport/table.py` 的在地常數，不是 import。為避免與 `taskquality.SCHEMA_VERSION` 漂移，加一支測試斷言兩者相等（測試可以 import 兩邊）；升版時一起改。
 - **讀者要看的三個訊號**：`schema_version`（報告／週表格式與語義世代）、`tool_version`（實際工具版）、`config_digest`（慣例設定）。三者缺一都可能誤比；`compare` 的 `warnings` 只涵蓋後兩者（`tool_version_differs`／`config_digest_differs`），版號不同則直接拒絕（`report_schema_version_differs` 已移除）。
-- **`tool_version`**：**0.8.0（PM 定）**；`taskquality`／`mcq-report`／`mcq-weekly` 三個套件同一次 release。**`config_digest`**：內建 pattern 字串變了，digest 一定變；這是預期的「慣例變了」訊號。
+- **`tool_version`**：本 PR **不動 `__version__`**；由緊接著的 release PR 升 0.8.0（PM 定；`taskquality`／`mcq-report`／`mcq-weekly` 三個套件同一次 release），見「實作後修訂」5。**`config_digest`**：內建 pattern 字串變了，digest 一定變；這是預期的「慣例變了」訊號。
 - **下游（pin 向量的 merge_check）**：以 release tag 的 raw URL 引用，**在它改 pin 之前行為不變**；它改 pin 後才會看到新向量與新文法。若下游用 `main` 而不是 tag，會立刻看到變更——文件要再次強調 pin tag；MCC 的週表比較以 tag 為界。
 - `unparsed_verdict_lines` 的 warning 文字變了（代碼前綴不變）；下游若比對整串文字會受影響，文件要註明只看代碼。
 - `unrecognized_verdict_lines` 是內部計數，不是報告鍵；下游不會看到，也不應依賴。
@@ -629,7 +628,7 @@ tests/test_review_line_vectors.py ──> taskquality.conventions
 
 **commit 2：架構角色**：§2.1／§2.3／§3 的角色規則（開頭＋結尾，不是含字樣）、C-6～C-8；6.3 的 `arch-*` 4 筆＋`non-arch-substring-role-*` 2 筆；`docs/review-lines.md` §3、`docs/periodic.md` §1 的架構列。仍維持版號 1。
 
-**commit 3：升版與下游**：C-18、C-21～C-24；`taskquality.SCHEMA_VERSION` 1→2；`mcqreport/table.py` 週表 1→2＋`REPORT_SCHEMA_VERSION=2`；`mcqreport/cli.py` 的 table 版本閘門；`mcqreport/compare.py` 同版規則與 `before`／`after` 版號；`mcqweekly/collect.py` 的 report 1／2；所有版本相關測試、goldens、`docs/examples/weekly-compare/compare.json`／`compare-small.json`、`docs/*` 的版號段落；`tool_version` 0.8.0。這個 commit 讓最終狀態自洽。
+**commit 3：升版與下游**：C-18、C-21～C-24；`taskquality.SCHEMA_VERSION` 1→2；`mcqreport/table.py` 週表 1→2＋`REPORT_SCHEMA_VERSION=2`；`mcqreport/cli.py` 的 table 版本閘門；`mcqreport/compare.py` 同版規則與 `before`／`after` 版號；`mcqweekly/collect.py` 的 report 1／2；所有版本相關測試、goldens、`docs/examples/weekly-compare/compare.json`／`compare-small.json`、`docs/*` 的版號段落；`tool_version` 本 PR 不動（由 release PR 升 0.8.0，見「實作後修訂」5）。這個 commit 讓最終狀態自洽。
 
 **完成判準**：
 
@@ -658,7 +657,7 @@ tests/test_review_line_vectors.py ──> taskquality.conventions
 - **C-15**：`extract_verdicts_detailed` 回傳內部 `unrecognized_verdict_lines`（int）：只數「可計入角色、非結構註記、結論不在白名單」的行；merged PR 只數 `at <= merged_at`，非 merged 全數計；這些行同時計入 `unparsed_verdict_lines`（不受 `merged_at` 影響）；`structure_note_verdicts`／`nonstandard_verdict_lines` 只對 parsed 且符合條件的行計數；`score_warnings` 的 `unparsed_verdict_lines:` 訊息是確切字串 `unparsed_verdict_lines: {n} verdict-like line(s) did not produce a usable verdict (pattern mismatch or conclusion not in pass_verdicts/fail_verdicts)`，不含結論原文；**不另發** `unrecognized_verdict_lines` warning；`unrecognized_verdict` 在內建文法下只由 input `other` 或自訂 pattern 觸發。
 - **C-16**：以留言測 `other` 的既有案例改用 `--input` 覆寫 `verdict: "other"` 後，`first_review_pass=null`、`fix_rounds=null`、`approved_head_stale=null`、`missing` 的 `unrecognized_verdict` 與舊行為相同；以留言自由敘述測時：V 空 → `unreviewed_merged_prs` 加一、四項指標與 `clean` null、`missing` reason `unrecognized_verdict`、`unparsed_verdict_lines` 加一；混合序列（pass＋自由敘述）→ 四項指標與 `clean` null，`re_reviews` 由剩下 V 計算；合併後才貼的自由敘述行 → 不觸發守衛、四項指標照舊、`unparsed_verdict_lines` 仍加一。**H2-3**：有 pre-merge `unrecognized_verdict` 行的 merged PR → per-PR `first_review_head_stale=null` 且 `missing` 有 `prs[...].first_review_head_stale: unrecognized_verdict`；ticket `first_review_head_stale_prs=null` 且 `metrics.first_review_head_stale_prs: unrecognized_verdict`；其他 merged PR 的 per-PR 值仍計算，但 ticket 值 null；`first_review_head_stale_prs` 不影響 `clean`。`re_reviews` 不由守衛改動（S5 1→0 是殘留）。**H2-2**：`pass@A` 後接 `審查：vendor/model-x 結論：要修（head abc1234說明）` 或 `審查：vendor/model-x 結論：要修` → 第二行 parsed=false/unparsed=true、不觸發守衛；`first_review_pass=true`、`fix_rounds=0`、`clean=true`（v0.7.1 相同），`unparsed_verdict_lines` 加一。**H2-1**：R1–R3 的放寬效果：`clean` false→true、`unreviewed` 1→0、`first_review_pass` null→true、`fix_rounds` null→0、`candidate_merged` 0→1。**clean 非單調**：無留言 false；加無法辨識行變 null。
 - **C-17**：向量檔 12 鍵與順序不變、id 皆 kebab-case 且唯一；`docs/review-lines.md` §7 引用的 id 都存在；`docs/review-lines.md` 的 pattern 區塊與 `DEFAULT_CONFIG["verdict_pattern"]` 逐字相同；`docs/periodic.md` §1 的每一列都與 C-P1 列、向量 line 一致；C-P1 的 `recognized` 以 `parsed` 為準（不是 regex）；C-P7 的 `BUILTIN_DIGEST`、`DEFAULTS_STDOUT_SHA256`、`V1_CI_WORKFLOWS_DIGEST` 已更新為新值；向量 88 筆（6.2 6 翻轉＋6.3 34 新增）；`test_warnings` 對確切 warning 字串。
-- **C-18**：`taskquality score` 的報告頂層鍵集合、`metrics` 鍵集合與 `prs` 項目鍵集合與 v0.7.1 **相同**（`schema_version` 這個鍵仍在，值由 `1` 改為 `2`）；`tool_version` 為新 release、`config_digest` 與 v0.7.1 不同；同一輸入跑兩次位元組相同；同一輸入在 v0.7.1 與新版的**指標值可能不同**（鍵與型別不變），來源有三個：守衛（值變 null）、放寬（`clean` false→true、`unreviewed` 1→0、`first_review_pass` null→true、`fix_rounds` null→0、`candidate_merged` 分母變）、架構角色（只讓 `unparsed_verdict_lines` 減少，不影響四項指標與 `clean`）；文件與 release note 已寫明，且 **`schema_version` 已由 1 升 2**，前後不可直接比。
+- **C-18**：`taskquality score` 的報告頂層鍵集合、`metrics` 鍵集合與 `prs` 項目鍵集合與 v0.7.1 **相同**（`schema_version` 這個鍵仍在，值由 `1` 改為 `2`）；`tool_version` 本 PR 不變（不升，由 release PR 升 0.8.0；見「實作後修訂」5）、`config_digest` 與 v0.7.1 不同；同一輸入跑兩次位元組相同；同一輸入在 v0.7.1 與新版的**指標值可能不同**（鍵與型別不變），來源有三個：守衛（值變 null）、放寬（`clean` false→true、`unreviewed` 1→0、`first_review_pass` null→true、`fix_rounds` null→0、`candidate_merged` 分母變）、架構角色（只讓 `unparsed_verdict_lines` 減少，不影響四項指標與 `clean`）；文件與 release note 已寫明，且 **`schema_version` 已由 1 升 2**，前後不可直接比。
 - **C-19**：`審查：vendor/model-x 結論：可以 merge（head 1234567）結論：要修（head 7654321）` → `parsed=true`、`model="vendor/model-x"`、`verdict_class="pass"`、`head="1234567"`、`counts_as_review=true`；第二個結論與 head 被忽略（M-1）。
 - **C-20**：`審查：vendor/model-x 結論：要修（head abc1234說明）` 與 `審查：vendor/model-x 結論：要修`（無 head）→ `parsed=false`、`unparsed=true`、不進 V；在 `pass@A` 之後接這兩行，`first_review_pass=true`、`fix_rounds=0`、`clean=true`（與 v0.7.1 相同），`unparsed_verdict_lines` 加一，**不觸發** `unrecognized_verdict` 守衛（H2-2 不擴大）。
 - **C-21（不升版的版本盤點）**：`taskquality-snapshot` 仍為 1（`score` 讀 1；2 → `snapshot_bad_shape`）；`taskquality-input` 仍為 1（2 → `input_bad_shape`）；`taskquality-config` 仍接受 1／2（3 → `config_bad_shape`；`taskquality defaults` 印出的 config 仍是 `schema_version: 1`）；向量檔仍為 1；`mcq-report-index` 仍為 1，且 `files[].schema_version` 原樣記錄各檔版號（report 1／2 都會出現）；`mcq-weekly-run`／`mcq-weekly-manifest`／`mcq-weekly-repos`／`mcq-weekly-population` 仍為 1。沒有任何工具會改寫這些檔的版號。
@@ -746,3 +745,6 @@ tests/test_review_line_vectors.py ──> taskquality.conventions
 2. **ticket 層 reason**：`metric_missing[m] = (原 reason − {no_verdict}) ∪ {unrecognized_verdict}`（保留 `input_null` 等其他原因）。
 3. **C-14／半形括號**：模型欄的半形括號文字併入 `model`（§2.2 的 regex 如實），`審查：vendor/model-x (custom note) 結論：可以 merge（head 1111111）` 是 `parsed=true`、`model="vendor/model-x (custom note)"`；C-14 與 §7.2 裡「半形註記維持 unparsed」的字句作廢，以 row-03／row-19 的向量與 `test_halfwidth_paren_text_is_part_of_model_not_a_note` 為準。
 4. 全套測試需要已安裝套件的環境（例如 repo 外的 venv），單用 `PYTHONPATH=src` 會有環境性失敗（與本單無關）。
+
+5. **`tool_version` 不在本 PR 升（審查 中-1，PM 裁定）**：沿用 repo 慣例，`tool_version` 在 release PR 才升；本 PR 不動 `taskquality.__version__`（仍 0.7.1），`EXPECTED_GOLDEN_REPORT` 與三個套件的 golden 也不動。緊接著的 release PR 把三個套件（`taskquality`／`mcq-report`／`mcq-weekly`）一起升 0.8.0。因此本 PR 合併後、release 前，main 上的工件會是「`schema_version: 2`、`tool_version: 0.7.1`」；`schema_version` 與 `config_digest` 是辨認新舊的依據，`tool_version` 在這段期間不可靠。§7.1、§7.4、§9.1 commit 3、C-18 原本寫的「`tool_version` 改 0.8.0」一律改為上述做法，以本條為準。
+6. **`BUILTIN_VERDICT_PATTERN` 不設常數（審查 nit-1）**：§2.1 原列的這個常數沒有任何引用（`is_builtin_grammar` 直接比對 `DEFAULT_CONFIG`），已從 `conventions.py` 刪除。內建一般審查 pattern 就是 `DEFAULT_CONFIG["verdict_pattern"]`；§2.1 與分派規則第 3 點以現況為準。

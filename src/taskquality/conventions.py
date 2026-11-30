@@ -130,7 +130,6 @@ VERDICT_LINE_PREFIX_RE = re.compile(r"^\S*審查：")
 STRUCTURE_NOTE_MARKERS = ("架構", "結構")
 
 # §2.1 / §2.3: built-in grammar has two patterns; the arch one is picked by role (§3.1)
-BUILTIN_VERDICT_PATTERN = DEFAULT_CONFIG["verdict_pattern"]
 ARCH_VERDICT_PATTERN = r"^(?P<role>\S*審查)：(?:(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)*)(?:(?:（(?P<note>[^）]*)） ?)| ))?結論：(?P<verdict>[^（]+?)(?:（[^）]*）)?（(?:(?![0-9a-f]{7})(?!head )[^）;；])*head (?P<head>[0-9a-f]{7,40})(?:[；;，,][^）]*)?）"
 ARCH_ROLE_PREFIXES = ("架構", "結構", "架構師")
 ARCH_ROLE_SUFFIX = "審查"
