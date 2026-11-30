@@ -133,7 +133,7 @@
   "ticket_ref_keywords": ["closes", "close", "closed", "fixes", "fix", "fixed", "resolves", "resolve", "resolved", "refs", "ref"],
   "verdict_sources": ["comments"],
   "github_review_role": "審查",
-  "verdict_pattern": "^(?P<role>\\S*審查)：(?P<model>[^\\s（）]+)(?:（(?P<note>[^）]*)）)? 結論：(?P<verdict>[^（]+)（head (?P<head>[0-9a-f]{7,40})(?:[；;][^）]*)?）",
+  "verdict_pattern": "^(?P<role>\\S*審查)：(?P<model>[^（）\\s]+(?: (?!結論：)[^（）\\s]+)*)(?:(?:（(?P<note>[^）]*)） ?)| )結論：(?P<verdict>[^（]+?)(?:（[^）]*）)?（(?:(?![0-9a-f]{7})(?!head )[^）;；])*head (?P<head>[0-9a-f]{7,40})(?:[；;，,][^）]*)?）",
   "review_roles": ["審查"],
   "pass_verdicts": ["可以 merge", "通過"],
   "fail_verdicts": ["要修", "要退回", "要退回設計"],

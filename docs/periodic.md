@@ -15,9 +15,11 @@
 ```
 
 - `審查`、`結論` 後面是**全形冒號** `：`。
-- `<model>` 與 `結論` 之間是**一個半形空白**。
+- `<model>` 與 `結論` 之間是**一個半形空白**；若有註記，註記的 `）` 之後可接零或一個半形空白。
 - `<model>` 後可接**一個**全形括號註記 `（<註記>）`（內容不含 `）`，可含空白），註記不進入審查指標。若註記內容含有「架構」或「結構」字樣（例如 `（架構師結構審）`），視為結構審查、不進入審查指標，改計入 `structure_note_verdicts`。這條是舊寫法的相容規則；架構師的結構審查一律寫成 `結構審查：` 開頭。半形括號 `(…)` 不當註記：它會整段併進 `<model>`，該行照一般審查計入，即使內容含「結構」也不算結構審查；請一律用全形。
-- 括號是**全形** `（` `）`；`head` 與 SHA 之間是一個半形空白。
+- 括號是**全形** `（` `）`；`head` 與 SHA 之間是一個半形空白。`head` 括號前可以有前綴（例如 `（原審 head 4cac21d）`、`（r4 修正，head 30b3c96）`），但前綴不能含第二個 SHA 或分號（`（審查對象 1111111；head 2222222）` 不算）。
+- 結論後可以有**一組**全形括號補充（例如 `要修（輕）（head e786beb）`）；兩組不行，半形括號 `(輕)` 會併進結論字，不在白名單就不算結論。
+- head 後的補充可以用 `；`、`;`、`，`、`,` 開頭；直接接文字（`（head 4cac21d說明）`）不算。
 - SHA 是**小寫**十六進位，7～40 碼。
 - `<provider>/<model>` 中間不能有空白或全形括號。
 - 對於已合併（`merged`）的 PR，結論序列只採計 `at ≤ merged_at`（同一秒算在內）；合併後才貼的審查行另計入 `post_merge_verdicts`，不進入一次通過、要修輪數、重審、approved_head_stale 或未審先合的判斷。
@@ -50,9 +52,9 @@
 | `審查：vendor/model-x 結論：可以 merge（head 4cac21）` | ❌ 只有 6 碼 |
 | `審查：vendor/model-x 結論：可以 merge（head: 4cac21d）` | ❌ `head:` 多了冒號 |
 | `審查：vendor/model-x 結論：可以 merge（head 4cac21d；無高）` | ✅ 通過（容忍 head 括號內有補充，計入 nonstandard_verdict_lines） |
-| `審查：vendor/model-x 結論：可以 merge（無阻擋項）（head 4cac21d）` | ❌ head 前多一組括號 |
-| `審查：vendor/model-x 結論：要修（輕）（head e786beb）` | ❌ 同上 |
-| `審查：vendor/Model X (Medium) 結論：可以 merge（head 8521f31）` | ❌ 模型名有空白 |
+| `審查：vendor/model-x 結論：可以 merge（無阻擋項）（head 4cac21d）` | ✅ 通過（結論後多一組括號，不進任何指標） |
+| `審查：vendor/model-x 結論：要修（輕）（head e786beb）` | ✅ 要修（同上） |
+| `審查：vendor/Model X (Medium) 結論：可以 merge（head 8521f31）` | ✅ 通過（模型名可含一個半形空白與半形括號） |
 | `審查（第一輪）：vendor/model-x 結論：要修（head 9a05dc4）` | ❌ 角色字後面加了括號 |
 | `**審查**：vendor/model-x 結論：可以 merge（head 4cac21d）` | ❌ markdown |
 | ` 審查：vendor/model-x 結論：可以 merge（head 4cac21d）`（行首有空白） | ❌ |
@@ -95,7 +97,7 @@ Refs #<N>            ← 只是相關（多 PR 的單、不想自動關單時）
 
 ## 3. 不要改內建 config
 
-這些慣例是現行內建 config 的行為。要放寬或改寫其中任何一條，都會改變內建 `config_digest`，讓升版前後的數字不能比較。個別 repo 真的需要不同設定時，用該 repo 的 config 檔，它只影響那個 repo，而且 digest 看得出來。
+這些慣例是現行內建 config 的行為。要放寬或改寫其中任何一條，都會改變內建 `config_digest`，讓升版前後的數字不能比較。內建 pattern 已放寬（模型含空白、註記後空白可省、head 前綴、結論後一組括號、head 後逗號），所以內建 `config_digest` 已變；放寬會讓原本讀不到的真審查被計入，前後數字不可直接比（見 [docs/review-lines.md](review-lines.md) §4）。個別 repo 真的需要不同設定時，用該 repo 的 config 檔，它只影響那個 repo，而且 digest 看得出來。
 
 若團隊習慣只寫「可以」（不寫「可以 merge」），在自己的 config（v1 或 v2）的 `pass_verdicts` 加上它即可，例如 `["可以 merge", "通過", "可以"]`。**不要改內建預設**：那會改變 `config_digest`。報告的 `warnings` 會提醒 `unrecognized_verdict`，見 [taskquality.md](taskquality.md)。
 

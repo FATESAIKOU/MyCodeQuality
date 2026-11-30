@@ -239,6 +239,15 @@ def test_decision2_structure_note_excluded_with_pattern():
     assert rep_no_note["prs"][0]["structure_note_verdicts"] == 0
 
 
+def test_halfwidth_paren_text_is_part_of_model_not_a_note():
+    """§2.2: model tokens may hold half-width parens and spaces; only full-width （）is a note."""
+    line = "審查：vendor/model-x (custom note) 結論：可以 merge（head 1111111）"
+    pr = make_pr(21, comments=[comment(1, "2030-01-02T04:00:00Z", line)])
+    info = extract_verdicts_detailed(pr, None, DEFAULT_CONFIG)
+    assert [(v["model"], v["verdict"]) for v in info["verdicts"]] == [("vendor/model-x (custom note)", "pass")]
+    assert info["unparsed_verdict_lines"] == 0
+
+
 def test_decision4_unparsed_verdict_lines_and_warning():
     """Decision 4: comment first lines matching ^\\S*審查： but not verdict_pattern
 
@@ -248,8 +257,8 @@ def test_decision4_unparsed_verdict_lines_and_warning():
     pr = make_pr(
         21,
         comments=[
-            # Half-width parenthesis with spaces fails pattern
-            comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x (custom note) 結論：可以 merge（head 1111111）"),
+            # head text right after the SHA fails pattern (§2.2: no separator)
+            comment(1, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：可以 merge（head 1111111說明）"),
             # Regular comment does not match ^\S*審查：
             comment(2, "2030-01-02T04:05:00Z", "一般留言：這是一則普通討論"),
             # Valid verdict line
@@ -394,7 +403,7 @@ def test_m6_metrics_unparsed_verdict_lines_only_counts_merged_prs():
         state="open",
         merged_at=None,
         comments=[
-            comment(2, "2030-01-02T04:00:00Z", "審查：vendor/model-x (custom note) 結論：可以 merge（head 1111111）"),
+            comment(2, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：可以 merge（head 1111111說明）"),
         ],
     )
     # Closed unmerged PR: 1 unparsed line
@@ -403,7 +412,7 @@ def test_m6_metrics_unparsed_verdict_lines_only_counts_merged_prs():
         state="closed",
         merged_at=None,
         comments=[
-            comment(3, "2030-01-02T04:00:00Z", "審查：vendor/model-x (custom note 2) 結論：可以 merge（head 1111111）"),
+            comment(3, "2030-01-02T04:00:00Z", "審查：vendor/model-x 結論：可以 merge（head 1111111說明）"),
         ],
     )
     snap = snapshot(pr_merged, pr_open, pr_closed)
@@ -426,7 +435,7 @@ def test_m7_structure_review_prefix_unparsed_verdict_line():
     pr = make_pr(
         21,
         comments=[
-            comment(1, "2030-01-02T04:00:00Z", "結構審查：vendor/model-x (broken format) 結論：通過（head 1111111）"),
+            comment(1, "2030-01-02T04:00:00Z", "結構審查：vendor/model-x 結論：通過（head 1111111說明）"),
         ],
     )
     snap = snapshot(pr)
@@ -510,7 +519,7 @@ def test_l4_decision3_reviews_source_and_merged_open_scope():
         ],
         comments=[
             # 1 unparsed line in merged PR
-            comment(10, "2030-01-02T04:30:00Z", "審查：vendor/model-x (broken) 結論：通過（head 1111111）"),
+            comment(10, "2030-01-02T04:30:00Z", "審查：vendor/model-x 結論：通過（head 1111111說明）"),
         ],
     )
     pr_open = make_pr(
@@ -522,7 +531,7 @@ def test_l4_decision3_reviews_source_and_merged_open_scope():
         ],
         comments=[
             # 1 unparsed line in open PR
-            comment(11, "2030-01-02T06:30:00Z", "審查：vendor/model-x (broken open) 結論：通過（head 1111111）"),
+            comment(11, "2030-01-02T06:30:00Z", "審查：vendor/model-x 結論：通過（head 1111111說明）"),
         ],
     )
 
@@ -590,6 +599,29 @@ def test_c12_custom_verdict_pattern_keeps_v0_7_1_behaviour():
     info_b = extract_verdicts_detailed(pr, None, copy.deepcopy(DEFAULT_CONFIG))
     assert info_b["verdicts"] == []
     assert info_b["unrecognized_verdict_lines"] == 1
+
+
+V0_7_1_VERDICT_PATTERN = (
+    r"^(?P<role>\S*審查)：(?P<model>[^\s（）]+)(?:（(?P<note>[^）]*)）)? 結論：(?P<verdict>[^（]+)（head (?P<head>[0-9a-f]{7,40})(?:[；;][^）]*)?）"
+)
+
+
+def test_c12_v0_7_1_pattern_string_is_not_builtin_and_keeps_old_behaviour():
+    """C-12 (second half, commit 1b): the v0.7.1 pattern string differs from the new built-in,
+    so the old string gets v0.7.1 behaviour (other stays in V); the built-in string does not."""
+    line = "審查：vendor/model-x 結論：可以（head 4cac21d）"
+    cfg_old = copy.deepcopy(DEFAULT_CONFIG)
+    cfg_old["verdict_pattern"] = V0_7_1_VERDICT_PATTERN
+    assert cfg_old["verdict_pattern"] != DEFAULT_CONFIG["verdict_pattern"]
+    pr = {"id": "acme/widgets#1", "comments": [comment(1, "2030-01-01T00:00:00Z", line)]}
+    info_old = extract_verdicts_detailed(pr, None, cfg_old)
+    assert [(v["role"], v["verdict"]) for v in info_old["verdicts"]] == [("審查", "other")]
+    assert info_old["unrecognized_verdict_lines"] == 0
+
+    info_new = extract_verdicts_detailed(pr, None, copy.deepcopy(DEFAULT_CONFIG))
+    assert info_new["verdicts"] == []
+    assert info_new["unparsed_verdict_lines"] == 1
+    assert info_new["unrecognized_verdict_lines"] == 1
 
 
 def test_c15_unrecognized_count_is_internal_and_pre_merge_only():
