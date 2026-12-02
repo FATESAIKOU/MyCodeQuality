@@ -692,6 +692,30 @@ def test_i101_markdown_note_for_old_rows():
     assert lines[-2].startswith("| 合計")
 
 
+def test_i101_table_negative_cost_is_null():
+    """C-17/r5: negative CI costs are not counts; rows stay null, summary counts null rows, Markdown has no negatives."""
+    from mcqreport.compare import compare_tables
+    from mcqreport.table import KIND as TABLE_KIND
+
+    reports = [
+        _report("acme/widgets#76", [_pr(1, merged_at=BASE)],
+                ci={"ci_runner_seconds": -1, "ci_billable_minutes": -2, "ci_jobs_incomplete": -1}),
+    ]
+    table = build_table(reports, WINDOW)
+    row = table["rows"][0]
+    assert {k: row[k] for k in CI_KEYS} == dict.fromkeys(CI_KEYS)
+    s = table["summary"]
+    assert s["ci_runner_seconds"] == 0 and s["ci_runner_seconds_null_rows"] == 1
+    assert s["ci_billable_minutes"] == 0 and s["ci_billable_minutes_null_rows"] == 1
+    assert s["ci_jobs_incomplete"] == 0 and s["ci_jobs_incomplete_null_rows"] == 1
+    md = render_md(table)
+    assert "-1" not in md and "-2" not in md
+    # a table holding negative costs must still be readable by compare (no ToolError from negative summaries)
+    other = build_table([_report("acme/widgets#76", [_pr(1, merged_at=BASE)], ci=_ci(10, 1, 0))], WINDOW)
+    assert compare_tables(other, table)["kind"] == "mcq-weekly-compare"
+    assert table["kind"] == TABLE_KIND
+
+
 # ---- #101 PR-2, C-27: old table output bytes are unchanged after removing the listed additions ------
 
 def _without_table_additions(table):

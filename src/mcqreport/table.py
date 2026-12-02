@@ -44,7 +44,7 @@ COUNT_FIELDS = [
     "ci_billable_minutes",
     "ci_jobs_incomplete",
 ]
-# #101 PR-2: the three CI cost metrics are normalized like other counts (bools/strings/floats -> null)
+# #101 PR-2: the three CI cost metrics are non-negative integers or null (bools/strings/floats/negatives -> null)
 COST_FIELDS = ["ci_runner_seconds", "ci_billable_minutes", "ci_jobs_incomplete"]
 # ratio columns: summary = {num, den, null_rows, sample_sufficient}
 RATIO_FIELDS = ["review_first_pass", "ci_first_green"]
@@ -72,6 +72,13 @@ METRIC_FIELDS = [
 
 def _number_or_none(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _cost_or_none(value):
+    """#101 cost fields are non-negative integers or null: bools, other non-ints and negatives -> null."""
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        return None
+    return value
 
 
 def _ratio_or_none(value):
@@ -118,7 +125,7 @@ def _row(report, closed_at):
     }
     for key in METRIC_FIELDS:
         value = metrics.get(key)
-        row[key] = _number_or_none(value) if key in COST_FIELDS else value
+        row[key] = _cost_or_none(value) if key in COST_FIELDS else value
     if isinstance(prs, list):
         row["review_rounds"] = _review_rounds(prs)
         row["fix_prs_within_7d"] = _fix_prs_within_7d(prs)

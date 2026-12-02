@@ -51,7 +51,7 @@ mcq-report table --reports <目錄> --from <UTC> --to <UTC> [--population <popul
 - `review_rounds`：已合併 PR 的 `verdicts` 之和。任一已合併 PR 的 `verdicts` 為 `null` → 該列 `null`；沒有已合併 PR → `null`。
 - `fix_prs_within_7d`（Q-9）：已合併 PR 中，`merged_at` 在「最早合併的 PR 的 `merged_at`」之後、且不超過 7×86400 秒（含）的 PR 數。與最早合併同一秒的 PR 不算（「之後」）。沒有已合併 PR → `null`。
 - `cycle_seconds`：取自 metrics。
-- `ci_runner_seconds`、`ci_billable_minutes`、`ci_jobs_incomplete`（#101）：取自報告 metrics 的三個非負整數或 `null`；`ci_runner_seconds` 是整數秒、`ci_billable_minutes` 是每個 job 進位到分鐘再加總、`ci_jobs_incomplete` 的 0 代表納入的 run 與 job 都算得出來（未完成／未知 event 的 run 本身也計 1）。舊報告沒有這三鍵、或值不是整數（布林、字串、浮點）→ 該欄 `null`，**不補 0**；舊快照的三欄 `null` 與 `ci_jobs_missing` 是 score 的責任，見 `docs/taskquality.md`。
+- `ci_runner_seconds`、`ci_billable_minutes`、`ci_jobs_incomplete`（#101）：取自報告 metrics 的三個非負整數或 `null`；`ci_runner_seconds` 是整數秒、`ci_billable_minutes` 是每個 job 進位到分鐘再加總、`ci_jobs_incomplete` 的 0 代表納入的 run 與 job 都算得出來（未完成／未知 event 的 run 本身也計 1）。舊報告沒有這三鍵、或值不是非負整數（布林、字串、浮點、**負整數**）→ 該欄 `null`，**不補 0**；舊快照的三欄 `null` 與 `ci_jobs_missing` 是 score 的責任，見 `docs/taskquality.md`。
 - `usage`：報告的 `usage.by_role_model` 原樣；報告的 `usage` 為 `null` → `null`。
 - `closed_at`：見 §1a。
 
