@@ -716,6 +716,46 @@ def test_i101_table_negative_cost_is_null():
     assert table["kind"] == TABLE_KIND
 
 
+def test_i101_table_partial_invalid_cost_row_is_all_null():
+    """C-17/r5: any one invalid non-null CI cost makes all three row values null (unknown, not complete)."""
+    from mcqreport.compare import compare_tables
+
+    def _one(ci):
+        return build_table([_report("acme/widgets#77", [_pr(1, merged_at=BASE)], ci=ci)], WINDOW)
+
+    # (a) seconds 10 / minutes 1 / incomplete -1; (b) seconds -1 / minutes 5 / incomplete 0;
+    # (c) seconds 10 / minutes "x" / incomplete 0
+    for ci in (
+        {"ci_runner_seconds": 10, "ci_billable_minutes": 1, "ci_jobs_incomplete": -1},
+        {"ci_runner_seconds": -1, "ci_billable_minutes": 5, "ci_jobs_incomplete": 0},
+        {"ci_runner_seconds": 10, "ci_billable_minutes": "x", "ci_jobs_incomplete": 0},
+    ):
+        table = _one(ci)
+        assert {k: table["rows"][0][k] for k in CI_KEYS} == dict.fromkeys(CI_KEYS)
+        s = table["summary"]
+        for key in CI_KEYS:
+            assert s[key] == 0 and s[key + "_null_rows"] == 1
+        md = render_md(table)
+        row_line = [line for line in md.splitlines() if line.startswith("| acme/widgets#77")][0]
+        assert row_line.endswith("| — | — |")
+        assert md.splitlines()[-1] == "> CI 成本：1 列沒有 job 時間資料（舊快照或資料不全），總計只含其餘列。"
+
+    # (d) all three valid: unchanged
+    ok = _one(_ci(10, 1, 0))
+    assert {k: ok["rows"][0][k] for k in CI_KEYS} == {
+        "ci_runner_seconds": 10, "ci_billable_minutes": 1, "ci_jobs_incomplete": 0,
+    }
+    assert ok["summary"]["ci_runner_seconds_null_rows"] == 0
+
+    # (e) with an all-null row after a normal table: no cost delta, and the null-row reason is kept
+    normal = _one(_ci(10, 1, 0))
+    broken = _one({"ci_runner_seconds": 10, "ci_billable_minutes": 1, "ci_jobs_incomplete": -1})
+    metrics = {m["name"]: m for m in compare_tables(normal, broken)["metrics"]}
+    for key in CI_KEYS:
+        assert metrics[key]["delta"] is None
+        assert "after_null_rows" in metrics[key]["delta_reason"]
+
+
 # ---- #101 PR-2, C-27: old table output bytes are unchanged after removing the listed additions ------
 
 def _without_table_additions(table):

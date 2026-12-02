@@ -123,9 +123,15 @@ def _row(report, closed_at):
         "config_digest": report.get("config_digest"),
         "closed_at": closed_at,
     }
+    # #101 r5: the three CI cost fields describe one completion state; if any of them is present but
+    # invalid (bool/non-int/negative), the whole row's cost is unknown, so all three are null. A missing
+    # key (an old report with none of the three) keeps the old behaviour: three nulls.
+    costs = {key: _cost_or_none(metrics.get(key)) for key in COST_FIELDS}
+    if any(metrics.get(key) is not None and costs[key] is None for key in COST_FIELDS):
+        costs = dict.fromkeys(COST_FIELDS)
     for key in METRIC_FIELDS:
         value = metrics.get(key)
-        row[key] = _cost_or_none(value) if key in COST_FIELDS else value
+        row[key] = costs[key] if key in COST_FIELDS else value
     if isinstance(prs, list):
         row["review_rounds"] = _review_rounds(prs)
         row["fix_prs_within_7d"] = _fix_prs_within_7d(prs)
