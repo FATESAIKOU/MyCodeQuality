@@ -44,10 +44,13 @@
   "provisional_tickets": 1,
   "rows": [
     {
+      "ci_billable_minutes": 4,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 181,
       "closed_at": "2026-11-22T10:00:00Z",
       "config_digest": "sha256:d6b5df677f7fca58575033f8b81d3118148ed813901555efcd3caa77bda8d785",
       "cycle_seconds": 100800,
@@ -95,10 +98,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 0,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 0,
       "closed_at": "2026-11-22T10:00:00Z",
       "config_digest": "sha256:d6b5df677f7fca58575033f8b81d3118148ed813901555efcd3caa77bda8d785",
       "cycle_seconds": 97200,
@@ -121,10 +127,13 @@
       "usage": null
     },
     {
+      "ci_billable_minutes": null,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": null,
+      "ci_runner_seconds": null,
       "closed_at": "2026-11-22T10:00:00Z",
       "config_digest": "sha256:d6b5df677f7fca58575033f8b81d3118148ed813901555efcd3caa77bda8d785",
       "cycle_seconds": 93600,
@@ -146,12 +155,18 @@
   ],
   "schema_version": 2,
   "summary": {
+    "ci_billable_minutes": 4,
+    "ci_billable_minutes_null_rows": 1,
     "ci_first_green": {
       "den": 3,
       "null_rows": 0,
       "num": 3,
       "sample_sufficient": false
     },
+    "ci_jobs_incomplete": 0,
+    "ci_jobs_incomplete_null_rows": 1,
+    "ci_runner_seconds": 181,
+    "ci_runner_seconds_null_rows": 1,
     "cycle_seconds_dist": {
       "median": null,
       "n": 3,

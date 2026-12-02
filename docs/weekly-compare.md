@@ -34,18 +34,25 @@ mcq-report compare <before.json> <after.json> --out <compare.json> [--md <compar
 - `tool_version`＝mcq-report 版本（產生這份比較的工具，不是兩份週表的版本；兩份週表各自的版本在 `before`／`after` 的 `schema_version` 裡，見「新舊不可直接比」）。
 - `tickets` 同時在 `before`／`after` 與 `metrics` 的計數欄，兩處同值；`metrics` 那一筆是為了和其他計數欄一起逐欄比。
 
-`metrics` 的順序固定，依序是：計數欄、比率欄、分布欄、`flags`（三張逐 PR 清單的筆數，再加 `flags_null_prs`）。每個 summary 欄位都在內（`usage_by_role_model` 不是數值欄，不比）。
+`metrics` 的順序固定，依序是：計數欄、三個 CI 成本欄、比率欄、分布欄、`flags`（三張逐 PR 清單的筆數，再加 `flags_null_prs`）。每個 summary 欄位都在內（`usage_by_role_model` 不是數值欄，不比）。
 
 | 類別 | 欄位 | 形狀 |
 |---|---|---|
-| 計數 | `tickets`、`prs_merged`、`review_rounds`、`fix_rounds`、`unreviewed_merged_prs`、`prs_without_ci`、`unparsed_verdict_lines`、`post_merge_verdicts`、`first_review_head_stale_prs`、`fix_prs_within_7d` | `{"name","before","after","delta"}` |
+| 計數（必需） | `tickets`、`prs_merged`、`review_rounds`、`fix_rounds`、`unreviewed_merged_prs`、`prs_without_ci`、`unparsed_verdict_lines`、`post_merge_verdicts`、`first_review_head_stale_prs`、`fix_prs_within_7d` | `{"name","before","after","delta"}` |
+| 計數（選填，#101） | `ci_runner_seconds`、`ci_billable_minutes`、`ci_jobs_incomplete` | `{"name","before","after","delta"}`；被抑制時另有 `delta_reason` |
 | 比率 | `review_first_pass`、`ci_first_green` | `{"name","before":{num,den},"after":{num,den},"delta_ratio"}` |
 | 分布 | `review_rounds_dist`、`cycle_seconds_dist` | `{"name","before":{n,median,p90},"after":{…},"delta_median","delta_p90"}` |
 | flags | `flags.merged_without_review`、`flags.merged_without_ci`、`flags.verdict_format_mismatch`、`flags_null_prs` | 計數欄；清單值是筆數（不比內容）；`flags_null_prs` 是 verdicts 為 null 的 PR 數 |
 
+三個 CI 成本欄排在 `fix_prs_within_7d` 之後、`review_first_pass` 之前，不是整個 `metrics` 陣列的尾端。
+
 ## 規則
 
-- **計數**：`delta = after − before`。兩邊任一是 null → `delta` 是 null。十個 summary 計數欄的鍵必須存在（值可以是 null）；鍵缺少 → `bad_table`。現行 `mcq-report table` 產的表，這十欄都是整數（`tickets` 是列數；其餘九欄列是 null 的不計入，另記在 `<欄>_null_rows`）。
+- **計數**：`delta = after − before`。兩邊任一是 null → `delta` 是 null。十個必需的 summary 計數欄鍵必須存在（值可以是 null）；鍵缺少 → `bad_table`。現行 `mcq-report table` 產的表，這十欄都是整數（`tickets` 是列數；其餘九欄列是 null 的不計入，另記在 `<欄>_null_rows`）。
+- **CI 成本欄（選填，#101）**：`ci_runner_seconds`、`ci_billable_minutes`、`ci_jobs_incomplete` 與它們的 `<欄>_null_rows` 都是選填。缺鍵或 `null` 不算 `bad_table`；有值時必須是非負整數，其他型別（字串、負數、布林）→ `bad_table`。舊 v1／v2 表沒有這三欄，仍可比較。
+- **必要證據**：對每個成本欄，一邊的證據是該邊 `summary` 的 `key`、`key + "_null_rows"`、`ci_jobs_incomplete`、`ci_jobs_incomplete_null_rows` 四個值都是非 null 的整數。缺任何一個 → 該邊證據不足，`delta` 是 null，`delta_reason` 加上 `before_evidence_missing`／`after_evidence_missing`（兩邊都不足就兩個都加，排序去重）；**不是** `bad_table`，也不要求三欄成對出現。
+- **覆蓋率抑制**：兩邊證據齊全後，若該欄在任一張表的 `summary.<key>_null_rows > 0`，或任一張表的 `summary.ci_jobs_incomplete > 0`，`delta` 是 null，`delta_reason` 加上對應的 `before_null_rows`／`after_null_rows`／`before_incomplete_jobs`／`after_incomplete_jobs`（排序去重）。`ci_jobs_incomplete` 欄本身也套同一規則（兩個下界的「未知數」不能直接相減）。只有兩邊都無 null 列且 `ci_jobs_incomplete` 都是 0 時，才有 `delta = after − before`，且不加 `delta_reason`。
+- **同版不是完整性保證**：`schema_version` 相同只代表形狀規則相同，不代表兩張表的覆蓋率一樣；可比性由上面的必要證據、`_null_rows` 與 `ci_jobs_incomplete` 決定。
 - **flags**：表頂層的 `flags` 有三張逐 PR 清單，只比筆數（清單長度）；另有 `flags_null_prs`（數字，不是清單）。舊表沒有 `flags`，或其中某張清單、`flags_null_prs` 缺漏，該計數是 null，**不是 0**。
 - **比率**：兩邊的 `den` 都 ≥ 20 才算 `delta_ratio`＝`after_num/after_den − before_num/before_den`。結果是字串，四捨五入到小數 4 位（恰好在中間時遠離 0 進位，例如 `0.01875` → `"0.0188"`、`-0.01875` → `"-0.0188"`），用精確分數運算，位元組不受浮點影響。任一邊 `den` < 20 → `delta_ratio` 是 null，並加 `"conclusion": "sample_insufficient"`。
 - **分布**（`median`、`p90`）：兩邊 `n` 都 ≥ 20 才給 `delta_median`、`delta_p90`。否則兩者都是 null，並加 `"conclusion": "sample_insufficient"`。
@@ -68,6 +75,7 @@ mcq-report compare <before.json> <after.json> --out <compare.json> [--md <compar
 - 比率的前、後欄是 `num/den`；變化欄是 `delta_ratio`。
 - 分布的前、後欄是「中位、p90（n=）」。
 - 計數變化前面加正負號（`+3`、`-1`、`+0`）。
+- 三個 CI 成本欄被抑制時（必要證據不足或覆蓋不全），「說明」欄顯示「不可比（證據不全）」，變化欄是「—」。舊表（例如 `docs/examples/weekly-compare/` 的 v1 範例）重產後，這三列就是 `null` 加這個說明，示範舊表相容。
 
 ## 注意
 

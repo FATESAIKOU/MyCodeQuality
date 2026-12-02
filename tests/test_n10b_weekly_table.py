@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from mcqreport.cli import main
+from mcqreport.common import render_json
 from mcqreport.table import build_table, render_md
 from taskquality.score import score_ticket
 from taskquality.conventions import DEFAULT_CONFIG
@@ -44,7 +45,7 @@ def _pr(num, *, state="merged", merged_at=None, verdicts=1, first_pass=True, fix
     return pr
 
 
-def _report(ticket, prs, *, usage="absent", cycle=None, old=False):
+def _report(ticket, prs, *, usage="absent", cycle=None, old=False, ci=None):
     """A taskquality-report. Metrics are derived from prs[] the way score_ticket aggregates them."""
     merged = [p for p in prs if p["state"] == "merged"]
     cand = [p for p in merged if p["verdicts"]]
@@ -83,6 +84,8 @@ def _report(ticket, prs, *, usage="absent", cycle=None, old=False):
     }
     if usage != "absent":
         report["usage"] = usage
+    if ci is not None:
+        report["metrics"].update(ci)
     return report
 
 
@@ -138,7 +141,17 @@ def _twenty_tickets():
         else:
             usage = {"by_role_model": []}
         cycle = None if i == 20 else i * 3600 * 5
-        reports.append(_report(ticket, prs, usage=usage, cycle=cycle, old=(i == 17)))
+        if i == 17:
+            ci = None  # a report from before #101: the three CI cost keys are missing -> rows null
+        elif i == 7:
+            ci = {"ci_runner_seconds": None, "ci_billable_minutes": None, "ci_jobs_incomplete": None}
+        else:
+            ci = {
+                "ci_runner_seconds": i * 100,
+                "ci_billable_minutes": i * 2,
+                "ci_jobs_incomplete": 1 if i % 6 == 0 else 0,
+            }
+        reports.append(_report(ticket, prs, usage=usage, cycle=cycle, old=(i == 17), ci=ci))
     return reports
 
 
@@ -571,3 +584,214 @@ def test_C21_report_schema_version_equals_taskquality_contract():
     from mcqreport.table import SCHEMA_VERSION as TABLE_VERSION
     assert REPORT_SCHEMA_VERSION == taskquality.SCHEMA_VERSION == 2
     assert TABLE_VERSION == 2
+
+
+# ---- #101 PR-2, C-17～C-20: CI cost columns in rows, summary and Markdown ------------------------
+
+CI_KEYS = {"ci_runner_seconds", "ci_billable_minutes", "ci_jobs_incomplete"}
+
+
+def _ci(seconds=100, minutes=2, incomplete=0):
+    return {"ci_runner_seconds": seconds, "ci_billable_minutes": minutes, "ci_jobs_incomplete": incomplete}
+
+
+def test_i101_table_rows():
+    """C-17: new report copies the three metrics; an old report or a bad value stays null."""
+    new = _report("acme/widgets#61", [_pr(1, merged_at=BASE)], ci=_ci(211, 5, 0))
+    old = _report("acme/widgets#62", [_pr(2, merged_at=BASE)])
+    bad = _report("acme/widgets#63", [_pr(3, merged_at=BASE)],
+                  ci={"ci_runner_seconds": True, "ci_billable_minutes": "2", "ci_jobs_incomplete": 1.5})
+    rows = {r["ticket"]: r for r in build_table([new, old, bad], WINDOW)["rows"]}
+    assert {k: rows["acme/widgets#61"][k] for k in CI_KEYS} == {
+        "ci_runner_seconds": 211, "ci_billable_minutes": 5, "ci_jobs_incomplete": 0,
+    }
+    assert {k: rows["acme/widgets#62"][k] for k in CI_KEYS} == dict.fromkeys(CI_KEYS)
+    assert {k: rows["acme/widgets#63"][k] for k in CI_KEYS} == dict.fromkeys(CI_KEYS)
+    # the old row keys and values are unchanged
+    assert rows["acme/widgets#61"]["prs_merged"] == 1
+    assert set(rows["acme/widgets#61"]) == {
+        "ticket", "status", "tool_version", "config_digest", "closed_at", "prs_merged", "fix_rounds",
+        "review_first_pass", "ci_first_green", "unreviewed_merged_prs", "prs_without_ci",
+        "unparsed_verdict_lines", "post_merge_verdicts", "first_review_head_stale_prs", "cycle_seconds",
+        "review_rounds", "fix_prs_within_7d", "usage",
+    } | CI_KEYS
+
+
+def test_i101_table_summary():
+    """C-18: sums of non-null rows plus <key>_null_rows; all-null sums to 0; tickets unchanged."""
+    reports = [
+        _report("acme/widgets#64", [_pr(1, merged_at=BASE)], ci=_ci(100, 2, 1)),
+        _report("acme/widgets#65", [_pr(2, merged_at=BASE)],
+                ci={"ci_runner_seconds": 50, "ci_billable_minutes": None, "ci_jobs_incomplete": 0}),
+        _report("acme/widgets#66", [_pr(3, merged_at=BASE)]),
+    ]
+    table = build_table(reports, WINDOW)
+    s = table["summary"]
+    assert s["ci_runner_seconds"] == 150 and s["ci_runner_seconds_null_rows"] == 1
+    assert s["ci_billable_minutes"] == 2 and s["ci_billable_minutes_null_rows"] == 2
+    assert s["ci_jobs_incomplete"] == 1 and s["ci_jobs_incomplete_null_rows"] == 1
+    assert s["tickets"] == 3
+    # all rows null: the existing count rule gives 0 plus null_rows = number of rows
+    all_null = build_table([_report("acme/widgets#67", [_pr(4, merged_at=BASE)])], WINDOW)["summary"]
+    assert all_null["ci_runner_seconds"] == 0 and all_null["ci_runner_seconds_null_rows"] == 1
+    # the run-level 1 from score is just part of the report value and is summed as-is
+    run_level = build_table([_report("acme/widgets#68", [_pr(5, merged_at=BASE)], ci=_ci(30, 1, 2))], WINDOW)
+    assert run_level["summary"]["ci_jobs_incomplete"] == 2
+
+
+def test_i101_table_schema_unchanged(tmp_path, capsys):
+    """C-19: table stays schema 2 with the same top-level keys; the gate still only takes report schema 2."""
+    from mcqreport.table import SCHEMA_VERSION
+    table = build_table([_report("acme/widgets#69", [_pr(1, merged_at=BASE)], ci=_ci())], WINDOW)
+    assert SCHEMA_VERSION == 2 and table["schema_version"] == 2
+    assert set(table) == {
+        "kind", "schema_version", "tool_version", "window", "incomplete", "incomplete_reasons",
+        "rows", "summary", "flags",
+    }
+    # an old v2 report (no CI keys) still builds a table
+    old = _report("acme/widgets#70", [_pr(2, merged_at=BASE)])
+    assert build_table([old], WINDOW)["rows"][0]["ci_runner_seconds"] is None
+    # report schema 3 is refused by the existing gate, exactly like schema 1
+    r = _report("acme/widgets#71", [_pr(3, merged_at=BASE)])
+    r["schema_version"] = 3
+    rc, out, err = _cli(capsys, *_table_args(_write_dir(tmp_path / "reports", [r]), tmp_path / "t.json"))
+    assert rc == 2 and out == ""
+    assert err.startswith("mcq-report: error bad_schema_version: ")
+
+
+def test_i101_markdown_columns():
+    """C-20: two columns appended after the existing 11, in the fixed order, with dashes and the lower-bound note."""
+    reports = [
+        _report("acme/widgets#72", [_pr(1, merged_at=BASE)], ci=_ci(211, 5, 2)),
+        _report("acme/widgets#73", [_pr(2, merged_at=BASE)]),
+    ]
+    md = render_md(build_table(reports, WINDOW))
+    lines = md.splitlines()
+    header = [line for line in lines if line.startswith("| 單 |")][0]
+    assert header.endswith("| CI 秒 | CI 計費分 |")
+    assert header[2:-2].split(" | ")[-3:] == ["7 天內修正（Q-9）", "CI 秒", "CI 計費分"]
+    assert lines[lines.index(header) + 1] == "| " + " | ".join(["---"] * 13) + " |"
+    row = [line for line in lines if line.startswith("| acme/widgets#72")][0]
+    assert row.endswith("| 211（未完成 2） | 5 |")
+    old_row = [line for line in lines if line.startswith("| acme/widgets#73")][0]
+    assert old_row.endswith("| — | — |")
+    total = [line for line in lines if line.startswith("| 合計")][0]
+    assert total.endswith("| 211（未完成 2） | 5 |")
+
+
+def test_i101_markdown_note_for_old_rows():
+    """C-20: the note follows the 合計 row and says how many rows lack job times."""
+    reports = [
+        _report("acme/widgets#74", [_pr(1, merged_at=BASE)], ci=_ci(10, 1, 0)),
+        _report("acme/widgets#75", [_pr(2, merged_at=BASE)]),
+    ]
+    md = render_md(build_table(reports, WINDOW))
+    lines = md.splitlines()
+    note = "> CI 成本：1 列沒有 job 時間資料（舊快照或資料不全），總計只含其餘列。"
+    assert lines[-1] == note
+    assert lines[-2].startswith("| 合計")
+
+
+def test_i101_table_negative_cost_is_null():
+    """C-17/r5: negative CI costs are not counts; rows stay null, summary counts null rows, Markdown has no negatives."""
+    from mcqreport.compare import compare_tables
+    from mcqreport.table import KIND as TABLE_KIND
+
+    reports = [
+        _report("acme/widgets#76", [_pr(1, merged_at=BASE)],
+                ci={"ci_runner_seconds": -1, "ci_billable_minutes": -2, "ci_jobs_incomplete": -1}),
+    ]
+    table = build_table(reports, WINDOW)
+    row = table["rows"][0]
+    assert {k: row[k] for k in CI_KEYS} == dict.fromkeys(CI_KEYS)
+    s = table["summary"]
+    assert s["ci_runner_seconds"] == 0 and s["ci_runner_seconds_null_rows"] == 1
+    assert s["ci_billable_minutes"] == 0 and s["ci_billable_minutes_null_rows"] == 1
+    assert s["ci_jobs_incomplete"] == 0 and s["ci_jobs_incomplete_null_rows"] == 1
+    md = render_md(table)
+    assert "-1" not in md and "-2" not in md
+    # a table holding negative costs must still be readable by compare (no ToolError from negative summaries)
+    other = build_table([_report("acme/widgets#76", [_pr(1, merged_at=BASE)], ci=_ci(10, 1, 0))], WINDOW)
+    assert compare_tables(other, table)["kind"] == "mcq-weekly-compare"
+    assert table["kind"] == TABLE_KIND
+
+
+def test_i101_table_partial_invalid_cost_row_is_all_null():
+    """C-17/r5: any one invalid non-null CI cost makes all three row values null (unknown, not complete)."""
+    from mcqreport.compare import compare_tables
+
+    def _one(ci):
+        return build_table([_report("acme/widgets#77", [_pr(1, merged_at=BASE)], ci=ci)], WINDOW)
+
+    # (a) seconds 10 / minutes 1 / incomplete -1; (b) seconds -1 / minutes 5 / incomplete 0;
+    # (c) seconds 10 / minutes "x" / incomplete 0
+    for ci in (
+        {"ci_runner_seconds": 10, "ci_billable_minutes": 1, "ci_jobs_incomplete": -1},
+        {"ci_runner_seconds": -1, "ci_billable_minutes": 5, "ci_jobs_incomplete": 0},
+        {"ci_runner_seconds": 10, "ci_billable_minutes": "x", "ci_jobs_incomplete": 0},
+    ):
+        table = _one(ci)
+        assert {k: table["rows"][0][k] for k in CI_KEYS} == dict.fromkeys(CI_KEYS)
+        s = table["summary"]
+        for key in CI_KEYS:
+            assert s[key] == 0 and s[key + "_null_rows"] == 1
+        md = render_md(table)
+        row_line = [line for line in md.splitlines() if line.startswith("| acme/widgets#77")][0]
+        assert row_line.endswith("| — | — |")
+        assert md.splitlines()[-1] == "> CI 成本：1 列沒有 job 時間資料（舊快照或資料不全），總計只含其餘列。"
+
+    # (d) all three valid: unchanged
+    ok = _one(_ci(10, 1, 0))
+    assert {k: ok["rows"][0][k] for k in CI_KEYS} == {
+        "ci_runner_seconds": 10, "ci_billable_minutes": 1, "ci_jobs_incomplete": 0,
+    }
+    assert ok["summary"]["ci_runner_seconds_null_rows"] == 0
+
+    # (e) with an all-null row after a normal table: no cost delta, and the null-row reason is kept
+    normal = _one(_ci(10, 1, 0))
+    broken = _one({"ci_runner_seconds": 10, "ci_billable_minutes": 1, "ci_jobs_incomplete": -1})
+    metrics = {m["name"]: m for m in compare_tables(normal, broken)["metrics"]}
+    for key in CI_KEYS:
+        assert metrics[key]["delta"] is None
+        assert "after_null_rows" in metrics[key]["delta_reason"]
+
+
+# ---- #101 PR-2, C-27: old table output bytes are unchanged after removing the listed additions ------
+
+def _without_table_additions(table):
+    """Remove exactly the enumerated additions: row keys, summary keys and null-row counters."""
+    out = json.loads(json.dumps(table))
+    for row in out["rows"]:
+        for key in CI_KEYS:
+            row.pop(key, None)
+    for key in CI_KEYS:
+        out["summary"].pop(key, None)
+        out["summary"].pop(key + "_null_rows", None)
+    return out
+
+
+def _without_md_additions(md):
+    """Drop the two appended columns from every table row and the CI cost note line."""
+    lines = []
+    for line in md.splitlines():
+        if line.startswith("> CI 成本："):
+            continue
+        if line.startswith("| ") and line.endswith(" |"):
+            line = "| " + " | ".join(line[2:-2].split(" | ")[:-2]) + " |"
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def test_i101_old_table_output_bytes_unchanged():
+    """C-27: old input + new tool, minus only the listed additions, is byte-identical to the old tool."""
+    reports = json.loads((DATA_DIR / "i101_pre_table_input.json").read_text(encoding="utf-8"))
+    table = build_table(reports, WINDOW)
+    # the additions really are there (so the comparison below is not vacuous)
+    assert all(key in table["rows"][0] for key in CI_KEYS)
+    assert table["summary"]["ci_runner_seconds_null_rows"] == len(reports)
+    new_md = render_md(table)
+    assert "CI 秒" in new_md and "> CI 成本：" in new_md
+    old_json = (DATA_DIR / "i101_pre_table_output.json").read_bytes()
+    old_md = (DATA_DIR / "i101_pre_table_output.md").read_bytes()
+    assert render_json(_without_table_additions(table)).encode("utf-8") == old_json
+    assert _without_md_additions(new_md).encode("utf-8") == old_md

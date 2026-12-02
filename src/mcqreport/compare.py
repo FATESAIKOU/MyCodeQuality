@@ -35,6 +35,10 @@ COUNT_KEYS = (
     "first_review_head_stale_prs",
     "fix_prs_within_7d",
 )
+# #101 PR-2: optional CI cost counters. Missing/null on either side means the evidence is insufficient,
+# not a bad table: old weekly tables still compare. They are listed after the ten required counts.
+OPTIONAL_COUNT_KEYS = ("ci_runner_seconds", "ci_billable_minutes", "ci_jobs_incomplete")
+ALL_COUNT_KEYS = COUNT_KEYS + OPTIONAL_COUNT_KEYS
 RATIO_KEYS = ("review_first_pass", "ci_first_green")
 DIST_KEYS = ("review_rounds_dist", "cycle_seconds_dist")
 # Top-level `flags` in the table: per-PR lists. Compared by their lengths only (count rule).
@@ -65,6 +69,13 @@ def _check_table(obj, label: str) -> None:
         value = summary.get(key, "missing")
         if value is not None and not _nonneg_int(value):
             raise ToolError("bad_table", f"{label}.summary.{key} must be null or a count")
+    # #101 PR-2: the three CI cost counters are optional, and so are their null-row counters. A missing
+    # key or null is insufficient evidence (handled by _cost_metric), never bad_table; wrong types are.
+    for key in OPTIONAL_COUNT_KEYS:
+        for name in (key, key + "_null_rows"):
+            value = summary.get(name)
+            if value is not None and not _nonneg_int(value):
+                raise ToolError("bad_table", f"{label}.summary.{name} must be null or a count")
     for key in RATIO_KEYS:
         value = summary.get(key)
         if not isinstance(value, dict) or not _nonneg_int(value.get("num")) or not _nonneg_int(value.get("den")):
@@ -103,6 +114,44 @@ def _diff(after, before):
 
 def _count_metric(name, before, after) -> dict:
     return {"name": name, "before": before, "after": after, "delta": _diff(after, before)}
+
+
+def _cost_evidence(summary, key) -> bool:
+    """#101 §4.4: the four non-null numbers a cost delta needs on one side."""
+    values = (
+        summary.get(key),
+        summary.get(key + "_null_rows"),
+        summary.get("ci_jobs_incomplete"),
+        summary.get("ci_jobs_incomplete_null_rows"),
+    )
+    return all(_nonneg_int(value) for value in values)
+
+
+def _cost_metric(name, before, after, b_summary, a_summary) -> dict:
+    """A CI cost counter: delta only with full evidence and full coverage on both sides (§4.4)."""
+    reasons = []
+    b_ok = _cost_evidence(b_summary, name)
+    a_ok = _cost_evidence(a_summary, name)
+    if not b_ok:
+        reasons.append("before_evidence_missing")
+    if not a_ok:
+        reasons.append("after_evidence_missing")
+    delta = None
+    if b_ok and a_ok:
+        if b_summary[name + "_null_rows"] > 0:
+            reasons.append("before_null_rows")
+        if a_summary[name + "_null_rows"] > 0:
+            reasons.append("after_null_rows")
+        if b_summary["ci_jobs_incomplete"] > 0:
+            reasons.append("before_incomplete_jobs")
+        if a_summary["ci_jobs_incomplete"] > 0:
+            reasons.append("after_incomplete_jobs")
+        if not reasons:
+            delta = after - before
+    metric = {"name": name, "before": before, "after": after, "delta": delta}
+    if reasons:
+        metric["delta_reason"] = sorted(set(reasons))
+    return metric
 
 
 def _ratio_metric(name, before, after) -> dict:
@@ -173,6 +222,7 @@ def compare_tables(before, after) -> dict:
         )
     bs, a_s = before["summary"], after["summary"]
     metrics = [_count_metric(k, bs.get(k), a_s.get(k)) for k in COUNT_KEYS]
+    metrics += [_cost_metric(k, bs.get(k), a_s.get(k), bs, a_s) for k in OPTIONAL_COUNT_KEYS]
     metrics += [_ratio_metric(k, bs[k], a_s[k]) for k in RATIO_KEYS]
     metrics += [_dist_metric(k, bs[k], a_s[k]) for k in DIST_KEYS]
     bf, af = before.get("flags"), after.get("flags")
@@ -210,6 +260,9 @@ def _dist_cell(value) -> str:
 
 
 def _md_row(metric) -> list[str]:
+    if metric.get("delta_reason"):
+        # #101 §4.4: missing evidence or incomplete coverage; the note covers both.
+        return [metric["name"], _cell(metric["before"]), _cell(metric["after"]), _cell(metric["delta"]), "不可比（證據不全）"]
     if "delta" in metric:
         return [metric["name"], _cell(metric["before"]), _cell(metric["after"]), _signed(metric["delta"]), ""]
     note = SAMPLE_NOTE if metric.get("conclusion") else ""

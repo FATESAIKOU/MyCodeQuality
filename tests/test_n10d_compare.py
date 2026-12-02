@@ -5,12 +5,16 @@ Tables are written by hand here (the table command is a separate branch). Everyt
 
 import copy
 import json
+from pathlib import Path
 
 import pytest
 
 from mcqreport import __version__
 from mcqreport.cli import main
+from mcqreport.common import render_json
 from mcqreport.compare import compare_tables, render_md
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
 
 COUNT_NAMES = [
     "tickets",
@@ -24,6 +28,7 @@ COUNT_NAMES = [
     "first_review_head_stale_prs",
     "fix_prs_within_7d",
 ]
+COST_NAMES = ["ci_runner_seconds", "ci_billable_minutes", "ci_jobs_incomplete"]
 RATIO_NAMES = ["review_first_pass", "ci_first_green"]
 DIST_NAMES = ["review_rounds_dist", "cycle_seconds_dist"]
 FLAG_NAMES = [
@@ -106,7 +111,7 @@ def metric(out, name):
 
 def test_N10d_metrics_are_listed_in_fixed_order_for_every_summary_column_then_flags():
     out = compare_tables(table(summary()), table(summary()))
-    assert [m["name"] for m in out["metrics"]] == COUNT_NAMES + RATIO_NAMES + DIST_NAMES + FLAG_NAMES
+    assert [m["name"] for m in out["metrics"]] == COUNT_NAMES + COST_NAMES + RATIO_NAMES + DIST_NAMES + FLAG_NAMES
 
 
 def test_N10d_flags_count_list_lengths_before_after_and_delta():
@@ -474,3 +479,169 @@ def test_N10d_source_does_not_read_the_clock_or_network():
     src = (Path(__file__).resolve().parent.parent / "src" / "mcqreport" / "compare.py").read_text(encoding="utf-8")
     for banned in ("import time", "datetime", "import socket", "urllib", "subprocess"):
         assert banned not in src
+
+
+# ---- #101 PR-2, C-21: optional CI cost counters, evidence and coverage -----------------------------
+
+def cost_summary(seconds=100, seconds_null=0, minutes=10, minutes_null=0,
+                 incomplete=0, incomplete_null=0, **over):
+    """A full summary with the three optional CI cost counters and their null-row counters."""
+    base = summary(**over)
+    base.update({
+        "ci_runner_seconds": seconds,
+        "ci_runner_seconds_null_rows": seconds_null,
+        "ci_billable_minutes": minutes,
+        "ci_billable_minutes_null_rows": minutes_null,
+        "ci_jobs_incomplete": incomplete,
+        "ci_jobs_incomplete_null_rows": incomplete_null,
+    })
+    return base
+
+
+def test_i101_compare_optional_cost_columns():
+    """C-21(d): both sides complete -> delta = after - before, no delta_reason; order and schema stay."""
+    out = compare_tables(
+        table(cost_summary(seconds=100, minutes=10, incomplete=0)),
+        table(cost_summary(seconds=150, minutes=12, incomplete=0)),
+    )
+    names = [m["name"] for m in out["metrics"]]
+    assert names[names.index("fix_prs_within_7d") + 1:names.index("review_first_pass")] == COST_NAMES
+    assert out["schema_version"] == 1
+    for name, before, after in (
+        ("ci_runner_seconds", 100, 150),
+        ("ci_billable_minutes", 10, 12),
+        ("ci_jobs_incomplete", 0, 0),
+    ):
+        m = metric(out, name)
+        assert m["before"] == before and m["after"] == after
+        assert m["delta"] == after - before and "delta_reason" not in m
+
+
+def test_i101_compare_suppresses_delta_on_coverage():
+    """C-21(b)(c)(e)(h): evidence complete but any null row or incomplete run suppresses only what it touches."""
+    # (b) re-scored old snapshot: every cost column has null rows -> null, not 0 - 0
+    old = cost_summary(seconds=0, seconds_null=20, minutes=0, minutes_null=20,
+                       incomplete=0, incomplete_null=20)
+    out = compare_tables(table(old), table(old))
+    for name in COST_NAMES:
+        m = metric(out, name)
+        assert m["delta"] is None
+        assert m["delta_reason"] == ["after_null_rows", "before_null_rows"], name
+    # (c) different coverage on two sides: only the column with null rows is suppressed
+    out = compare_tables(
+        table(cost_summary(seconds=100, seconds_null=0, minutes=10, minutes_null=0)),
+        table(cost_summary(seconds=150, seconds_null=2, minutes=12, minutes_null=0)),
+    )
+    assert metric(out, "ci_runner_seconds")["delta_reason"] == ["after_null_rows"]
+    assert metric(out, "ci_billable_minutes")["delta"] == 2
+    assert "delta_reason" not in metric(out, "ci_billable_minutes")
+    # (e) any incomplete run suppresses all three cost columns on its side
+    out = compare_tables(
+        table(cost_summary(seconds=100, minutes=10, incomplete=0)),
+        table(cost_summary(seconds=150, minutes=12, incomplete=2, incomplete_null=0)),
+    )
+    for name in COST_NAMES:
+        assert metric(out, name)["delta"] is None, name
+        assert metric(out, name)["delta_reason"] == ["after_incomplete_jobs"], name
+    # (h) one column has null rows, the others are complete: only that column is suppressed
+    out = compare_tables(
+        table(cost_summary(seconds=100, seconds_null=0, minutes=10, minutes_null=0,
+                           incomplete=0, incomplete_null=0)),
+        table(cost_summary(seconds=150, seconds_null=3, minutes=12, minutes_null=0,
+                           incomplete=0, incomplete_null=0)),
+    )
+    assert metric(out, "ci_runner_seconds")["delta_reason"] == ["after_null_rows"]
+    assert metric(out, "ci_billable_minutes")["delta"] == 2
+    assert metric(out, "ci_jobs_incomplete")["delta"] == 0
+
+
+def test_i101_compare_evidence_missing():
+    """C-21(a)(f)(g): missing keys or null evidence give null deltas and evidence reasons, never bad_table."""
+    # (a) old tables: neither side has the three keys
+    out = compare_tables(table(summary()), table(summary()))
+    for name in COST_NAMES:
+        m = metric(out, name)
+        assert m == {"name": name, "before": None, "after": None, "delta": None,
+                     "delta_reason": ["after_evidence_missing", "before_evidence_missing"]}
+    # (f) partial new keys: only the main key, no null-row counter -> evidence missing, not bad_table
+    partial = cost_summary()
+    del partial["ci_runner_seconds_null_rows"]
+    out = compare_tables(table(cost_summary()), table(partial))
+    assert metric(out, "ci_runner_seconds")["delta_reason"] == ["after_evidence_missing"]
+    assert metric(out, "ci_runner_seconds")["delta"] is None
+    # null-valued null-row counter is the same as missing
+    null_counter = cost_summary()
+    null_counter["ci_runner_seconds_null_rows"] = None
+    out = compare_tables(table(cost_summary()), table(null_counter))
+    assert metric(out, "ci_runner_seconds")["delta_reason"] == ["after_evidence_missing"]
+    # (g) cost keys present but ci_jobs_incomplete missing -> all three lack evidence
+    no_incomplete = cost_summary()
+    del no_incomplete["ci_jobs_incomplete"]
+    out = compare_tables(table(cost_summary()), table(no_incomplete))
+    for name in COST_NAMES:
+        assert metric(out, name)["delta_reason"] == ["after_evidence_missing"], name
+    # the Markdown row says the same thing and the count columns do not crash
+    md = render_md(out)
+    assert any(line.startswith("| ci_runner_seconds |") and line.endswith("| 不可比（證據不全） |")
+               for line in md.splitlines())
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("ci_runner_seconds", "3"),
+        ("ci_runner_seconds", -1),
+        ("ci_runner_seconds_null_rows", True),
+        ("ci_jobs_incomplete", 1.5),
+    ],
+    ids=["string", "negative", "bool", "float"],
+)
+def test_i101_compare_cost_fields_of_the_wrong_type_are_bad_table(tmp_path, capsys, key, value):
+    """C-21: a present optional cost value that is not a non-negative integer is a bad table, not missing evidence."""
+    bad = cost_summary()
+    bad[key] = value
+    before, after = tmp_path / "before.json", tmp_path / "after.json"
+    before.write_text(json.dumps(table(cost_summary())), encoding="utf-8")
+    after.write_text(json.dumps(table(bad)), encoding="utf-8")
+    rc = main(["compare", str(before), str(after), "--out", str(tmp_path / "c.json")])
+    out, err = capsys.readouterr()
+    assert rc == 2 and out == ""
+    assert err.startswith(f"mcq-report: error bad_table: after.summary.{key}")
+
+
+def test_i101_compare_old_table_null_delta(tmp_path, capsys):
+    """C-21(a): old v1/v2 tables without the cost columns compare without bad_table and exit 0."""
+    before, after = tmp_path / "before.json", tmp_path / "after.json"
+    before.write_text(json.dumps(table(summary())), encoding="utf-8")
+    after.write_text(json.dumps(table(summary(prs_merged=31))), encoding="utf-8")
+    out_path = tmp_path / "c.json"
+    rc = main(["compare", str(before), str(after), "--out", str(out_path)])
+    out, err = capsys.readouterr()
+    assert rc == 0 and out == "" and err == ""
+    got = json.loads(out_path.read_text(encoding="utf-8"))
+    assert metric(got, "prs_merged")["delta"] == 1
+    assert metric(got, "ci_runner_seconds")["delta"] is None
+    assert metric(got, "ci_runner_seconds")["delta_reason"] == ["after_evidence_missing", "before_evidence_missing"]
+
+
+# ---- #101 PR-2, C-27: old compare output bytes are unchanged after removing the listed additions ----
+
+def test_i101_old_compare_output_bytes_unchanged():
+    """C-27: remove the three new metric rows by name; JSON and Markdown bytes equal the old tool's fixtures."""
+    before = json.loads((DATA_DIR / "i101_pre_compare_before.json").read_text(encoding="utf-8"))
+    after = json.loads((DATA_DIR / "i101_pre_compare_after.json").read_text(encoding="utf-8"))
+    out = compare_tables(before, after)
+    names = [m["name"] for m in out["metrics"]]
+    start = names.index("fix_prs_within_7d") + 1
+    assert names[start:start + 3] == COST_NAMES
+    for name in COST_NAMES:
+        m = metric(out, name)
+        assert m["before"] is None and m["after"] is None and m["delta"] is None
+        assert m["delta_reason"] == ["after_evidence_missing", "before_evidence_missing"]
+    stripped = copy.deepcopy(out)
+    stripped["metrics"] = [m for m in stripped["metrics"] if m["name"] not in COST_NAMES]
+    assert render_json(stripped).encode("utf-8") == (DATA_DIR / "i101_pre_compare_output.json").read_bytes()
+    md_lines = [line for line in render_md(out).splitlines() if not any(line.startswith(f"| {name} |") for name in COST_NAMES)]
+    old_md = (DATA_DIR / "i101_pre_compare_output.md").read_text(encoding="utf-8")
+    assert "\n".join(md_lines) + "\n" == old_md
+    assert any(line.startswith("| ci_runner_seconds | — | — | — | 不可比（證據不全） |") for line in render_md(out).splitlines())

@@ -74,9 +74,21 @@ def verdict(comment_id: int, at: str, conclusion: str, head: str) -> dict:
             "first_line": f"審查：vendor/model-x 結論：{conclusion}（head {head}）"}
 
 
-def ci_run(run_id: int, at: str, head: str, conclusion: str = "success") -> dict:
-    return {"run_id": run_id, "workflow": "ci", "event": "pull_request", "head_sha": head,
-            "run_attempt": 1, "created_at": at, "status": "completed", "conclusion": conclusion}
+def ci_run(run_id: int, at: str, head: str, conclusion: str = "success",
+           jobs: list[dict] | None = None, total_count: int | None = None) -> dict:
+    run = {"run_id": run_id, "workflow": "ci", "event": "pull_request", "head_sha": head,
+           "run_attempt": 1, "created_at": at, "status": "completed", "conclusion": conclusion}
+    # #101: `jobs` is omitted for an old snapshot (no job data -> null cells); present (`[]` allowed) is new data.
+    if jobs is not None:
+        run["jobs"] = list(jobs)
+    if total_count is not None:
+        run["jobs_total_count"] = total_count
+    return run
+
+
+def job(started: str, completed: str, *, status: str = "completed", conclusion: str = "success") -> dict:
+    """One job's four snapshot keys (synthetic)."""
+    return {"status": status, "conclusion": conclusion, "started_at": started, "completed_at": completed}
 
 
 def snapshot(number: int, prs: list[dict]) -> dict:
@@ -175,12 +187,16 @@ def _big(tmp: Path) -> int:
     an artifact outside the c/d population. Exit 3 (incomplete)."""
     normal = snapshot(101, [pr(1001, 101, created="2026-11-20T02:00:00Z", merged="2026-11-21T06:00:00Z",
                                head=HEAD_A, comments=[verdict(1, "2026-11-20T04:00:00Z", "可以 merge", HEAD_A)],
-                               ci_runs=[ci_run(9001, "2026-11-20T03:00:00Z", HEAD_A)])])
+                               ci_runs=[ci_run(9001, "2026-11-20T03:00:00Z", HEAD_A, jobs=[
+                                   job("2026-11-20T03:00:10Z", "2026-11-20T03:02:10Z"),
+                                   job("2026-11-20T03:00:15Z", "2026-11-20T03:01:16Z", conclusion="failure"),
+                               ], total_count=2)])])
     provisional = snapshot(102, [pr(1002, 102, created="2026-11-20T06:00:00Z", merged="2026-11-21T09:00:00Z",
                                     head=HEAD_B,
                                     comments=[verdict(2, "2026-11-20T08:00:00Z", "要修", HEAD_B),
                                               verdict(3, "2026-11-20T09:00:00Z", "可以 merge", HEAD_B)],
-                                    ci_runs=[ci_run(9002, "2026-11-20T07:00:00Z", HEAD_B)])])
+                                    ci_runs=[ci_run(9002, "2026-11-20T07:00:00Z", HEAD_B, jobs=[], total_count=0)])])
+    # #103 keeps an old snapshot (no `jobs` key): the CI cost cells are null and the note says why.
     guarded = snapshot(103, [pr(1003, 103, created="2026-11-20T10:00:00Z", merged="2026-11-21T12:00:00Z",
                                 head=HEAD_C,
                                 comments=[verdict(4, "2026-11-20T12:00:00Z", "再看看", HEAD_C)],
@@ -224,9 +240,15 @@ def _small(tmp: Path) -> int:
     """Two rows, complete: a normal ticket and a provisional one. Exit 0."""
     normal = snapshot(201, [pr(2001, 201, created="2026-11-20T02:00:00Z", merged="2026-11-21T06:00:00Z",
                                head=HEAD_A, comments=[verdict(11, "2026-11-20T04:00:00Z", "可以 merge", HEAD_A)],
-                               ci_runs=[ci_run(9101, "2026-11-20T03:00:00Z", HEAD_A)])])
+                               ci_runs=[ci_run(9101, "2026-11-20T03:00:00Z", HEAD_A, jobs=[
+                                   job("2026-11-20T03:00:10Z", "2026-11-20T03:01:40Z"),
+                               ], total_count=1)])])
     provisional = snapshot(202, [pr(2002, 202, created="2026-11-20T08:00:00Z", merged="2026-11-21T09:00:00Z",
-                                    head=HEAD_B, comments=[verdict(12, "2026-11-20T09:00:00Z", "通過", HEAD_B)])])
+                                    head=HEAD_B, comments=[verdict(12, "2026-11-20T09:00:00Z", "通過", HEAD_B)],
+                                    ci_runs=[ci_run(9102, "2026-11-20T08:30:00Z", HEAD_B, jobs=[
+                                        job("2026-11-20T08:30:10Z", "2026-11-20T08:30:40Z"),
+                                        job("2026-11-20T08:30:20Z", "2026-11-20T08:30:50Z"),
+                                    ], total_count=2)])])
     listing = {REPO: [[
         artifact_row(5001, task_name(201)),
         artifact_row(5002, task_name(202, "prov")),

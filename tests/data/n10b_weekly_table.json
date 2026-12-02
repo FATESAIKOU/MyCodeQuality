@@ -59,10 +59,13 @@
   "kind": "mcq-weekly-table",
   "rows": [
     {
+      "ci_billable_minutes": 2,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 100,
       "closed_at": null,
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 18000,
@@ -110,10 +113,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 4,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 200,
       "closed_at": "2030-01-03T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 36000,
@@ -161,10 +167,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 6,
       "ci_first_green": {
         "den": 2,
         "num": 2
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 300,
       "closed_at": "2030-01-04T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 54000,
@@ -212,10 +221,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 8,
       "ci_first_green": {
         "den": 1,
         "num": 0
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 400,
       "closed_at": "2030-01-05T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 72000,
@@ -235,7 +247,10 @@
       "usage": null
     },
     {
+      "ci_billable_minutes": 10,
       "ci_first_green": null,
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 500,
       "closed_at": "2030-01-06T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 90000,
@@ -283,10 +298,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 12,
       "ci_first_green": {
         "den": 2,
         "num": 2
       },
+      "ci_jobs_incomplete": 1,
+      "ci_runner_seconds": 600,
       "closed_at": null,
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 108000,
@@ -334,10 +352,13 @@
       ]
     },
     {
+      "ci_billable_minutes": null,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": null,
+      "ci_runner_seconds": null,
       "closed_at": "2030-01-01T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 126000,
@@ -382,10 +403,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 16,
       "ci_first_green": {
         "den": 1,
         "num": 0
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 800,
       "closed_at": "2030-01-02T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 144000,
@@ -426,10 +450,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 18,
       "ci_first_green": {
         "den": 2,
         "num": 2
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 900,
       "closed_at": "2030-01-03T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 162000,
@@ -477,7 +504,10 @@
       ]
     },
     {
+      "ci_billable_minutes": 20,
       "ci_first_green": null,
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 1000,
       "closed_at": "2030-01-04T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 180000,
@@ -525,10 +555,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 22,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 1100,
       "closed_at": null,
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 198000,
@@ -576,10 +609,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 24,
       "ci_first_green": {
         "den": 2,
         "num": 0
       },
+      "ci_jobs_incomplete": 1,
+      "ci_runner_seconds": 1200,
       "closed_at": "2030-01-06T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 216000,
@@ -602,10 +638,13 @@
       "usage": []
     },
     {
+      "ci_billable_minutes": 26,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 1300,
       "closed_at": "2030-01-07T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 234000,
@@ -653,10 +692,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 28,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 1400,
       "closed_at": "2030-01-01T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 252000,
@@ -704,7 +746,10 @@
       ]
     },
     {
+      "ci_billable_minutes": 30,
       "ci_first_green": null,
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 1500,
       "closed_at": "2030-01-02T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 270000,
@@ -752,10 +797,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 32,
       "ci_first_green": {
         "den": 1,
         "num": 0
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 1600,
       "closed_at": null,
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 288000,
@@ -775,10 +823,13 @@
       "usage": []
     },
     {
+      "ci_billable_minutes": null,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": null,
+      "ci_runner_seconds": null,
       "closed_at": "2030-01-04T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 306000,
@@ -826,10 +877,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 36,
       "ci_first_green": {
         "den": 2,
         "num": 2
       },
+      "ci_jobs_incomplete": 1,
+      "ci_runner_seconds": 1800,
       "closed_at": "2030-01-05T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 324000,
@@ -877,10 +931,13 @@
       ]
     },
     {
+      "ci_billable_minutes": 38,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 1900,
       "closed_at": "2030-01-06T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": 342000,
@@ -928,7 +985,10 @@
       ]
     },
     {
+      "ci_billable_minutes": 40,
       "ci_first_green": null,
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 2000,
       "closed_at": "2030-01-07T12:00:00Z",
       "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "cycle_seconds": null,
@@ -950,12 +1010,18 @@
   ],
   "schema_version": 2,
   "summary": {
+    "ci_billable_minutes": 372,
+    "ci_billable_minutes_null_rows": 2,
     "ci_first_green": {
       "den": 21,
       "null_rows": 4,
       "num": 16,
       "sample_sufficient": true
     },
+    "ci_jobs_incomplete": 3,
+    "ci_jobs_incomplete_null_rows": 2,
+    "ci_runner_seconds": 18600,
+    "ci_runner_seconds_null_rows": 2,
     "cycle_seconds_dist": {
       "median": null,
       "n": 19,

@@ -39,7 +39,13 @@ COUNT_FIELDS = [
     "post_merge_verdicts",
     "first_review_head_stale_prs",
     "fix_prs_within_7d",
+    # #101 PR-2: CI cost counters; missing (old report) stays null, never 0
+    "ci_runner_seconds",
+    "ci_billable_minutes",
+    "ci_jobs_incomplete",
 ]
+# #101 PR-2: the three CI cost metrics are non-negative integers or null (bools/strings/floats/negatives -> null)
+COST_FIELDS = ["ci_runner_seconds", "ci_billable_minutes", "ci_jobs_incomplete"]
 # ratio columns: summary = {num, den, null_rows, sample_sufficient}
 RATIO_FIELDS = ["review_first_pass", "ci_first_green"]
 # distribution columns: summary = {n, median, p90, sample_sufficient}
@@ -57,11 +63,22 @@ METRIC_FIELDS = [
     "post_merge_verdicts",
     "first_review_head_stale_prs",
     "cycle_seconds",
+    # #101 PR-2: copied from the report; a missing key is null
+    "ci_runner_seconds",
+    "ci_billable_minutes",
+    "ci_jobs_incomplete",
 ]
 
 
 def _number_or_none(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _cost_or_none(value):
+    """#101 cost fields are non-negative integers or null: bools, other non-ints and negatives -> null."""
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        return None
+    return value
 
 
 def _ratio_or_none(value):
@@ -106,8 +123,15 @@ def _row(report, closed_at):
         "config_digest": report.get("config_digest"),
         "closed_at": closed_at,
     }
+    # #101 r5: the three CI cost fields describe one completion state; if any of them is present but
+    # invalid (bool/non-int/negative), the whole row's cost is unknown, so all three are null. A missing
+    # key (an old report with none of the three) keeps the old behaviour: three nulls.
+    costs = {key: _cost_or_none(metrics.get(key)) for key in COST_FIELDS}
+    if any(metrics.get(key) is not None and costs[key] is None for key in COST_FIELDS):
+        costs = dict.fromkeys(COST_FIELDS)
     for key in METRIC_FIELDS:
-        row[key] = metrics.get(key)
+        value = metrics.get(key)
+        row[key] = costs[key] if key in COST_FIELDS else value
     if isinstance(prs, list):
         row["review_rounds"] = _review_rounds(prs)
         row["fix_prs_within_7d"] = _fix_prs_within_7d(prs)
@@ -301,6 +325,16 @@ def _count_text(value):
     return DASH if value is None else str(value)
 
 
+def _cost_seconds_text(seconds, incomplete):
+    """Seconds as a lower bound: N（未完成 M） when the row's job count is incomplete (#101 §4.3)."""
+    if seconds is None:
+        return DASH
+    text = str(seconds)
+    if incomplete is not None and incomplete > 0:
+        text += f"（未完成 {incomplete}）"
+    return text
+
+
 def _row_cost(usage):
     if not usage:
         return DASH
@@ -321,8 +355,8 @@ def render_md(table):
         "",
         f"窗：{table['window']['from']} ～ {table['window']['to']}；單數：{s['tickets']}",
         "",
-        _md_row(["單", "模型", "角色", "成本", "審查輪數", "一次過", "CI 首綠", "未審先合", "無 CI 合併", "首審過期（Q-8）", "7 天內修正（Q-9）"]),
-        _md_row(["---"] * 11),
+        _md_row(["單", "模型", "角色", "成本", "審查輪數", "一次過", "CI 首綠", "未審先合", "無 CI 合併", "首審過期（Q-8）", "7 天內修正（Q-9）", "CI 秒", "CI 計費分"]),
+        _md_row(["---"] * 13),
     ]
     for r in table["rows"]:
         usage = r["usage"] or []
@@ -340,6 +374,8 @@ def render_md(table):
             _count_text(r["prs_without_ci"]),
             _count_text(r["first_review_head_stale_prs"]),
             _count_text(r["fix_prs_within_7d"]),
+            _cost_seconds_text(r["ci_runner_seconds"], r["ci_jobs_incomplete"]),
+            _count_text(r["ci_billable_minutes"]),
         ]))
 
     rr = s["review_rounds_dist"]
@@ -363,5 +399,11 @@ def render_md(table):
         str(s["prs_without_ci"]),
         str(s["first_review_head_stale_prs"]),
         str(s["fix_prs_within_7d"]),
+        _cost_seconds_text(s["ci_runner_seconds"], s["ci_jobs_incomplete"]),
+        _count_text(s["ci_billable_minutes"]),
     ]))
+    if s["ci_runner_seconds_null_rows"] > 0:
+        lines.append(
+            f"> CI 成本：{s['ci_runner_seconds_null_rows']} 列沒有 job 時間資料（舊快照或資料不全），總計只含其餘列。"
+        )
     return "\n".join(lines) + "\n"

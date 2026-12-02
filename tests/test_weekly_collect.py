@@ -1392,3 +1392,49 @@ def test_m86_quota_reset_sleep_is_still_computed_on_the_wall_clock(tmp_path, mon
     assert pacer.ensure_quota() == 5000
     assert clocks.sleeps == [61.0], "reset is epoch seconds: 60 s to reset on the wall clock, plus the 1 s margin"
     assert pacer.quota_pauses == 1
+
+
+# ---- #101 PR-2, C-22: collect rescores from the snapshot and never calls the jobs endpoint ----------
+
+def _jobs_snapshot(n: int, jobs: list[dict]) -> dict:
+    """A valid synthetic snapshot for ticket `<R1>#n` with one PR and one completed run carrying jobs."""
+    run = {
+        "run_id": 9000 + n, "workflow": "ci", "event": "pull_request", "head_sha": "1" * 40,
+        "run_attempt": 1, "created_at": "2026-11-20T03:00:00Z", "status": "completed",
+        "conclusion": "success", "jobs": jobs, "jobs_total_count": len(jobs),
+    }
+    return {
+        "kind": "taskquality-snapshot",
+        "schema_version": 1,
+        "ticket": f"{R1}#{n}",
+        "prs": [{
+            "id": f"{R1}#{n}", "title": f"widget change {n}", "body": f"Closes #{n}", "state": "closed",
+            "created_at": "2026-11-20T02:00:00Z", "merged_at": "2026-11-21T06:00:00Z",
+            "closed_at": "2026-11-21T06:00:00Z", "head_sha": "1" * 40,
+            "comments": [], "reviews": [], "ci_runs": [run],
+        }],
+    }
+
+
+def test_i101_collect_reuses_snapshot_without_jobs_calls(tmp_path):
+    """C-22: collect rescores the snapshot offline (no /jobs call) and the table carries the three new columns."""
+    snap = _jobs_snapshot(1, [
+        {"status": "completed", "conclusion": "success",
+         "started_at": "2026-11-20T03:00:10Z", "completed_at": "2026-11-20T03:02:10Z"},
+        {"status": "completed", "conclusion": "failure",
+         "started_at": "2026-11-20T03:00:15Z", "completed_at": "2026-11-20T03:01:16Z"},
+    ])
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(900, task_name(R1, 1)))},
+                zips={900: artifact_zip(R1, 1, snapshot=snap)},
+                issues={R1: [issue_row(1, CLOSED)]})
+    assert collect(tmp_path, gh) == 0
+    row = table_of(tmp_path)["rows"][0]
+    assert row["ci_runner_seconds"] == 181
+    assert row["ci_billable_minutes"] == 4  # 120 s -> 2 min, 61 s -> 2 min
+    assert row["ci_jobs_incomplete"] == 0
+    summary = table_of(tmp_path)["summary"]
+    assert summary["ci_runner_seconds"] == 181 and summary["ci_runner_seconds_null_rows"] == 0
+    assert summary["ci_jobs_incomplete"] == 0
+    assert not any("/jobs" in call[2] for call in gh.calls if len(call) > 2)
+    assert not any("/jobs" in call[2] for call in gh.byte_calls if len(call) > 2)
+    assert "| 181 | 4 |" in (run_dir(tmp_path) / "table.md").read_text(encoding="utf-8")
