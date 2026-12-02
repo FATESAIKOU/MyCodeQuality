@@ -1,4 +1,4 @@
-taskquality 0.8.0 (schema 2)
+taskquality 0.9.0 (schema 2)
 ticket acme/widgets#11
 status: complete
 clean: false

@@ -74,7 +74,7 @@ def _report(ticket, prs, *, usage="absent", cycle=None, old=False, ci=None):
     report = {
         "kind": "taskquality-report",
         "schema_version": 2,
-        "tool_version": "0.8.0",
+        "tool_version": "0.9.0",
         "config_digest": "sha256:" + "0" * 64,
         "ticket": ticket,
         "status": "complete" if merged and not any(p["state"] == "open" for p in prs) else "in_progress",
@@ -793,5 +793,9 @@ def test_i101_old_table_output_bytes_unchanged():
     assert "CI 秒" in new_md and "> CI 成本：" in new_md
     old_json = (DATA_DIR / "i101_pre_table_output.json").read_bytes()
     old_md = (DATA_DIR / "i101_pre_table_output.md").read_bytes()
-    assert render_json(_without_table_additions(table)).encode("utf-8") == old_json
+    stripped = _without_table_additions(table)
+    # The fixture was written by the 0.8.0 tool; the release PR bumps only the top-level
+    # tool_version (row values still come from the input reports), so normalize that one value.
+    stripped["tool_version"] = json.loads(old_json)["tool_version"]
+    assert render_json(stripped).encode("utf-8") == old_json
     assert _without_md_additions(new_md).encode("utf-8") == old_md
