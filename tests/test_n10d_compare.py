@@ -640,7 +640,10 @@ def test_i101_old_compare_output_bytes_unchanged():
         assert m["delta_reason"] == ["after_evidence_missing", "before_evidence_missing"]
     stripped = copy.deepcopy(out)
     stripped["metrics"] = [m for m in stripped["metrics"] if m["name"] not in COST_NAMES]
-    assert render_json(stripped).encode("utf-8") == (DATA_DIR / "i101_pre_compare_output.json").read_bytes()
+    old_json = (DATA_DIR / "i101_pre_compare_output.json").read_bytes()
+    # The fixture was written by the 0.8.0 tool; the release PR bumps only tool_version.
+    stripped["tool_version"] = json.loads(old_json)["tool_version"]
+    assert render_json(stripped).encode("utf-8") == old_json
     md_lines = [line for line in render_md(out).splitlines() if not any(line.startswith(f"| {name} |") for name in COST_NAMES)]
     old_md = (DATA_DIR / "i101_pre_compare_output.md").read_text(encoding="utf-8")
     assert "\n".join(md_lines) + "\n" == old_md

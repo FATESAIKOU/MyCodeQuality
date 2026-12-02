@@ -180,7 +180,7 @@ EXPECTED_GOLDEN_REPORT = {
     "schema_version": 2,
     "status": "complete",
     "ticket": "acme/widgets#11",
-    "tool_version": "0.8.0",
+    "tool_version": "0.9.0",
     "usage": {
         "by_model": [
             {
@@ -2174,7 +2174,7 @@ def test_score_summary_output(tmp_path):
     in_p.write_text(json.dumps(GOLDEN_INPUT))
     r = run_tq("score", "--snapshot", str(snap_p), "--input", str(in_p))
     assert r.returncode == 0
-    assert "taskquality 0.8.0" in r.stdout
+    assert "taskquality 0.9.0" in r.stdout
     assert "ticket acme/widgets#11" in r.stdout
     assert "status: complete" in r.stdout
     assert "clean: false" in r.stdout
@@ -3253,6 +3253,8 @@ def test_i101_old_score_output_bytes_unchanged():
         del report["metrics"][key]
     report["missing"] = [m for m in report["missing"] if m["reason"] != "ci_jobs_missing"]
 
+    # The fixture was written by the 0.8.0 tool; the release PR bumps only tool_version.
+    report["tool_version"] = json.loads(expected)["tool_version"]
     assert render_json(report).encode("utf-8") == expected
 
     # The human summary's "missing fields" count is the old value + 3.

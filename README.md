@@ -31,6 +31,15 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### 0.9.0
+
+- `taskquality-report` gains three `metrics` keys: `ci_runner_seconds` (integer seconds), `ci_billable_minutes` (each job rounded up to a whole minute, then summed) and `ci_jobs_incomplete` (integer; 0 means complete. An unfinished run, or one whose `event` is unknown, counts 1 by itself, and when `jobs_total_count` disagrees with the number of jobs the difference is counted, so unknown jobs are never silently dropped). `mcq-weekly-table` carries the same three keys in `rows` and `summary`, and its Markdown gains two trailing columns, `CI 秒` and `CI 計費分`.
+- No `schema_version` is bumped: snapshot 1, report 2, table 2, compare 1. New and old tools read each other's files. An old snapshot or report without job data gives the three fields as `null` (the weekly table lists them under `_null_rows`), not 0.
+- Cost definition: for every PR of the ticket, every attempt of every workflow with `event=pull_request` contributes each job's `completed_at − started_at`, with fractional seconds truncated to whole seconds first. `ci_workflows` only affects `ci_first_green`, not the cost. Unfinished jobs and jobs with a missing time are excluded and counted in `ci_jobs_incomplete`; treating a `completed` run with an empty `jobs` array as 0 is an explicit assumption, and a larger `jobs_total_count` counts the difference. `ci_billable_minutes` does not apply runner multipliers and is not a GitHub bill (it is an estimate).
+- Jobs for each attempt are fetched once per `fetch` (no reuse across fetches), deduplicated across PRs (the same `run_id` in different repos is a different run, so it is not reused). The scheduled run does not fetch tickets that already have a final artifact; `prov` and artifact-less tickets are fetched again. `mcq-weekly collect` still makes zero API calls for jobs (it reuses the artifact snapshot).
+- `mcq-report compare` adds three count rows. When an old weekly table lacks them, before/after/delta are `null` with a `delta_reason` of `before_evidence_missing` / `after_evidence_missing`, not a rejection; when the required evidence is present but the coverage is incomplete, the delta is `null` with the existing reason.
+- `tool_version` is `0.9.0`. Downstream: pin this repo's weekly-table examples and vectors to the 0.9.0 tag instead of `main`, or the new columns show up immediately.
+
 #### 0.8.0
 
 - `taskquality-report` and `mcq-weekly-table` move to `schema_version` 2. The same input can produce different metric values under 0.7.1 and 0.8.0 (looser built-in grammar, verdict whitelist and its guard, architect/structure roles), so do not compare v1 and v2 numbers directly; `config_digest` changes as well.
