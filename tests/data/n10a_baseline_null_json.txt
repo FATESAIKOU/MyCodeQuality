@@ -6,7 +6,10 @@
   "kind": "taskquality-report",
   "metrics": {
     "approved_head_stale": null,
+    "ci_billable_minutes": 0,
     "ci_first_green": null,
+    "ci_jobs_incomplete": 0,
+    "ci_runner_seconds": 0,
     "cycle_basis": "first_pr_created",
     "cycle_seconds": 7200,
     "first_review_head_stale_prs": 0,

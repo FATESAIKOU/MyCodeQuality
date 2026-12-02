@@ -1,0 +1,76 @@
+{
+  "kind": "taskquality-snapshot",
+  "prs": [
+    {
+      "body": "Closes #11",
+      "ci_runs": [
+        {
+          "conclusion": "failure",
+          "created_at": "2030-01-02T03:01:00Z",
+          "event": "pull_request",
+          "head_sha": "0000000ccccccccccccccccccccccccccccccccc",
+          "run_attempt": 1,
+          "run_id": 9001,
+          "status": "completed",
+          "workflow": "ci"
+        },
+        {
+          "conclusion": "success",
+          "created_at": "2030-01-02T04:41:00Z",
+          "event": "pull_request",
+          "head_sha": "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "run_attempt": 1,
+          "run_id": 9002,
+          "status": "completed",
+          "workflow": "ci"
+        }
+      ],
+      "closed_at": "2030-01-02T05:00:00Z",
+      "comments": [
+        {
+          "created_at": "2030-01-02T04:00:00Z",
+          "first_line": "\u5be9\u67e5\uff1avendor/model-x \u7d50\u8ad6\uff1a\u8981\u4fee\uff08head 0000000\uff09",
+          "id": 501
+        },
+        {
+          "created_at": "2030-01-02T04:50:00Z",
+          "first_line": "\u5be9\u67e5\uff1avendor/model-x \u7d50\u8ad6\uff1a\u53ef\u4ee5 merge\uff08head 1111111\uff09",
+          "id": 502
+        }
+      ],
+      "created_at": "2030-01-02T03:00:00Z",
+      "draft": false,
+      "head_sha": "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "id": "acme/widgets#21",
+      "merge_commit_sha": "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "merged_at": "2030-01-02T05:00:00Z",
+      "reviews": [
+        {
+          "commit_id": "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": 601,
+          "state": "APPROVED",
+          "submitted_at": "2030-01-02T04:55:00Z"
+        }
+      ],
+      "state": "closed",
+      "title": "Add widget cache"
+    },
+    {
+      "body": "see #11",
+      "ci_runs": [],
+      "closed_at": "2030-01-02T03:40:00Z",
+      "comments": [],
+      "created_at": "2030-01-02T03:30:00Z",
+      "draft": false,
+      "head_sha": "4444444eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "id": "acme/widgets#30",
+      "merge_commit_sha": "5555555fffffffffffffffffffffffffffffffff",
+      "merged_at": "2030-01-02T03:40:00Z",
+      "reviews": [],
+      "state": "closed",
+      "title": "Bump deps"
+    }
+  ],
+  "schema_version": 1,
+  "ticket": "acme/widgets#11"
+}

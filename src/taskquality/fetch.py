@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Any, Callable
@@ -231,14 +232,14 @@ def strip_http_headers(raw: str) -> str:
     return raw
 
 
-def parse_paginated_json(raw: str) -> list[Any]:
-    """Parse paginated JSON output (potentially multiple concatenated JSON arrays/objects)."""
+def parse_paginated_pages(raw: str) -> list[Any]:
+    """Parse concatenated top-level JSON values (one per page) without flattening or filtering."""
     body = strip_http_headers(raw).strip()
     if not body:
         return []
     decoder = json.JSONDecoder()
     pos = 0
-    items: list[Any] = []
+    pages: list[Any] = []
     while pos < len(body):
         while pos < len(body) and body[pos].isspace():
             pos += 1
@@ -249,6 +250,14 @@ def parse_paginated_json(raw: str) -> list[Any]:
         except json.JSONDecodeError as e:
             raise ToolError("incomplete_pagination", f"invalid JSON in paginated output: {e}") from e
         pos = end_pos
+        pages.append(obj)
+    return pages
+
+
+def parse_paginated_json(raw: str) -> list[Any]:
+    """Parse paginated JSON output (potentially multiple concatenated JSON arrays/objects)."""
+    items: list[Any] = []
+    for obj in parse_paginated_pages(raw):
         if isinstance(obj, list):
             items.extend(obj)
         elif isinstance(obj, dict):
@@ -259,6 +268,98 @@ def parse_paginated_json(raw: str) -> list[Any]:
         else:
             items.append(obj)
     return items
+
+
+def fetch_run_jobs(
+    pr_repo: str,
+    run_id: int,
+    attempt: int,
+    runner: Callable[[list[str]], Any],
+    sleeper: Callable[[float], None],
+    time_func: Callable[[], float],
+) -> tuple[list[dict], int | None]:
+    """Fetch one attempt's jobs, returning four-key job dicts sorted by id and the max total_count.
+
+    Each page must be an object with a jobs array. Duplicate job ids, bad page shapes and
+    non-zero gh exits raise incomplete_pagination; malformed single jobs raise gh_failed (§2.2).
+    """
+    argv = [
+        "gh",
+        "api",
+        "--paginate",
+        f"/repos/{pr_repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100",
+    ]
+    stdout, _stderr, code = execute_with_retry(argv, runner, sleeper, time_func)
+    if code != 0:
+        raise ToolError(
+            "incomplete_pagination",
+            f"jobs pagination failed for run {run_id} attempt {attempt}",
+        )
+
+    jobs_by_id: dict[int, dict] = {}
+    total_count: int | None = None
+    try:
+        pages = parse_paginated_pages(stdout)
+    except ToolError as e:
+        if e.code == "incomplete_pagination":
+            raise ToolError(
+                "incomplete_pagination",
+                f"jobs pagination failed for run {run_id} attempt {attempt}: {e.message}",
+            ) from e
+        raise
+    if not pages:
+        raise ToolError(
+            "incomplete_pagination",
+            f"jobs pagination failed for run {run_id} attempt {attempt}",
+        )
+    for page in pages:
+        if not isinstance(page, dict):
+            raise ToolError(
+                "incomplete_pagination",
+                f"jobs page is not an object for run {run_id} attempt {attempt}",
+            )
+        page_jobs = page.get("jobs")
+        if not isinstance(page_jobs, list):
+            raise ToolError(
+                "incomplete_pagination",
+                f"jobs page missing jobs array for run {run_id} attempt {attempt}",
+            )
+        page_total = page.get("total_count")
+        if "total_count" in page:
+            if isinstance(page_total, bool) or not isinstance(page_total, int) or page_total < 0:
+                raise ToolError(
+                    "incomplete_pagination",
+                    f"invalid total_count for run {run_id} attempt {attempt}",
+                )
+            total_count = page_total if total_count is None else max(total_count, page_total)
+        for job in page_jobs:
+            if not isinstance(job, dict):
+                raise ToolError("gh_failed", f"job is not an object for run {run_id} attempt {attempt}")
+            job_id = job.get("id")
+            if isinstance(job_id, bool) or not isinstance(job_id, int):
+                raise ToolError("gh_failed", f"job missing integer id for run {run_id} attempt {attempt}")
+            status = job.get("status")
+            if not isinstance(status, str) or not status:
+                raise ToolError("gh_failed", f"job missing status for run {run_id} attempt {attempt}")
+            conclusion = job.get("conclusion")
+            if conclusion is not None and not isinstance(conclusion, str):
+                raise ToolError(
+                    "gh_failed",
+                    f"job conclusion must be a string or null for run {run_id} attempt {attempt}",
+                )
+            if job_id in jobs_by_id:
+                raise ToolError(
+                    "incomplete_pagination",
+                    f"duplicate job id {job_id} for run {run_id} attempt {attempt}",
+                )
+            jobs_by_id[job_id] = {
+                "status": status,
+                "conclusion": conclusion,
+                "started_at": job.get("started_at"),
+                "completed_at": job.get("completed_at"),
+            }
+    ordered_jobs = [jobs_by_id[job_id] for job_id in sorted(jobs_by_id)]
+    return ordered_jobs, total_count
 
 
 def parse_single_json(raw: str, err_code: str = "gh_failed") -> dict:
@@ -521,6 +622,8 @@ def fetch_snapshot(
     )
 
     prs: list[dict[str, Any]] = []
+    jobs_cache: dict[tuple[str, int, int], tuple[list[dict], int | None]] = {}
+    jobs_calls = 0
     for pr_id in sorted_candidate_prs:
         pr_repo, pr_num = parse_pr_id(pr_id)
 
@@ -673,6 +776,24 @@ def fetch_snapshot(
         ci_runs = list(ci_runs_dict.values())
         ci_runs.sort(key=lambda item: (item["created_at"], item["run_id"], item["run_attempt"]))
 
+        for ci_run in ci_runs:
+            cache_key = (pr_repo.lower(), ci_run["run_id"], ci_run["run_attempt"])
+            if cache_key not in jobs_cache:
+                run_jobs, jobs_total = fetch_run_jobs(
+                    pr_repo,
+                    ci_run["run_id"],
+                    ci_run["run_attempt"],
+                    actual_runner,
+                    actual_sleeper,
+                    actual_time,
+                )
+                jobs_cache[cache_key] = (run_jobs, jobs_total)
+                jobs_calls += 1
+            run_jobs, jobs_total = jobs_cache[cache_key]
+            ci_run["jobs"] = run_jobs
+            if jobs_total is not None:
+                ci_run["jobs_total_count"] = jobs_total
+
         prs.append({
             "id": output_pr_id,
             "title": title,
@@ -727,4 +848,5 @@ def fetch_snapshot(
     except OSError as e:
         raise ToolError("out_unwritable", f"cannot write to {out}: {e}") from e
 
+    sys.stderr.write(f"jobs calls: {jobs_calls}\n")
     return snapshot
