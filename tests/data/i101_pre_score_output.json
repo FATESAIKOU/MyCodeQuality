@@ -1,0 +1,78 @@
+{
+  "clean": false,
+  "config_digest": "sha256:d6b5df677f7fca58575033f8b81d3118148ed813901555efcd3caa77bda8d785",
+  "counters": null,
+  "excluded_prs": [
+    {
+      "pr": "acme/widgets#30",
+      "reason": "no_ticket_ref"
+    }
+  ],
+  "kind": "taskquality-report",
+  "metrics": {
+    "approved_head_stale": 0,
+    "ci_first_green": {
+      "den": 1,
+      "num": 0
+    },
+    "cycle_basis": "first_pr_created",
+    "cycle_seconds": 7200,
+    "first_review_head_stale_prs": 1,
+    "fix_rounds": 1,
+    "nonstandard_verdict_lines": 0,
+    "post_merge_verdicts": 0,
+    "prs_closed_unmerged": 0,
+    "prs_merged": 1,
+    "prs_open": 0,
+    "prs_without_ci": 0,
+    "re_reviews": 1,
+    "review_first_pass": {
+      "den": 1,
+      "num": 0
+    },
+    "rework_prs": 0,
+    "structure_note_verdicts": 0,
+    "unparsed_verdict_lines": 0,
+    "unreviewed_merged_prs": 0
+  },
+  "missing": [
+    {
+      "field": "counters",
+      "reason": "input_missing"
+    },
+    {
+      "field": "usage",
+      "reason": "input_missing"
+    }
+  ],
+  "prs": [
+    {
+      "approved_head_stale": false,
+      "ci_first_green": false,
+      "ci_first_head": "0000000ccccccccccccccccccccccccccccccccc",
+      "ci_runs": 2,
+      "created_at": "2030-01-02T03:00:00Z",
+      "first_review_head_stale": true,
+      "first_review_pass": false,
+      "fix_rounds": 1,
+      "merged_at": "2030-01-02T05:00:00Z",
+      "nonstandard_verdict_lines": 0,
+      "post_merge_verdicts": 0,
+      "pr": "acme/widgets#21",
+      "re_reviews": 1,
+      "rework": false,
+      "rework_source": "derived",
+      "state": "merged",
+      "structure_note_verdicts": 0,
+      "unparsed_verdict_lines": 0,
+      "verdicts": 2,
+      "verdicts_source": "comments"
+    }
+  ],
+  "schema_version": 2,
+  "status": "complete",
+  "ticket": "acme/widgets#11",
+  "tool_version": "0.8.0",
+  "usage": null,
+  "warnings": []
+}

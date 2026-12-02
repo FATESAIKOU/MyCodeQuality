@@ -293,6 +293,7 @@ jobs:
 
 - **`no_prs` 的範圍**：task 的 `index.json` 的 `search_repos` 是 `[呼叫端 repo]`。workflow 輸出中的 `no_prs` 只表示「在 `search_repos` 這些 repo 裡沒有找到」，**不能**當成「這張單沒有 PR」。
 - **跨 repo 的單**：PR 在別的 repo 時，workflow 不會把它算進來。需要時由維護者在本機手動跑 `taskquality fetch --search-repo A --search-repo B`。
+- **`taskquality fetch` 的 jobs 呼叫量是條件式上界（不寫建議票數）**：每個 `(repo, run_id, run_attempt)` 在單次 fetch 內恰好一次 jobs 邏輯呼叫；每票含分頁與重試的 jobs HTTP 執行 ≤ `4 × ΣP_i`（`P_i` 為該 attempt 的頁數，由實際 job 數決定）。`12T`（T 為該票去重後的 `(repo, run_id, run_attempt)` 數）只在「每個 run ≤256 jobs」的規劃假設下成立；呼叫量隨 attempt 數與頁數線性。排程量、手動 dispatch 批次與多 repo 同時段的合計由營運面把關（調 `max-tickets`、錯開排程，必要時先量 `gh api rate_limit`），本工具不保證；`score`／`collect`／`table`／`compare` 對 jobs 是 0 次呼叫。
 - **結果是暫定的，直到 `final`**：`issues: closed` 那次的結果可能還沒包含合併後才貼的審查，或 CI 還沒跑完。排程會在 `backfill-days` 內補算，直到有 `final` 為止。使用方取同一張單**最新的一次** run 的結果。
 - **未關閉的單會被略過**：手動指定的單如果還沒關閉、或 `stateReason` 不是 completed，這張單不會產生 artifact，run 裡會有 `::warning::` 說明。這不是工具錯誤，job 仍然成功；單關閉後，再次手動指定，或由每日補算排到它，才會算。
 - **重跑會覆蓋同名的 artifact**：名稱與內容對同一個輸入是確定的，所以 Re-run all jobs 會上傳同名的 artifact。上傳步驟設了 `overwrite: true`，舊的同名 artifact 會先被刪掉再上傳（新的 artifact ID，名稱與內容不變）。這點已在真的 GitHub Actions 上驗證：對同一個 run 按 Re-run all jobs 不會因同名而失敗，同一個 run 內只剩一份（不同 run 的同名 artifact 各留一份，見 §9）。

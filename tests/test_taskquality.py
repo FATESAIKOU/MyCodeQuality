@@ -10,6 +10,10 @@ from pathlib import Path
 
 import pytest
 
+from taskquality.conventions import DEFAULT_CONFIG
+from taskquality.formats import render_json
+from taskquality.score import score_ticket
+
 # Golden snapshot (§3.1)
 GOLDEN_SNAPSHOT = {
     "kind": "taskquality-snapshot",
@@ -118,7 +122,10 @@ EXPECTED_GOLDEN_REPORT = {
     "kind": "taskquality-report",
     "metrics": {
         "approved_head_stale": 0,
+        "ci_billable_minutes": None,
         "ci_first_green": {"den": 1, "num": 0},
+        "ci_jobs_incomplete": None,
+        "ci_runner_seconds": None,
         "cycle_basis": "input_started_at",
         "cycle_seconds": 10800,
         "first_review_head_stale_prs": 1,
@@ -137,6 +144,9 @@ EXPECTED_GOLDEN_REPORT = {
         "unreviewed_merged_prs": 0,
     },
     "missing": [
+        {"field": "metrics.ci_billable_minutes", "reason": "ci_jobs_missing"},
+        {"field": "metrics.ci_jobs_incomplete", "reason": "ci_jobs_missing"},
+        {"field": "metrics.ci_runner_seconds", "reason": "ci_jobs_missing"},
         {
             "field": "usage.by_model[vendor,model-y].cache_write_tokens",
             "reason": "input_null",
@@ -2781,3 +2791,455 @@ def test_C18_score_keys_match_golden_and_only_version_moved(tmp_path):
     assert set(got) == set(EXPECTED_GOLDEN_REPORT) - {"config_digest"}
     assert set(got["metrics"]) == set(EXPECTED_GOLDEN_REPORT["metrics"])
     assert got == {k: v for k, v in EXPECTED_GOLDEN_REPORT.items() if k != "config_digest"}
+
+
+# --- #101 PR-1: CI runner cost metrics (C-6..C-16, C-23..C-26) ----------------
+
+_CI_HEAD = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+_CI_BASE = datetime.datetime(2030, 1, 2, 4, 41, 0, tzinfo=datetime.timezone.utc)
+_MISSING = object()
+
+
+def _ci_ts(offset_seconds: int, fraction: str | None = None) -> str:
+    moment = _CI_BASE + datetime.timedelta(seconds=offset_seconds)
+    stamp = moment.strftime("%Y-%m-%dT%H:%M:%S")
+    return f"{stamp}.{fraction}Z" if fraction is not None else stamp + "Z"
+
+
+def _cost_job(status="completed", conclusion="success", started=10, completed=70):
+    return {
+        "status": status,
+        "conclusion": conclusion,
+        "started_at": None if started is None else _ci_ts(started),
+        "completed_at": None if completed is None else _ci_ts(completed),
+    }
+
+
+def _cost_run(
+    run_id=9001,
+    attempt=1,
+    event="pull_request",
+    status="completed",
+    conclusion="success",
+    jobs=_MISSING,
+    jobs_total_count=_MISSING,
+    workflow="ci",
+    created_at="2030-01-02T03:01:00Z",
+):
+    run = {
+        "run_id": run_id,
+        "workflow": workflow,
+        "head_sha": _CI_HEAD,
+        "run_attempt": attempt,
+        "created_at": created_at,
+        "status": status,
+        "conclusion": conclusion,
+    }
+    if event is not _MISSING:
+        run["event"] = event
+    if jobs is not _MISSING:
+        run["jobs"] = jobs
+    if jobs_total_count is not _MISSING:
+        run["jobs_total_count"] = jobs_total_count
+    return run
+
+
+def _cost_pr(pr_id="acme/widgets#21", runs=None):
+    return {
+        "id": pr_id,
+        "title": "Closes acme/widgets#11",
+        "body": "",
+        "state": "closed",
+        "draft": False,
+        "created_at": "2030-01-02T03:00:00Z",
+        "merged_at": "2030-01-02T05:00:00Z",
+        "closed_at": "2030-01-02T05:00:00Z",
+        "head_sha": _CI_HEAD,
+        "merge_commit_sha": "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "comments": [],
+        "reviews": [],
+        "ci_runs": runs or [],
+    }
+
+
+def _cost_snapshot(prs):
+    return {
+        "kind": "taskquality-snapshot",
+        "schema_version": 1,
+        "ticket": "acme/widgets#11",
+        "prs": prs,
+    }
+
+
+def _cost(prs, config=None):
+    report = score_ticket(_cost_snapshot(prs), None, config or DEFAULT_CONFIG)
+    m = report["metrics"]
+    return (m["ci_runner_seconds"], m["ci_billable_minutes"], m["ci_jobs_incomplete"]), report
+
+
+def _ci_missing(report):
+    return [(m["field"], m["reason"]) for m in report["missing"] if m["reason"] == "ci_jobs_missing"]
+
+
+def test_i101_cost_basic():
+    """C-6: vector A across two PRs and three runs; other metrics stay identical."""
+    prs = [
+        _cost_pr("acme/widgets#21", [
+            _cost_run(9001, created_at="2030-01-02T03:01:00Z", jobs=[_cost_job(started=0, completed=120)]),
+            _cost_run(9002, created_at="2030-01-02T03:02:00Z", jobs=[_cost_job(started=0, completed=61)]),
+        ]),
+        _cost_pr("acme/widgets#30", [
+            _cost_run(9003, created_at="2030-01-02T03:03:00Z", jobs=[_cost_job(started=0, completed=30)]),
+        ]),
+    ]
+    cost, report = _cost(prs)
+    assert cost == (211, 5, 0)
+    assert _ci_missing(report) == []
+
+    without_jobs = copy.deepcopy(prs)
+    for pr in without_jobs:
+        for run in pr["ci_runs"]:
+            del run["jobs"]
+    _, old_report = _cost(without_jobs)
+    for key, value in old_report["metrics"].items():
+        if key in ("ci_runner_seconds", "ci_billable_minutes", "ci_jobs_incomplete"):
+            continue
+        assert report["metrics"][key] == value, key
+    for key, value in old_report["prs"][0].items():
+        assert report["prs"][0][key] == value, key
+
+
+def test_i101_billable_per_job_ceiling():
+    """C-7: two 30-second jobs bill 2 minutes, not 1."""
+    cost, _ = _cost([_cost_pr(runs=[_cost_run(jobs=[
+        _cost_job(started=0, completed=30),
+        _cost_job(started=40, completed=70),
+    ])])])
+    assert cost == (60, 2, 0)
+
+
+def test_i101_incomplete_jobs_counted():
+    """C-8: queued / missing times / reversed times each add 1; computable jobs still sum."""
+    jobs = [
+        _cost_job(started=0, completed=60),
+        _cost_job(status="queued", conclusion=None, started=None, completed=None),
+        _cost_job(started=None, completed=50),
+        _cost_job(started=10, completed=None),
+        _cost_job(started=70, completed=10),
+    ]
+    cost, report = _cost([_cost_pr(runs=[_cost_run(jobs=jobs)])])
+    assert cost == (60, 1, 4)
+    assert _ci_missing(report) == []
+
+
+def test_i101_zero_and_cancelled_jobs_counted():
+    """C-8: zero-second jobs are computable; cancelled/neutral jobs count when times are complete."""
+    zero, _ = _cost([_cost_pr(runs=[_cost_run(jobs=[_cost_job(started=10, completed=10)])])])
+    assert zero == (0, 0, 0)
+
+    other, _ = _cost([_cost_pr(runs=[_cost_run(jobs=[
+        _cost_job(conclusion="cancelled", started=0, completed=45),
+        _cost_job(conclusion="neutral", started=50, completed=125),
+    ])])])
+    # 45s and 75s sum to 120 seconds; per-job ceiling (§3.2) bills 1 + 2 = 3 minutes.
+    assert other == (120, 3, 0)
+
+
+def test_i101_fractional_seconds_truncated():
+    """C-8: fractions are truncated before subtracting, not rounded."""
+    cost, _ = _cost([_cost_pr(runs=[_cost_run(jobs=[
+        {"status": "completed", "conclusion": "success",
+         "started_at": _ci_ts(10, "999"), "completed_at": _ci_ts(11, "001")},
+        {"status": "completed", "conclusion": "success",
+         "started_at": _ci_ts(10, "900"), "completed_at": _ci_ts(10, "100")},
+    ])])])
+    assert cost == (1, 1, 0)
+
+
+def test_i101_skipped_job_is_zero_not_incomplete():
+    """C-9: skipped jobs are 0 even with complete times, and never add to incomplete."""
+    cost, _ = _cost([_cost_pr(runs=[_cost_run(jobs=[
+        _cost_job(conclusion="skipped", started=0, completed=90),
+        _cost_job(conclusion="skipped", started=None, completed=None),
+        _cost_job(started=0, completed=10),
+    ])])])
+    assert cost == (10, 1, 0)
+
+
+def test_i101_no_ci_is_zero():
+    """C-10: no CI runs (or no PRs) is 0/0/0 with no ci_jobs_missing."""
+    cost, report = _cost([_cost_pr(runs=[])])
+    assert cost == (0, 0, 0)
+    assert _ci_missing(report) == []
+
+    cost, report = _cost([])
+    assert cost == (0, 0, 0)
+    assert _ci_missing(report) == []
+
+
+def test_i101_old_snapshot_null_and_missing():
+    """C-11: a PR run without jobs makes all three values null plus three ci_jobs_missing."""
+    cost, report = _cost([_cost_pr(runs=[_cost_run()])])
+    assert cost == (None, None, None)
+    assert _ci_missing(report) == [
+        ("metrics.ci_billable_minutes", "ci_jobs_missing"),
+        ("metrics.ci_jobs_incomplete", "ci_jobs_missing"),
+        ("metrics.ci_runner_seconds", "ci_jobs_missing"),
+    ]
+
+
+def test_i101_mixed_snapshot_is_unknown():
+    """C-12: mixing one run with jobs and one without is unknown, never a partial sum."""
+    cost, report = _cost([
+        _cost_pr("acme/widgets#21", [_cost_run(9001, jobs=[_cost_job(started=0, completed=100)])]),
+        _cost_pr("acme/widgets#30", [_cost_run(9002)]),
+    ])
+    assert cost == (None, None, None)
+    assert len(_ci_missing(report)) == 3
+
+    # Contrast: a known non-PR run without jobs is excluded, not "mixed".
+    cost, report = _cost([
+        _cost_pr("acme/widgets#21", [_cost_run(9001, jobs=[_cost_job(started=0, completed=100)])]),
+        _cost_pr("acme/widgets#30", [_cost_run(9002, event="push")]),
+    ])
+    assert cost == (100, 2, 0)
+    assert _ci_missing(report) == []
+
+
+def test_i101_same_run_in_two_prs_counted_once():
+    """C-13: identical copies of one (repo, run, attempt) count once, order-independent."""
+    jobs = [_cost_job(started=0, completed=100)]
+    cost, report = _cost([
+        _cost_pr("acme/widgets#21", [_cost_run(9001, jobs=jobs)]),
+        _cost_pr("acme/widgets#30", [_cost_run(9001, jobs=list(reversed(jobs)))]),
+    ])
+    assert cost == (100, 2, 0)
+    assert _ci_missing(report) == []
+
+
+def test_i101_same_run_id_across_repos_counted_twice():
+    """C-13: the same run_id in another repo is a different run, not a duplicate."""
+    cost, _ = _cost([
+        _cost_pr("acme/widgets#21", [_cost_run(9001, jobs=[_cost_job(started=0, completed=100)])]),
+        _cost_pr("acme/gadgets#22", [_cost_run(9001, jobs=[_cost_job(started=0, completed=100)])]),
+    ])
+    assert cost == (200, 4, 0)
+
+
+def test_i101_non_pr_event_excluded():
+    """C-14: a known non-PR event is excluded from cost and from incomplete."""
+    cost, report = _cost([_cost_pr(runs=[
+        _cost_run(9001, event="push", jobs=[_cost_job(started=0, completed=100)]),
+        _cost_run(9002, jobs=[_cost_job(started=0, completed=10)]),
+    ])])
+    assert cost == (10, 1, 0)
+    assert _ci_missing(report) == []
+
+
+def test_i101_cost_ignores_ci_workflows_filter():
+    """C-15: cost counts every workflow/attempt; ci_first_green still uses ci_workflows and attempt 1."""
+    config = copy.deepcopy(DEFAULT_CONFIG)
+    config["ci_workflows"] = ["ci"]
+    runs = [
+        _cost_run(9001, workflow="docs", attempt=2, status="completed", conclusion="success",
+                  created_at="2030-01-02T03:02:00Z", jobs=[_cost_job(started=0, completed=20)]),
+        _cost_run(9002, workflow="ci", attempt=1, status="completed", conclusion="success",
+                  created_at="2030-01-02T03:01:00Z", jobs=[_cost_job(started=0, completed=10)]),
+    ]
+    cost, report = _cost([_cost_pr(runs=runs)], config=config)
+    assert cost == (30, 2, 0)
+
+    _, report_without_docs = _cost([_cost_pr(runs=[runs[1]])], config=config)
+    assert report["metrics"]["ci_first_green"] == report_without_docs["metrics"]["ci_first_green"]
+
+
+def test_i101_report_shape_and_old_values():
+    """C-16: only the three metrics keys are added; old values are unchanged with or without jobs."""
+    prs = [_cost_pr(runs=[_cost_run(jobs=[_cost_job(started=0, completed=120)])])]
+    cost, report = _cost(prs)
+    assert cost == (120, 2, 0)
+
+    assert set(report) == {
+        "clean", "config_digest", "counters", "excluded_prs", "kind", "metrics",
+        "missing", "prs", "schema_version", "status", "ticket", "tool_version",
+        "usage", "warnings",
+    }
+    assert set(report["prs"][0]) == {
+        "approved_head_stale", "ci_first_green", "ci_first_head", "ci_runs", "created_at",
+        "first_review_head_stale", "first_review_pass", "fix_rounds", "merged_at",
+        "nonstandard_verdict_lines", "post_merge_verdicts", "pr", "re_reviews", "rework",
+        "rework_source", "state", "structure_note_verdicts", "unparsed_verdict_lines",
+        "verdicts", "verdicts_source",
+    }
+    assert report["schema_version"] == 2
+    assert set(report["metrics"]) == {
+        "approved_head_stale", "ci_billable_minutes", "ci_first_green", "ci_jobs_incomplete",
+        "ci_runner_seconds", "cycle_basis", "cycle_seconds", "first_review_head_stale_prs",
+        "fix_rounds", "nonstandard_verdict_lines", "post_merge_verdicts", "prs_closed_unmerged",
+        "prs_merged", "prs_open", "prs_without_ci", "re_reviews", "review_first_pass",
+        "rework_prs", "structure_note_verdicts", "unparsed_verdict_lines",
+        "unreviewed_merged_prs",
+    }
+
+    without_jobs = copy.deepcopy(prs)
+    del without_jobs[0]["ci_runs"][0]["jobs"]
+    _, old_report = _cost(without_jobs)
+    for key in old_report["metrics"]:
+        if key in ("ci_runner_seconds", "ci_billable_minutes", "ci_jobs_incomplete"):
+            continue
+        assert report["metrics"][key] == old_report["metrics"][key], key
+    assert report["prs"] == old_report["prs"]
+    # The same snapshot without job data gains exactly the three ci_jobs_missing entries.
+    assert len(old_report["missing"]) == len(report["missing"]) + 3
+    assert len(_ci_missing(old_report)) == 3 and _ci_missing(report) == []
+    assert report["missing"] == sorted(report["missing"], key=lambda m: (m["field"], m["reason"]))
+
+
+def test_i101_report_key_order():
+    """C-16: serialized key order places the new metrics and missing entries as designed (§4.0)."""
+    _, report = _cost([_cost_pr(runs=[_cost_run()])])
+    text = render_json(report)
+
+    assert text.index('"approved_head_stale"') < text.index('"ci_billable_minutes"')
+    assert text.index('"ci_billable_minutes"') < text.index('"ci_first_green"')
+    assert text.index('"ci_first_green"') < text.index('"ci_jobs_incomplete"')
+    assert text.index('"ci_jobs_incomplete"') < text.index('"ci_runner_seconds"')
+    assert text.index('"ci_runner_seconds"') < text.index('"cycle_basis"')
+
+    fields = [m["field"] for m in report["missing"]]
+    ci_fields = [f for f in fields if f.startswith("metrics.ci_")]
+    assert ci_fields == [
+        "metrics.ci_billable_minutes",
+        "metrics.ci_jobs_incomplete",
+        "metrics.ci_runner_seconds",
+    ]
+
+
+def test_i101_incomplete_run_counts_one():
+    """C-23: unfinished runs and empty jobs follow the run-level rule."""
+    cases = [
+        # (run kwargs, jobs, expected)
+        (dict(status="queued", conclusion=None), [], (0, 0, 1)),
+        (dict(status="in_progress", conclusion=None),
+         [_cost_job(started=0, completed=30), _cost_job(status="queued", conclusion=None,
+                                                        started=None, completed=None)],
+         (30, 1, 2)),
+        (dict(status="queued", conclusion=None), [_cost_job(started=0, completed=20)], (20, 1, 1)),
+        (dict(status="in_progress", conclusion=None), [], (0, 0, 1)),
+        (dict(status="completed", conclusion="success"), [], (0, 0, 0)),
+        (dict(status="completed", conclusion="success"), [_cost_job(started=0, completed=30)], (30, 1, 0)),
+    ]
+    for run_kwargs, jobs, expected in cases:
+        cost, _ = _cost([_cost_pr(runs=[_cost_run(jobs=jobs, **run_kwargs)])])
+        assert cost == expected, (run_kwargs, cost)
+
+
+def test_i101_total_count_mismatch_counts_difference():
+    """C-23: jobs_total_count > len(jobs) adds the difference, at least 1, never double-counted."""
+    jobs = [_cost_job(started=0, completed=60), _cost_job(started=70, completed=100)]
+
+    cost, _ = _cost([_cost_pr(runs=[_cost_run(jobs=jobs, jobs_total_count=3)])])
+    assert cost == (90, 2, 1)
+
+    cost, _ = _cost([_cost_pr(runs=[_cost_run(jobs=jobs, jobs_total_count=5)])])
+    assert cost == (90, 2, 3)
+
+    cost, _ = _cost([_cost_pr(runs=[_cost_run(jobs=[], jobs_total_count=_MISSING)])])
+    assert cost == (0, 0, 0)
+
+    cost, _ = _cost([_cost_pr(runs=[_cost_run(jobs=jobs, jobs_total_count=2)])])
+    assert cost == (90, 2, 0)
+
+    # status != completed and total_count both trigger: take the maximum, not the sum.
+    cost, _ = _cost([_cost_pr(runs=[_cost_run(
+        status="in_progress", conclusion=None, jobs=jobs, jobs_total_count=5)])])
+    assert cost == (90, 2, 3)
+
+
+def test_i101_duplicate_run_conflict_is_unknown():
+    """C-24: disagreeing copies of one run are unknown; none of them is picked."""
+    def dup(second):
+        return [
+            _cost_pr("acme/widgets#21", [_cost_run(9001, jobs=[_cost_job(started=0, completed=100)])]),
+            _cost_pr("acme/widgets#30", [second]),
+        ]
+
+    cases = [
+        _cost_run(9001, jobs=[_cost_job(started=0, completed=200)]),
+        _cost_run(9001, jobs=[]),
+        _cost_run(9001),
+        _cost_run(9001, status="in_progress", conclusion=None,
+                  jobs=[_cost_job(started=0, completed=100)]),
+    ]
+    for second in cases:
+        cost, report = _cost(dup(second))
+        assert cost == (None, None, None), second
+        assert len(_ci_missing(report)) == 3
+
+
+def test_i101_same_run_id_across_repos_not_conflict():
+    """C-24: different repos with the same run_id are independent, even with different jobs."""
+    cost, report = _cost([
+        _cost_pr("acme/widgets#21", [_cost_run(9001, jobs=[_cost_job(started=0, completed=100)])]),
+        _cost_pr("acme/gadgets#22", [_cost_run(9001, jobs=[_cost_job(started=0, completed=200)])]),
+    ])
+    assert cost == (300, 6, 0)
+    assert _ci_missing(report) == []
+
+
+@pytest.mark.parametrize("event", [_MISSING, None, "", 42])
+def test_i101_unknown_event_is_incomplete(event):
+    """C-25: unknown events fail closed; missing jobs win over the event decision."""
+    kwargs = {"event": event}
+
+    cost, report = _cost([_cost_pr(runs=[_cost_run(**kwargs)])])
+    assert cost == (None, None, None)
+    assert len(_ci_missing(report)) == 3
+
+    cost, _ = _cost([_cost_pr(runs=[_cost_run(jobs=[], **kwargs)])])
+    assert cost == (0, 0, 1)
+
+    cost, _ = _cost([_cost_pr(runs=[_cost_run(jobs=[_cost_job(started=0, completed=100)], **kwargs)])])
+    assert cost == (0, 0, 1)
+
+
+def test_i101_event_jobs_priority_matrix():
+    """C-25: unknown-event runs only add 1; known non-PR runs are excluded even without jobs."""
+    cost, _ = _cost([_cost_pr(runs=[
+        _cost_run(9001, jobs=[_cost_job(started=0, completed=10)]),
+        _cost_run(9002, event=None, jobs=[_cost_job(started=0, completed=100)]),
+    ])])
+    assert cost == (10, 1, 1)
+
+    cost, report = _cost([_cost_pr(runs=[
+        _cost_run(9001, event="push", jobs=[_cost_job(started=0, completed=100)]),
+    ])])
+    assert cost == (0, 0, 0)
+    assert _ci_missing(report) == []
+
+    cost, _ = _cost([_cost_pr(runs=[_cost_run(
+        event=_MISSING, status="in_progress", conclusion=None,
+        jobs=[_cost_job(started=0, completed=30)])])])
+    assert cost == (0, 0, 1)
+
+    cost, report = _cost([_cost_pr(runs=[_cost_run(event="push")])])
+    assert cost == (0, 0, 0)
+    assert _ci_missing(report) == []
+
+
+def test_i101_old_score_output_bytes_unchanged():
+    """C-26: on the base-commit input, removing the additive keys reproduces the old tool bytes."""
+    data_dir = Path(__file__).resolve().parent / "data"
+    snapshot = json.loads((data_dir / "i101_pre_score_input.json").read_text(encoding="utf-8"))
+    expected = (data_dir / "i101_pre_score_output.json").read_bytes()
+
+    report = score_ticket(snapshot, None, DEFAULT_CONFIG)
+    for key in ("ci_runner_seconds", "ci_billable_minutes", "ci_jobs_incomplete"):
+        del report["metrics"][key]
+    report["missing"] = [m for m in report["missing"] if m["reason"] != "ci_jobs_missing"]
+
+    assert render_json(report).encode("utf-8") == expected
+
+    # The human summary's "missing fields" count is the old value + 3.
+    new_report = score_ticket(snapshot, None, DEFAULT_CONFIG)
+    assert len(new_report["missing"]) == len(report["missing"]) + 3

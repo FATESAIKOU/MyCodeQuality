@@ -41,8 +41,13 @@
         {"id": 601, "submitted_at": "2030-01-02T04:55:00Z", "state": "APPROVED", "commit_id": "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
       ],
       "ci_runs": [
-        {"run_id": 9001, "workflow": "ci", "event": "pull_request", "head_sha": "0000000ccccccccccccccccccccccccccccccccc", "run_attempt": 1, "created_at": "2030-01-02T03:01:00Z", "status": "completed", "conclusion": "failure"},
-        {"run_id": 9002, "workflow": "ci", "event": "pull_request", "head_sha": "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "run_attempt": 1, "created_at": "2030-01-02T04:41:00Z", "status": "completed", "conclusion": "success"}
+        {"run_id": 9001, "workflow": "ci", "event": "pull_request", "head_sha": "0000000ccccccccccccccccccccccccccccccccc", "run_attempt": 1, "created_at": "2030-01-02T03:01:00Z", "status": "completed", "conclusion": "failure", "jobs": []},
+        {"run_id": 9002, "workflow": "ci", "event": "pull_request", "head_sha": "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "run_attempt": 1, "created_at": "2030-01-02T04:41:00Z", "status": "completed", "conclusion": "success", "jobs_total_count": 3,
+         "jobs": [
+           {"status": "completed", "conclusion": "success", "started_at": "2030-01-02T04:41:10Z", "completed_at": "2030-01-02T04:43:10Z"},
+           {"status": "completed", "conclusion": "failure", "started_at": "2030-01-02T04:41:15Z", "completed_at": "2030-01-02T04:42:16Z"},
+           {"status": "completed", "conclusion": "success", "started_at": "2030-01-02T04:41:20Z", "completed_at": "2030-01-02T04:41:50Z"}
+         ]}
       ]
     }
   ]
@@ -65,7 +70,10 @@
   - `head_sha`: 40 碼十六進位字串。
   - `comments`: 留言清單，只存第一行 `first_line`。
   - `reviews`: GitHub 正式 Review 清單。`state` 包含 `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED`。
-  - `ci_runs`: Actions 執行記錄，包含 `run_id`, `workflow`, `head_sha`, `run_attempt`, `status`, `conclusion`。
+  - `ci_runs`: Actions 執行記錄，包含 `run_id`, `workflow`, `head_sha`, `run_attempt`, `status`, `conclusion`。新 `fetch` 另寫選填的 `jobs` 與 `jobs_total_count`：
+    - `jobs`（選填；舊快照沒有）：該 attempt 的 job 清單。每個 job **只有** `status`、`conclusion`、`started_at`、`completed_at` 四個鍵；不存 job `id`、名稱、runner、labels 或 steps。`status` 是非空字串；`conclusion` 可為 `null`；兩個時間可為 `null`，格式為 ISO 8601 UTC（允許小數秒，`score` 計算時截到整秒，快照存原樣）。job 以 id 升冪排序後再拿掉 id，所以快照位元組與 API 回傳順序無關。沒有 job 時是 `[]`。
+    - `jobs_total_count`（選填）：jobs 分頁各頁 `total_count` 的最大值（非負整數）。它只當完整性交叉檢查，不是成本的一部分；所有頁都沒有可用值時不寫這個鍵。
+    - 兩個鍵都**可缺**；`schema_version` 仍為 `1`。舊工具忽略未知鍵，新工具把缺 `jobs` 視為「沒有可信的 job 資料」（見 §4 成本指標）。
 
 ---
 
@@ -183,10 +191,13 @@
   "kind": "taskquality-report",
   "metrics": {
     "approved_head_stale": 0,
+    "ci_billable_minutes": 5,
     "ci_first_green": {
       "den": 1,
       "num": 0
     },
+    "ci_jobs_incomplete": 0,
+    "ci_runner_seconds": 211,
     "cycle_basis": "input_started_at",
     "cycle_seconds": 10800,
     "first_review_head_stale_prs": 1,
@@ -281,6 +292,23 @@
 }
 ```
 
+### 每票 CI runner 成本（`ci_runner_seconds`、`ci_billable_minutes`、`ci_jobs_incomplete`）
+報告的 `metrics` 多這三個鍵（舊報告沒有；這是加鍵，`schema_version` 仍為 2）。它們只描述「該票的 PR 花了多少 CI runner 時間」，**不影響 `clean`、`prs_without_ci`、`ci_first_green` 或任何既有指標**，人類可讀摘要也不加新行（要看新指標用 `--json` 或週表）。
+
+- **範圍**：該票所有 PR（`prs[]` 的來源）中，`event == "pull_request"` 的 run，**所有 attempt**、**所有 workflow**、**所有 job**。`config` 的 `ci_workflows` 只屬於 `ci_first_green`，不是成本口徑。open／closed／merged PR 都算；只算快照內的 PR（`--search-repo` 範圍外的 PR 不在快照，不會被算到）。
+- **去重身份**：`(repo.lower(), run_id, run_attempt)`。同一張票裡同一個身份只算一次，跨 PR 共用；同一 `run_id` 在不同 repo 是不同 run，各自算。副本內容（四鍵 job 清單多重集合、`status`、`event`）必須一致；任一副本缺 `jobs`、或副本之間不一致（例如 `status`／`event` 不同、一份空一份有 job）→ 無法判斷，三欄皆 `null` 並記三筆 `ci_jobs_missing`，不挑其中一筆。
+- **公式**：`ci_runner_seconds` 是每個可算 job 的 `completed_at − started_at` 整數秒加總；`ci_billable_minutes` 是**每個 job 先進位到分鐘再加總**（`(秒數 + 59) // 60`，不是把總秒數進位；兩個 30 秒 job 是 2 分鐘）。小數秒先**截到整秒**（丟掉小數、不四捨五入）再比較與相減。零秒（同一秒）可算，是 0。
+- **可算的 job**：`conclusion != "skipped"`、`status == "completed"`、兩個時間都不是 `null`、且截成整秒後結束不早於開始。`cancelled`／`neutral` 等只要時間完整就照算。**`skipped` 一律以 0 計**（即使 API 給了時間；這是 MCC 的假設，不是 GitHub 帳單），且不算 incomplete。
+- **不可算的 job**（`queued`／未完成／缺時間／時間反轉）：不進秒數與分鐘，`ci_jobs_incomplete` 各加 1；**不會讓整欄變 `null`**，可算的部分照算。這是下界加計數。
+- **run 層的 1（對 MCC「欄名＝job 數」的延伸）**：每個去重後的 run 再依下列規則最多貢獻一筆（取最大值，不重複相加）：
+  - `event` 未知（缺、`null`、空字串或非字串）→ 整個 run 的 job 不計，`ci_jobs_incomplete` 加 1（優先於其他加計）。已知非 PR（例如 `push`）→ 整個 run 排除，不加 1。
+  - `event == "pull_request"` 且 `status != "completed"` → 至少 1（API 之後可能長出新 job）。
+  - `event == "pull_request"` 且有 `jobs_total_count` 且大於 `len(jobs)` → 至少 1，取 `max(1, jobs_total_count - len(jobs))`（回應自相矛盾或分頁沒收齊）。兩者同時成立取最大值，不是相加。
+- **`completed` 且 `jobs: []` 的 0 是明寫的假設，不是證明**：run metadata 與 jobs 是兩個先後請求，可能因競態或 API 不一致而拿到空陣列。沒有 `total_count` 可交叉檢查時，設計選擇把空陣列當「真的沒有 job」（否則所有正常無 job 的 run 都會被誤報為未知）；若 `jobs_total_count > len(jobs)`，改用上面的差額。`total_count < len(jobs)` 不觸發加計。
+- **缺值**：只有「舊快照／混合／同 run 衝突」才讓三欄 `null` 並記三筆 `metrics.ci_*` 的 `ci_jobs_missing`。完全沒有 PR run（含沒有 PR）是 `0／0／0`，不是 `null`。`ci_jobs_incomplete` 的 0 只代表這批納入的 run 都 completed、job 都算得出來，不代表工單已結束或 CI 已綠。
+- **這是估計，不是 GitHub 帳單**：不乘 runner 倍率、不含 queue 時間與 storage／artifact 費用。
+- **與 `ci_first_green` 的差別**：`ci_first_green` 仍只看 `run_attempt == 1`、套 `ci_workflows`、只比第一個 head 上的 run；新指標是該票所有 PR run 的成本，兩者可以同時存在（attempt 2 的 workflow 會增加成本，但不改變 `ci_first_green`）。`ci_runs` 的 PR 層計數也不變。
+
 ### 提示（`warnings`）
 `warnings` 是只加不改的提示：不影響任何指標、`clean`、`missing` 或 `config_digest`，人看的摘要（不帶 `--json`）會以 `warning: <代碼>` 一行一個印出。字串依字典序排序、去重；沒有觸發時是 `[]`。目前有三種：
 
@@ -337,6 +365,7 @@
 - `unrecognized_verdict`: 審查結論字不可用：留言的結論字不在 `pass_verdicts`／`fail_verdicts`（白名單失敗，內建文法）。合併前有這種行的 PR，其審查各項（`review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale`）與 ticket 的 `review_first_pass`、`fix_rounds`、`approved_head_stale`、`first_review_head_stale_prs`、`clean` 為 `null`，理由都是這個代碼。`--input` 覆寫的 `other` 不走守衛：只讓 `first_review_pass`、`fix_rounds`、`approved_head_stale`、`clean` 為 `null`（同樣理由），`first_review_head_stale` 與 `first_review_head_stale_prs` 照舊計算。
 - `no_ci_runs`: PR 無符合條件的 attempt 1 CI 記錄。
 - `ci_incomplete`: 首個 head 上的 CI 尚未全部完成。
+- `ci_jobs_missing`: 沒有可信的 job 時間資料（舊快照、有 run 缺 `jobs` 的混合快照、或同一 `(repo, run_id, run_attempt)` 的副本互相衝突），因此 `ci_runner_seconds`、`ci_billable_minutes`、`ci_jobs_incomplete` 三欄皆為 `null`。有數字的下界（未完成 job／run）不是缺值，不會記這個代碼。
 - `pr_open`: 仍有 PR 處於開啟狀態，工單尚未結束。
 - `no_merged_pr`: 工單無已合併之 PR。
 - `bad_interval`: 結束時刻早於起始時刻。
@@ -412,6 +441,11 @@
    - REST API：`GET /repos/{owner}/{repo}/actions/runs?event=pull_request&branch={head_ref}`（以 `--paginate` 分頁）。過濾條件為：`pull_requests[].number == number` 或 run 的 `head_sha` 屬於 PR 的 commit SHA（此機制使 fork PR 亦能正確對應 CI run）。
 7. **重跑 Attempt 補齊**：
    - REST API：若 workflow run 之 `run_attempt > 1`，呼叫 `GET /repos/{owner}/{repo}/actions/runs/{id}/attempts/{k}`（$k = 1 \dots \text{run\_attempt}-1$）補齊先前的 attempt 記錄。
+8. **Job 時間（Jobs）**：
+   - REST API：`GET /repos/{owner}/{repo}/actions/runs/{id}/attempts/{k}/jobs?per_page=100`（以 `gh api --paginate` 分頁）。對該 PR 已展開的每一筆 `ci_run`（含以 attempt metadata 補齊的 attempt 1..n）各抓一次；每筆以自己的 `(repo.lower(), run_id, run_attempt)` 查 fetch 層的共用表，**單次 fetch 內同一個 attempt 只做一次邏輯呼叫**（跨 PR 共用；分頁與重試另計，不重複計次）。快照只留 `status`、`conclusion`、`started_at`、`completed_at` 四欄。
+   - 每頁必須是物件且 `jobs` 是陣列；`total_count` 若存在必須是非負整數。各頁 `total_count` 取最大值寫入 `jobs_total_count`；所有頁都沒有可用值時不寫。同一個 job `id` 出現兩次、頁形狀不對、`gh` 非 0 或 JSON 壞 → `incomplete_pagination`（訊息含 `run_id`、`attempt`；`gh api --paginate` 對整次巡覽只有單一結束狀態，不承諾頁碼）。單一 job 缺 `id`、`status` 或型別錯 → `gh_failed`。
+   - 任何 jobs 失敗都**整張快照不寫**（原子寫入），不跳過壞的 job 存部分資料；成本是加總，寧可下次重抓，也不要產出低估的成本。
+   - fetch 成功結束時在 stderr 印一行固定前綴的 `jobs calls: N`（N＝本次 fetch 的 jobs 邏輯呼叫數，cache miss 才算；分頁與重試不重複計）。這一行不寫入快照、不改 stdout。
 
 ### 分頁與限流處理
 - **分頁**：REST 請求使用 `gh api --paginate`，GraphQL 迴圈檢查 `pageInfo.hasNextPage` 與 `endCursor`。任何 REST 分頁呼叫或 GraphQL 分頁中途回傳非 0 狀態碼，一律視為工具錯誤（`incomplete_pagination`），不寫出快照（僅單頁端點失敗使用 `gh_failed`）。

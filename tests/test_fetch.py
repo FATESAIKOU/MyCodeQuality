@@ -3,6 +3,7 @@
 import copy
 import json
 from pathlib import Path
+import re
 import pytest
 
 from taskquality.cli import main
@@ -162,6 +163,9 @@ def make_golden_runner(
         cmd_str = " ".join(argv)
         call_counts[cmd_str] = call_counts.get(cmd_str, 0) + 1
 
+        if re.search(r"/actions/runs/\d+/attempts/\d+/jobs", cmd_str):
+            return json.dumps({"total_count": 0, "jobs": []}), "", 0
+
         if "graphql" in argv:
             return json.dumps(graphql_resp), "", 0
 
@@ -277,6 +281,8 @@ def test_c_f1_snapshot_format_and_determinism(tmp_path: Path):
         "created_at": "2030-01-02T03:01:00Z",
         "status": "completed",
         "conclusion": "failure",
+        "jobs": [],
+        "jobs_total_count": 0,
     }
     assert pr21["ci_runs"][1] == {
         "run_id": 9002,
@@ -287,6 +293,8 @@ def test_c_f1_snapshot_format_and_determinism(tmp_path: Path):
         "created_at": "2030-01-02T04:41:00Z",
         "status": "completed",
         "conclusion": "success",
+        "jobs": [],
+        "jobs_total_count": 0,
     }
 
     # PR #30
@@ -700,6 +708,8 @@ def test_item2_run_attempt_supplement_and_ci_runs_sorting(tmp_path: Path):
 
     def multi_attempt_runner(argv: list[str]) -> tuple[str, str, int]:
         cmd_str = " ".join(argv)
+        if re.search(r"/actions/runs/\d+/attempts/\d+/jobs", cmd_str):
+            return json.dumps({"total_count": 0, "jobs": []}), "", 0
         if "/repos/acme/widgets/actions/runs/9001/attempts/" in cmd_str:
             attempt_endpoint_calls.append(cmd_str)
             # Return attempt 1 for run 9001
@@ -1378,3 +1388,506 @@ def test_invalid_run_attempt_raises_gh_failed(tmp_path: Path):
 
 
 
+
+# --- #101 PR-1: job snapshots (C-1..C-5, C-28) -------------------------------
+
+HEAD_SHA = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+
+def _fake_job(
+    job_id: int,
+    status: str = "completed",
+    conclusion="success",
+    started_at="2030-01-02T04:41:10Z",
+    completed_at="2030-01-02T04:43:10Z",
+) -> dict:
+    """A GitHub-like job object carrying fields that must not reach the snapshot."""
+    return {
+        "id": job_id,
+        "name": f"job-{job_id}",
+        "status": status,
+        "conclusion": conclusion,
+        "started_at": started_at,
+        "completed_at": completed_at,
+        "runner_id": 9,
+        "runner_name": "runner-x",
+        "runner_group_name": "default",
+        "labels": ["ubuntu-latest"],
+        "steps": [{"name": "run", "status": "completed"}],
+        "html_url": "https://example.invalid/job",
+    }
+
+
+def _fake_run(
+    run_id: int,
+    pr_num: int,
+    attempt: int = 1,
+    *,
+    name: str = "ci",
+    event: str = "pull_request",
+    status: str = "completed",
+    conclusion="success",
+    created_at: str = "2030-01-02T03:01:00Z",
+) -> dict:
+    return {
+        "id": run_id,
+        "name": name,
+        "event": event,
+        "head_sha": HEAD_SHA,
+        "run_attempt": attempt,
+        "created_at": created_at,
+        "status": status,
+        "conclusion": conclusion,
+        "pull_requests": [{"number": pr_num}],
+    }
+
+
+def make_snapshot_runner(prs, jobs_pages=None, attempt_meta=None, calls=None):
+    """Minimal fake GitHub API runner for #101 fetch tests.
+
+    prs: list of {"id": "owner/repo#num", "runs": [...], "head_ref": optional str}
+    jobs_pages: {(repo, run_id, attempt): pages}; pages is a list of page dicts,
+                a raw string, or (raw_string, exit_code).
+    attempt_meta: {(repo, run_id, attempt): metadata dict}
+    calls: optional dict counting each argv string (jobs pagination counts once).
+    """
+    jobs_pages = jobs_pages or {}
+    attempt_meta = attempt_meta or {}
+    calls = {} if calls is None else calls
+    by_ref = {}
+    for pr in prs:
+        repo, num = pr["id"].split("#")
+        by_ref[pr.get("head_ref") or f"pr-{num}"] = pr
+
+    def runner(argv: list[str]) -> tuple[str, str, int]:
+        cmd = " ".join(argv)
+        calls[cmd] = calls.get(cmd, 0) + 1
+
+        if "graphql" in argv:
+            nodes = []
+            for pr in prs:
+                repo, num = pr["id"].split("#")
+                nodes.append({
+                    "__typename": "ConnectedEvent",
+                    "subject": {
+                        "__typename": "PullRequest",
+                        "number": int(num),
+                        "repository": {"nameWithOwner": repo},
+                    },
+                })
+            return json.dumps({
+                "data": {"repository": {"issue": {"timelineItems": {
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    "nodes": nodes,
+                }}}}
+            }), "", 0
+
+        m = re.search(r"/repos/([^/]+/[^/]+)/actions/runs/(\d+)/attempts/(\d+)/jobs", cmd)
+        if m:
+            key = (m.group(1), int(m.group(2)), int(m.group(3)))
+            pages = jobs_pages[key]
+            if isinstance(pages, tuple):
+                return pages[0], "", pages[1]
+            if isinstance(pages, str):
+                return pages, "", 0
+            return "\n".join(json.dumps(page) for page in pages), "", 0
+
+        m = re.search(r"/repos/([^/]+/[^/]+)/actions/runs/(\d+)/attempts/(\d+)$", cmd)
+        if m:
+            key = (m.group(1), int(m.group(2)), int(m.group(3)))
+            return json.dumps(attempt_meta[key]), "", 0
+
+        m = re.search(r"/repos/([^/]+/[^/]+)/actions/runs\?", cmd)
+        if m:
+            branch = re.search(r"[?&]branch=([^&]+)", cmd)
+            pr = by_ref[branch.group(1)]
+            return json.dumps({"workflow_runs": pr.get("runs", [])}), "", 0
+
+        m = re.search(r"/repos/([^/]+/[^/]+)/pulls/(\d+)$", cmd)
+        if m and "--paginate" not in argv:
+            repo, num = m.group(1), int(m.group(2))
+            ref = f"pr-{num}"
+            for candidate_ref, pr in by_ref.items():
+                if pr["id"] == f"{repo}#{num}":
+                    ref = candidate_ref
+                    break
+            return json.dumps({
+                "id": num * 100,
+                "number": num,
+                "title": "Closes #11",
+                "body": "",
+                "state": "closed",
+                "draft": False,
+                "created_at": "2030-01-02T03:00:00Z",
+                "merged_at": "2030-01-02T05:00:00Z",
+                "closed_at": "2030-01-02T05:00:00Z",
+                "head": {"sha": HEAD_SHA, "ref": ref},
+                "merge_commit_sha": "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "base": {"repo": {"full_name": repo}},
+            }), "", 0
+
+        if "/comments" in cmd or "/reviews" in cmd or "/commits" in cmd:
+            return "[]", "", 0
+
+        raise ValueError(f"unhandled mock gh call: {argv}")
+
+    return runner
+
+
+def _jobs_url_calls(calls: dict) -> int:
+    return sum(n for cmd, n in calls.items() if re.search(r"/actions/runs/\d+/attempts/\d+/jobs", cmd))
+
+
+def _attempt_url_calls(calls: dict) -> dict:
+    out = {}
+    for cmd, n in calls.items():
+        m = re.search(r"/actions/runs/(\d+)/attempts/(\d+)$", cmd)
+        if m:
+            out[(int(m.group(1)), int(m.group(2)))] = out.get((int(m.group(1)), int(m.group(2))), 0) + n
+    return out
+
+
+def test_i101_snapshot_jobs_shape(tmp_path: Path):
+    """C-1: snapshot stores the four job keys plus jobs_total_count; extra job keys never appear."""
+    calls = {}
+    prs = [{
+        "id": "acme/widgets#21",
+        "runs": [_fake_run(9101, 21, created_at="2030-01-02T03:01:00Z"),
+                 _fake_run(9102, 21, created_at="2030-01-02T03:02:00Z")],
+    }]
+    jobs_pages = {
+        ("acme/widgets", 9101, 1): [{
+            "total_count": 2,
+            "jobs": [
+                _fake_job(1, started_at="2030-01-02T04:41:10Z", completed_at="2030-01-02T04:43:10Z"),
+                _fake_job(2, conclusion="failure",
+                          started_at="2030-01-02T04:41:15Z", completed_at="2030-01-02T04:42:16Z"),
+            ],
+        }],
+        ("acme/widgets", 9102, 1): [{"jobs": []}],
+    }
+    out_file = tmp_path / "snap_jobs.json"
+    snap = fetch_snapshot(
+        "acme/widgets#11", out_file,
+        runner=make_snapshot_runner(prs, jobs_pages, calls=calls),
+    )
+
+    assert set(snap) == {"kind", "schema_version", "ticket", "ticket_labels", "prs"}
+    assert snap["schema_version"] == 1
+
+    ci_runs = snap["prs"][0]["ci_runs"]
+    assert [r["run_id"] for r in ci_runs] == [9101, 9102]
+
+    first = ci_runs[0]
+    assert first["jobs_total_count"] == 2
+    assert len(first["jobs"]) == 2
+    for job in first["jobs"]:
+        assert set(job) == {"status", "conclusion", "started_at", "completed_at"}
+    assert first["jobs"][0] == {
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2030-01-02T04:41:10Z",
+        "completed_at": "2030-01-02T04:43:10Z",
+    }
+    assert not any(key in out_file.read_text(encoding="utf-8")
+                   for key in ("runner_id", "runner_name", "runner_group_name", "steps", "html_url", "job-"))
+
+    # No total_count in any page -> the key is absent.
+    assert "jobs_total_count" not in ci_runs[1]
+    assert ci_runs[1]["jobs"] == []
+
+
+def test_i101_jobs_calls_deduped_per_fetch(tmp_path: Path):
+    """C-2: one attempt shared by two PRs is fetched once and both ci_runs carry the same jobs."""
+    calls = {}
+    shared = _fake_run(9001, 21)
+    prs = [
+        {"id": "acme/widgets#21", "runs": [shared]},
+        {"id": "acme/widgets#22", "runs": [dict(shared, pull_requests=[{"number": 22}])]},
+    ]
+    jobs_pages = {("acme/widgets", 9001, 1): [{
+        "total_count": 1,
+        "jobs": [_fake_job(1, started_at="2030-01-02T04:41:10Z", completed_at="2030-01-02T04:43:10Z")],
+    }]}
+    snap = fetch_snapshot(
+        "acme/widgets#11", tmp_path / "dedupe.json",
+        runner=make_snapshot_runner(prs, jobs_pages, calls=calls),
+    )
+    assert _jobs_url_calls(calls) == 1
+    jobs_21 = snap["prs"][0]["ci_runs"][0]["jobs"]
+    jobs_22 = snap["prs"][1]["ci_runs"][0]["jobs"]
+    assert jobs_21 == jobs_22 and len(jobs_21) == 1
+
+
+def test_i101_jobs_multirepo_and_repeat_fetch(tmp_path: Path):
+    """C-2: the cache key includes the repo, and a second fetch does not reuse the first."""
+    calls = {}
+    prs = [
+        {"id": "acme/widgets#21", "runs": [_fake_run(9001, 21)]},
+        {"id": "acme/gadgets#22", "runs": [_fake_run(9001, 22)]},
+    ]
+    jobs_pages = {
+        ("acme/widgets", 9001, 1): [{"total_count": 1, "jobs": [_fake_job(11)]}],
+        ("acme/gadgets", 9001, 1): [{"total_count": 1, "jobs": [_fake_job(
+            22, started_at="2030-01-02T05:00:00Z", completed_at="2030-01-02T05:05:00Z")]}],
+    }
+    runner = make_snapshot_runner(prs, jobs_pages, calls=calls)
+    snap = fetch_snapshot("acme/widgets#11", tmp_path / "a.json", runner=runner)
+    assert _jobs_url_calls(calls) == 2
+
+    widgets_jobs = next(p for p in snap["prs"] if p["id"] == "acme/widgets#21")["ci_runs"][0]["jobs"]
+    gadgets_jobs = next(p for p in snap["prs"] if p["id"] == "acme/gadgets#22")["ci_runs"][0]["jobs"]
+    assert widgets_jobs[0]["completed_at"] == "2030-01-02T04:43:10Z"
+    assert gadgets_jobs[0]["completed_at"] == "2030-01-02T05:05:00Z"
+
+    fetch_snapshot("acme/widgets#11", tmp_path / "b.json", runner=runner)
+    assert _jobs_url_calls(calls) == 4
+
+
+def test_i101_jobs_per_expanded_attempt(tmp_path: Path):
+    """C-2: each expanded attempt gets its own jobs; metadata calls stay per PR."""
+    calls = {}
+    run = _fake_run(9200, 21, attempt=3)
+    prs = [
+        {"id": "acme/widgets#21", "runs": [run]},
+        {"id": "acme/widgets#22", "runs": [dict(run, pull_requests=[{"number": 22}])]},
+    ]
+    attempt_meta = {
+        ("acme/widgets", 9200, 1): dict(run, run_attempt=1, created_at="2030-01-02T03:00:00Z"),
+        ("acme/widgets", 9200, 2): dict(run, run_attempt=2, created_at="2030-01-02T03:10:00Z"),
+    }
+    jobs_pages = {
+        ("acme/widgets", 9200, 1): [{"total_count": 1, "jobs": [_fake_job(
+            101, started_at="2030-01-02T03:00:10Z", completed_at="2030-01-02T03:01:10Z")]}],
+        ("acme/widgets", 9200, 2): [{"total_count": 1, "jobs": [_fake_job(
+            102, started_at="2030-01-02T03:10:10Z", completed_at="2030-01-02T03:12:10Z")]}],
+        ("acme/widgets", 9200, 3): [{"total_count": 1, "jobs": [_fake_job(
+            103, started_at="2030-01-02T03:20:10Z", completed_at="2030-01-02T03:20:40Z")]}],
+    }
+    snap = fetch_snapshot(
+        "acme/widgets#11", tmp_path / "attempts.json",
+        runner=make_snapshot_runner(prs, jobs_pages, attempt_meta, calls=calls),
+    )
+    assert len(snap["prs"][0]["ci_runs"]) == 3
+    by_attempt = {r["run_attempt"]: r["jobs"] for r in snap["prs"][0]["ci_runs"]}
+    assert by_attempt[1][0]["completed_at"] == "2030-01-02T03:01:10Z"
+    assert by_attempt[2][0]["completed_at"] == "2030-01-02T03:12:10Z"
+    assert by_attempt[3][0]["completed_at"] == "2030-01-02T03:20:40Z"
+
+    assert _jobs_url_calls(calls) == 3
+    metadata_calls = _attempt_url_calls(calls)
+    assert metadata_calls[(9200, 1)] == 2  # existing behaviour: once per PR, not deduped
+    assert metadata_calls[(9200, 2)] == 2
+
+
+def test_i101_jobs_pagination(tmp_path: Path):
+    """C-3: two pages are merged by job id and jobs_total_count is the page maximum."""
+    calls = {}
+    prs = [{"id": "acme/widgets#21", "runs": [_fake_run(9300, 21)]}]
+    jobs_pages = {("acme/widgets", 9300, 1): [
+        {"total_count": 3, "jobs": [_fake_job(1), _fake_job(2)]},
+        {"total_count": 4, "jobs": [_fake_job(3)]},
+    ]}
+    snap = fetch_snapshot(
+        "acme/widgets#11", tmp_path / "pages.json",
+        runner=make_snapshot_runner(prs, jobs_pages, calls=calls),
+    )
+    run = snap["prs"][0]["ci_runs"][0]
+    assert len(run["jobs"]) == 3
+    assert run["jobs_total_count"] == 4
+    assert _jobs_url_calls(calls) == 1  # one gh invocation, paginated
+
+
+def test_i101_jobs_pagination_failure_is_atomic(tmp_path: Path):
+    """C-3: duplicate ids, bad pages and non-zero exits fail without touching --out."""
+    prs = [{"id": "acme/widgets#21", "runs": [_fake_run(9400, 21)]}]
+    bad_cases = {
+        "duplicate": [{"total_count": 2, "jobs": [_fake_job(1)]},
+                      {"total_count": 2, "jobs": [_fake_job(1)]}],
+        "no_jobs_array": [{"total_count": 1}],
+        "not_object": ["not-an-object"],
+        "bad_json": '{"jobs": [1,',
+        "bad_total_count": [{"total_count": "3", "jobs": []}],
+        "null_total_count": [{"total_count": None, "jobs": []}],
+    }
+    for name, pages in bad_cases.items():
+        out = tmp_path / f"{name}.json"
+        with pytest.raises(ToolError) as exc_info:
+            fetch_snapshot(
+                "acme/widgets#11", out,
+                runner=make_snapshot_runner(prs, {("acme/widgets", 9400, 1): pages}),
+            )
+        assert exc_info.value.code == "incomplete_pagination", name
+        assert "9400" in exc_info.value.message and "1" in exc_info.value.message
+        assert not out.exists()
+
+    # Non-zero gh exit on the jobs call.
+    out = tmp_path / "nonzero.json"
+    with pytest.raises(ToolError) as exc_info:
+        fetch_snapshot(
+            "acme/widgets#11", out,
+            runner=make_snapshot_runner(
+                prs, {("acme/widgets", 9400, 1): ("", 1)}),
+        )
+    assert exc_info.value.code == "incomplete_pagination"
+
+    # A pre-existing file is preserved.
+    sentinel = tmp_path / "sentinel.json"
+    sentinel.write_bytes(b'{"sentinel": true}\n')
+    with pytest.raises(ToolError):
+        fetch_snapshot(
+            "acme/widgets#11", sentinel,
+            runner=make_snapshot_runner(
+                prs, {("acme/widgets", 9400, 1): bad_cases["duplicate"]}),
+        )
+    assert sentinel.read_bytes() == b'{"sentinel": true}\n'
+
+
+def test_i101_snapshot_deterministic_with_jobs(tmp_path: Path):
+    """C-4: reversing job and page order yields byte-identical snapshots."""
+    prs = [{"id": "acme/widgets#21", "runs": [_fake_run(9500, 21)]}]
+    jobs = [_fake_job(1), _fake_job(2, conclusion="failure",
+                                    started_at="2030-01-02T04:41:15Z",
+                                    completed_at="2030-01-02T04:42:16Z"),
+            _fake_job(3)]
+    first_pages = [{"total_count": 3, "jobs": jobs[:2]}, {"total_count": 3, "jobs": jobs[2:]}]
+    second_pages = [{"total_count": 3, "jobs": list(reversed(jobs[2:]))},
+                    {"total_count": 3, "jobs": list(reversed(jobs[:2]))}]
+
+    out1 = tmp_path / "one.json"
+    out2 = tmp_path / "two.json"
+    fetch_snapshot("acme/widgets#11", out1,
+                   runner=make_snapshot_runner(prs, {("acme/widgets", 9500, 1): first_pages}))
+    fetch_snapshot("acme/widgets#11", out2,
+                   runner=make_snapshot_runner(prs, {("acme/widgets", 9500, 1): second_pages}))
+    assert out1.read_bytes() == out2.read_bytes()
+
+
+def _snapshot_with_runs(runs, jobs_value=None):
+    snap = {
+        "kind": "taskquality-snapshot",
+        "schema_version": 1,
+        "ticket": "acme/widgets#11",
+        "prs": [{
+            "id": "acme/widgets#21",
+            "title": "Closes #11",
+            "body": "",
+            "state": "closed",
+            "created_at": "2030-01-02T03:00:00Z",
+            "merged_at": "2030-01-02T05:00:00Z",
+            "head_sha": HEAD_SHA,
+            "comments": [],
+            "reviews": [],
+            "ci_runs": runs,
+        }],
+    }
+    return snap
+
+
+def _validate_one_run(run):
+    validate_snapshot(_snapshot_with_runs([run]))
+
+
+def test_i101_validate_jobs_optional():
+    """C-5: jobs/jobs_total_count are optional; well-formed new data is accepted."""
+    # (a) old snapshot without jobs
+    _validate_one_run({"run_id": 1, "workflow": "ci", "head_sha": HEAD_SHA, "run_attempt": 1,
+                       "created_at": "2030-01-02T03:00:00Z", "status": "completed",
+                       "conclusion": "success"})
+    # (b) empty jobs
+    _validate_one_run({"run_id": 1, "workflow": "ci", "head_sha": HEAD_SHA, "run_attempt": 1,
+                       "created_at": "2030-01-02T03:00:00Z", "status": "completed",
+                       "conclusion": "success", "jobs": []})
+    # (c) all four keys, null conclusion, null times
+    _validate_one_run({"run_id": 1, "workflow": "ci", "head_sha": HEAD_SHA, "run_attempt": 1,
+                       "created_at": "2030-01-02T03:00:00Z", "status": "completed",
+                       "conclusion": "success", "jobs": [
+                           {"status": "queued", "conclusion": None,
+                            "started_at": None, "completed_at": None}]})
+    # (d) fractional seconds
+    _validate_one_run({"run_id": 1, "workflow": "ci", "head_sha": HEAD_SHA, "run_attempt": 1,
+                       "created_at": "2030-01-02T03:00:00Z", "status": "completed",
+                       "conclusion": "success", "jobs": [
+                           {"status": "completed", "conclusion": "success",
+                            "started_at": "2030-01-02T04:41:10.999Z",
+                            "completed_at": "2030-01-02T04:41:11.001Z"}]})
+    # (e) jobs_total_count valid or missing, plus extra job keys and odd events
+    _validate_one_run({"run_id": 1, "workflow": "ci", "head_sha": HEAD_SHA, "run_attempt": 1,
+                       "created_at": "2030-01-02T03:00:00Z", "status": "completed",
+                       "conclusion": "success", "event": 42, "jobs_total_count": 0,
+                       "jobs": [{"status": "completed", "conclusion": None, "extra": {"x": 1}}]})
+    _validate_one_run({"run_id": 1, "workflow": "ci", "head_sha": HEAD_SHA, "run_attempt": 1,
+                       "created_at": "2030-01-02T03:00:00Z", "status": "completed",
+                       "conclusion": "success", "event": None})
+
+
+@pytest.mark.parametrize("run, expected", [
+    # jobs must be a list
+    ({"jobs": {}}, "snapshot_bad_shape"),
+    # job must be an object
+    ({"jobs": ["nope"]}, "snapshot_bad_shape"),
+    # status required / non-empty string
+    ({"jobs": [{"status": "", "conclusion": None}]}, "snapshot_bad_shape"),
+    ({"jobs": [{"conclusion": None}]}, "snapshot_bad_shape"),
+    # conclusion must be a string or null
+    ({"jobs": [{"status": "completed", "conclusion": 7}]}, "snapshot_bad_shape"),
+    # bad time formats
+    ({"jobs": [{"status": "completed", "started_at": "not-a-time"}]}, "bad_time"),
+    ({"jobs": [{"status": "completed", "completed_at": "2030-01-02T04:41:10+00:00"}]}, "bad_time"),
+    # jobs_total_count type checks
+    ({"jobs_total_count": -1}, "snapshot_bad_shape"),
+    ({"jobs_total_count": True}, "snapshot_bad_shape"),
+    ({"jobs_total_count": "3"}, "snapshot_bad_shape"),
+])
+def test_i101_validate_jobs_bad_shape(run, expected):
+    """C-5: malformed jobs / jobs_total_count are rejected with the documented codes."""
+    base = {"run_id": 1, "workflow": "ci", "head_sha": HEAD_SHA, "run_attempt": 1,
+            "created_at": "2030-01-02T03:00:00Z", "status": "completed",
+            "conclusion": "success"}
+    base.update(run)
+    with pytest.raises(ToolError) as exc_info:
+        _validate_one_run(base)
+    assert exc_info.value.code == expected
+
+
+def test_i101_jobs_calls_reported(tmp_path: Path, capsys):
+    """C-28: a successful fetch reports the logical jobs call count on stderr only."""
+    def run_and_read(name, prs, jobs_pages):
+        out = tmp_path / name
+        fetch_snapshot(
+            "acme/widgets#11", out,
+            runner=make_snapshot_runner(prs, jobs_pages),
+        )
+        err = capsys.readouterr().err
+        lines = [line for line in err.splitlines() if line.startswith("jobs calls: ")]
+        assert len(lines) == 1
+        assert "jobs calls:" not in out.read_text(encoding="utf-8")
+        return int(lines[0].split(":", 1)[1].strip())
+
+    shared = _fake_run(9001, 21)
+    assert run_and_read(
+        "one.json",
+        [{"id": "acme/widgets#21", "runs": [shared]},
+         {"id": "acme/widgets#22", "runs": [dict(shared, pull_requests=[{"number": 22}])]}],
+        {("acme/widgets", 9001, 1): [{"jobs": []}]},
+    ) == 1
+
+    assert run_and_read(
+        "two.json",
+        [{"id": "acme/widgets#21", "runs": [
+            _fake_run(9001, 21, created_at="2030-01-02T03:01:00Z"),
+            _fake_run(9002, 21, created_at="2030-01-02T03:02:00Z"),
+        ]}],
+        {("acme/widgets", 9001, 1): [{"jobs": []}],
+         ("acme/widgets", 9002, 1): [{"jobs": []}]},
+    ) == 2
+
+    assert run_and_read(
+        "repo.json",
+        [{"id": "acme/widgets#21", "runs": [_fake_run(9001, 21)]},
+         {"id": "acme/gadgets#22", "runs": [_fake_run(9001, 22)]}],
+        {("acme/widgets", 9001, 1): [{"jobs": []}],
+         ("acme/gadgets", 9001, 1): [{"jobs": []}]},
+    ) == 2
+
+    assert run_and_read("none.json", [{"id": "acme/widgets#21", "runs": []}], {}) == 0

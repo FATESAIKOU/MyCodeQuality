@@ -9,6 +9,7 @@ from taskquality.conventions import (
 from taskquality.formats import (
     calculate_config_digest,
     parse_iso_utc,
+    parse_job_time,
     parse_pr_id,
 )
 
@@ -96,6 +97,100 @@ def score_warnings(
                     warnings.append(f"ci_workflows_unmatched: {name}")
 
     return sorted(set(warnings))
+
+
+def _is_known_non_pr_event(event) -> bool:
+    """A definite non-PR event: a non-empty string other than 'pull_request' (§3.1)."""
+    return isinstance(event, str) and event != "" and event != "pull_request"
+
+
+def _job_signature(job: dict) -> tuple:
+    """The four keys that identify a job's cost; order-independent (§3.1)."""
+    return (
+        job.get("status"),
+        job.get("conclusion"),
+        job.get("started_at"),
+        job.get("completed_at"),
+    )
+
+
+def _jobs_signature(jobs) -> list:
+    """Multiset of four-key job signatures, sorted by repr so None and str never compare."""
+    return sorted((_job_signature(job) for job in jobs), key=repr)
+
+
+def ci_cost_metrics(prs: list) -> tuple[int | None, int | None, int | None, bool]:
+    """Compute (ci_runner_seconds, ci_billable_minutes, ci_jobs_incomplete, is_unknown).
+
+    Scope is every PR run's ``event == "pull_request"`` jobs, all attempts and workflows.
+    A run without a ``jobs`` key (old snapshot), a mixed ticket, or duplicate copies that
+    disagree makes all three values unknown (§3.1, §3.3). Known non-PR runs are excluded.
+    """
+    groups: dict[tuple[str, int, int], list[dict]] = {}
+    for pr in prs:
+        pr_repo, _ = parse_pr_id(pr["id"])
+        repo_key = pr_repo.lower()
+        for run in pr.get("ci_runs") or []:
+            key = (repo_key, run.get("run_id"), run.get("run_attempt"))
+            groups.setdefault(key, []).append(run)
+
+    total_seconds = 0
+    total_minutes = 0
+    total_incomplete = 0
+
+    for copies in groups.values():
+        events = [copy.get("event") for copy in copies]
+        if all(_is_known_non_pr_event(ev) for ev in events):
+            # Every copy is a definite non-PR run: outside this ticket's PR cost.
+            continue
+        if any("jobs" not in copy for copy in copies):
+            return None, None, None, True
+
+        first = copies[0]
+        first_jobs = _jobs_signature(first.get("jobs") or [])
+        for other in copies[1:]:
+            if (
+                other.get("status") != first.get("status")
+                or other.get("event") != first.get("event")
+                or _jobs_signature(other.get("jobs") or []) != first_jobs
+            ):
+                return None, None, None, True
+
+        event = first.get("event")
+        if not (isinstance(event, str) and event == "pull_request"):
+            # Unknown event: fail closed, the run's jobs are not counted and it adds 1.
+            total_incomplete += 1
+            continue
+
+        jobs = first.get("jobs") or []
+        for job in jobs:
+            if job.get("conclusion") == "skipped":
+                continue
+            started_at = job.get("started_at")
+            completed_at = job.get("completed_at")
+            if job.get("status") != "completed" or started_at is None or completed_at is None:
+                total_incomplete += 1
+                continue
+            start_s = parse_job_time(started_at)
+            end_s = parse_job_time(completed_at)
+            duration_seconds = int((end_s - start_s).total_seconds())
+            if duration_seconds < 0:
+                total_incomplete += 1
+                continue
+            total_seconds += duration_seconds
+            total_minutes += (duration_seconds + 59) // 60
+
+        run_incomplete = 1 if first.get("status") != "completed" else 0
+        jobs_total_count = first.get("jobs_total_count")
+        if (
+            isinstance(jobs_total_count, int)
+            and not isinstance(jobs_total_count, bool)
+            and jobs_total_count > len(jobs)
+        ):
+            run_incomplete = max(run_incomplete, max(1, jobs_total_count - len(jobs)))
+        total_incomplete += run_incomplete
+
+    return total_seconds, total_minutes, total_incomplete, False
 
 
 def score_ticket(snapshot: dict, input_data: dict | None, config: dict) -> dict:
@@ -465,6 +560,14 @@ def score_ticket(snapshot: dict, input_data: dict | None, config: dict) -> dict:
         "unparsed_verdict_lines": sum(p["unparsed_verdict_lines"] for p in merged_prs),
         "unreviewed_merged_prs": unreviewed_merged_prs,
     }
+
+    ci_seconds, ci_minutes, ci_incomplete, ci_cost_unknown = ci_cost_metrics(ticket_prs_raw)
+    metrics["ci_runner_seconds"] = ci_seconds
+    metrics["ci_billable_minutes"] = ci_minutes
+    metrics["ci_jobs_incomplete"] = ci_incomplete
+    if ci_cost_unknown:
+        for ci_field in ("ci_runner_seconds", "ci_billable_minutes", "ci_jobs_incomplete"):
+            metric_missing[ci_field] = {"ci_jobs_missing"}
 
     # 4. Status
     if len(ticket_prs_raw) == 0:

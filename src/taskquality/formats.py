@@ -29,6 +29,7 @@ CONFIG_SCHEMA_VERSIONS = (1, 2)
 TICKET_LABEL_ACTIONS = frozenset(["labeled", "unlabeled"])
 
 ISO_UTC_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z\Z")
+JOB_TIME_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z\Z")
 PR_ID_RE = re.compile(r"^([^#]+)#(\d+)\Z")
 HEX_HEAD_RE = re.compile(r"^[0-9a-f]{7,40}\Z")
 VALID_USAGE_ROLES = frozenset(["impl", "review", "arch", "pm", "other"])
@@ -57,6 +58,29 @@ def parse_iso_utc(ts: str) -> datetime.datetime:
     m = ISO_UTC_RE.match(ts)
     if not m:
         raise ToolError("bad_time", f"timestamp must be YYYY-MM-DDTHH:MM:SSZ: {ts!r}")
+    year, month, day, hour, minute, second = (int(g) for g in m.groups())
+    try:
+        return datetime.datetime(
+            year, month, day, hour, minute, second, tzinfo=datetime.timezone.utc
+        )
+    except ValueError as e:
+        raise ToolError("bad_time", f"invalid calendar time: {ts!r}: {e}") from e
+
+
+def parse_job_time(ts: str) -> datetime.datetime:
+    """Parse a job timestamp, accepting an optional fractional-second part and truncating it.
+
+    `YYYY-MM-DDTHH:MM:SS[.fraction]Z` is accepted; the fraction is dropped (truncated to the
+    whole second, never rounded). The stored string is never rewritten (§2.3).
+    """
+    if not isinstance(ts, str):
+        raise ToolError("bad_time", f"timestamp must be a string: {ts!r}")
+    m = JOB_TIME_RE.match(ts)
+    if not m:
+        raise ToolError(
+            "bad_time",
+            f"timestamp must be YYYY-MM-DDTHH:MM:SS[.fraction]Z: {ts!r}",
+        )
     year, month, day, hour, minute, second = (int(g) for g in m.groups())
     try:
         return datetime.datetime(
@@ -213,6 +237,33 @@ def validate_snapshot(snap: dict) -> None:
             conclusion = run.get("conclusion")
             if conclusion is not None and not isinstance(conclusion, str):
                 raise ToolError("snapshot_bad_shape", "ci_run conclusion must be a string or null")
+            if "jobs" in run:
+                jobs = run["jobs"]
+                if not isinstance(jobs, list):
+                    raise ToolError("snapshot_bad_shape", "ci_run jobs must be a list")
+                for job in jobs:
+                    if not isinstance(job, dict):
+                        raise ToolError("snapshot_bad_shape", "ci_run job must be an object")
+                    job_status = job.get("status")
+                    if not isinstance(job_status, str) or not job_status:
+                        raise ToolError("snapshot_bad_shape", "ci_run job status must be a non-empty string")
+                    job_conclusion = job.get("conclusion")
+                    if job_conclusion is not None and not isinstance(job_conclusion, str):
+                        raise ToolError("snapshot_bad_shape", "ci_run job conclusion must be a string or null")
+                    for time_key in ("started_at", "completed_at"):
+                        if time_key in job and job[time_key] is not None:
+                            parse_job_time(job[time_key])
+            if "jobs_total_count" in run:
+                jobs_total_count = run["jobs_total_count"]
+                if (
+                    isinstance(jobs_total_count, bool)
+                    or not isinstance(jobs_total_count, int)
+                    or jobs_total_count < 0
+                ):
+                    raise ToolError(
+                        "snapshot_bad_shape",
+                        "ci_run jobs_total_count must be a non-negative integer",
+                    )
 
 
 def validate_input(input_data: dict, snapshot_ticket: str) -> None:
