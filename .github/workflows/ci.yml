@@ -10,6 +10,15 @@ on:
 permissions:
   contents: read
 
+# One run per PR: a newer push (or label change) on the same PR cancels the run that is
+# still going, because the new run covers the latest head. Every other event (push to main,
+# workflow_dispatch) gets its own group, prefixed "run-" so it can never equal a "pr-<number>"
+# group, and includes run_attempt so a re-run does not share a group either; nothing is
+# cancelled there -- every commit on main runs to the end.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
