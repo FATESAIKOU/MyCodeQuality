@@ -51,6 +51,7 @@ mcq-report table --reports <目錄> --from <UTC> --to <UTC> [--population <popul
 - `review_rounds`：已合併 PR 的 `verdicts` 之和。任一已合併 PR 的 `verdicts` 為 `null` → 該列 `null`；沒有已合併 PR → `null`。
 - `fix_prs_within_7d`（Q-9）：已合併 PR 中，`merged_at` 在「最早合併的 PR 的 `merged_at`」之後、且不超過 7×86400 秒（含）的 PR 數。與最早合併同一秒的 PR 不算（「之後」）。沒有已合併 PR → `null`。
 - `cycle_seconds`：取自 metrics。
+- `ci_runner_seconds`、`ci_billable_minutes`、`ci_jobs_incomplete`（#101）：取自報告 metrics 的三個非負整數或 `null`；`ci_runner_seconds` 是整數秒、`ci_billable_minutes` 是每個 job 進位到分鐘再加總、`ci_jobs_incomplete` 的 0 代表納入的 run 與 job 都算得出來（未完成／未知 event 的 run 本身也計 1）。舊報告沒有這三鍵、或值不是整數（布林、字串、浮點）→ 該欄 `null`，**不補 0**；舊快照的三欄 `null` 與 `ci_jobs_missing` 是 score 的責任，見 `docs/taskquality.md`。
 - `usage`：報告的 `usage.by_role_model` 原樣；報告的 `usage` 為 `null` → `null`。
 - `closed_at`：見 §1a。
 
@@ -58,10 +59,11 @@ mcq-report table --reports <目錄> --from <UTC> --to <UTC> [--population <popul
 
 ### 1.3 總計（`summary`）
 
-- **計數欄**（`prs_merged`、`review_rounds`、`fix_rounds`、`unreviewed_merged_prs`、`prs_without_ci`、`unparsed_verdict_lines`、`post_merge_verdicts`、`first_review_head_stale_prs`、`fix_prs_within_7d`）：非 `null` 值之和，加上 `<欄>_null_rows`（為 `null` 的列數）。
+- **計數欄**（`prs_merged`、`review_rounds`、`fix_rounds`、`unreviewed_merged_prs`、`prs_without_ci`、`unparsed_verdict_lines`、`post_merge_verdicts`、`first_review_head_stale_prs`、`fix_prs_within_7d`、`ci_runner_seconds`、`ci_billable_minutes`、`ci_jobs_incomplete`）：非 `null` 值之和，加上 `<欄>_null_rows`（為 `null` 的列數）。全部列都是 `null` 時和是 0、`_null_rows` 是列數；因此不能只看和 0 就說這一週的 CI 成本是 0，要一起看 `ci_runner_seconds_null_rows`。`ci_jobs_incomplete` 的加總包含 score 的 run 層 1（未完成的 run、未知 event），是「成本下界」的提示，不是帳單金額。
 - **比率欄**（`review_first_pass`、`ci_first_green`）：`num`、`den` 各自加總（`null` 的列不計），`null_rows` 記 `null` 的列數，`sample_sufficient` ＝ `den ≥ 20`。
 - **分布欄**（`review_rounds_dist`、`cycle_seconds_dist`；`review_rounds` 本身是上面的計數欄）：`n`（非 `null` 的列數）、`median`、`p90`、`sample_sufficient`。百分位用最近秩法：排序後取第 ⌈p×n⌉ 個（整數運算），p 為 0.5 與 0.9。`n < 20` 時 `median`、`p90` 為 `null`。
 - `tickets`：列數。
+- **不跨票去重**（#101）：summary 是各票欄位之和。同一個 run 若被兩張票的 PR 參照，會在兩列各算一次；`ci_jobs_incomplete` 也照這個規則相加。這是「每張單的成本」口徑，不是公司或 repo 的總帳。
 - `usage_by_role_model`：所有列的 `usage` 依 `(role, provider, model)` 再加總。token 鍵：任一項為 `null` → `null`。加權：只要任何參與的項目帶有 `weighted_micro_units` 鍵，就輸出 `weighted_micro_units`（非 `null` 之和；全部 `null` 才 `null`）與 `weighted_null_rows`（各項的 `weighted_null_rows` 加總；沒帶 `weighted` 鍵的項目，每項算作一個 null 列）。都沒有加權鍵 → 不輸出這兩個鍵。沒有任何列有 `usage` → `null`。（與 #61 的規則一致。）
 - `usage_null_rows`：`usage` 為 `null` 的列數（這些列不參與 `usage_by_role_model` 的加總）。
 
@@ -76,7 +78,14 @@ mcq-report table --reports <目錄> --from <UTC> --to <UTC> [--population <popul
 
 ### 1.5 Markdown（`--md`）
 
-欄位：單｜模型｜角色｜成本｜審查輪數｜一次過｜CI 首綠｜未審先合｜無 CI 合併｜首審過期（Q-8）｜7 天內修正（Q-9）。
+欄位：單｜模型｜角色｜成本｜審查輪數｜一次過｜CI 首綠｜未審先合｜無 CI 合併｜首審過期（Q-8）｜7 天內修正（Q-9）｜CI 秒｜CI 計費分。
+
+- 最後兩欄（#101）：`CI 秒` 是 `ci_runner_seconds`、`CI 計費分` 是 `ci_billable_minutes`；`null` 顯示「—」。該列 `ci_jobs_incomplete` 非 `null` 且大於 0、而秒數不是 `null` 時，秒數顯示成 `N（未完成 M）`（全形括號、無空白），表示這是下界；秒數為 `null` 時只顯示「—」。
+- 合計列：兩欄用 summary 的加總（沿用「全 null 和為 0」的規則）；`summary` 的 `ci_jobs_incomplete > 0` 時，秒數欄同樣加「（未完成 M）」。
+- 若 `summary["ci_runner_seconds_null_rows"] > 0`，在合計列之後加一行：
+  `> CI 成本：N 列沒有 job 時間資料（舊快照或資料不全），總計只含其餘列。`
+  這樣 summary 的 0 不會被誤讀成「全部量到 0」。`mcqweekly collect` 自己的「不完整」註記在這一行之後。
+- 成本只是估計，不是 GitHub 帳單：`ci_billable_minutes` 不乘 runner 倍率、不含 queue／storage／artifact 費用。
 
 - 模型以 `provider/model` 列出，多個以「、」連接；角色同序。
 - 成本：列內 `weighted_micro_units` 合計；沒有時顯示「—」。
@@ -95,7 +104,7 @@ mcq-report table --reports <目錄> --from <UTC> --to <UTC> [--population <popul
 
 ## 1b. 範例（v2，collect 形狀）
 
-可執行的 v2 週表範例在 `docs/examples/weekly-table/`：`table.json`／`table.md`（完整，含 failed、provisional、白名單守衛造成的 `null` 審查指標、`no_artifact` 與母體外 artifact 的 note）與 `table-small.json`／`table-small.md`（兩張單的簡短版）。它們由 `tests/weekly_table_examples.py` 用假 gh 與合成 artifact 真的跑 `mcq-weekly collect` 後原樣取出，不是手寫；`tests/test_table_examples.py` 會重新產生並釘住位元組。檔案怎麼產、各情境與 v1→v2 差異見該目錄的 `README.md`。
+可執行的 v2 週表範例在 `docs/examples/weekly-table/`：`table.json`／`table.md`（完整，含 failed、provisional、白名單守衛造成的 `null` 審查指標、`no_artifact` 與母體外 artifact 的 note；`#103` 是沒有 `jobs` 的舊快照，CI 成本欄為 `null` 並帶註記）與 `table-small.json`／`table-small.md`（兩張單的簡短版，含 job 時間的 CI 成本）。它們由 `tests/weekly_table_examples.py` 用假 gh 與合成 artifact 真的跑 `mcq-weekly collect` 後原樣取出，不是手寫；`tests/test_table_examples.py` 會重新產生並釘住位元組。檔案怎麼產、各情境與 v1→v2 差異見該目錄的 `README.md`。
 
 v1→v2 只換版號與值：頂層鍵集合相同，`schema_version` 為 2、`tool_version` 為 `0.8.0`，但同一份輸入在 0.7.1 與 0.8.0 下可能算出不同數字（文法放寬、白名單守衛、架構／結構角色），v1 與 v2 的數字不要直接相比。
 

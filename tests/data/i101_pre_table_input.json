@@ -1,0 +1,1394 @@
+[
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 1,
+        "num": 1
+      },
+      "cycle_seconds": 18000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": 0,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 1,
+        "num": 0
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": false,
+        "first_review_pass": false,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-03T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#210",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 1
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#101",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 1,
+        "num": 1
+      },
+      "cycle_seconds": 36000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": 1,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 1,
+        "num": 1
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": false,
+        "first_review_pass": true,
+        "fix_rounds": 1,
+        "merged_at": "2030-01-04T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#220",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 2
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#102",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 2,
+        "num": 2
+      },
+      "cycle_seconds": 54000,
+      "first_review_head_stale_prs": 1,
+      "fix_rounds": 2,
+      "post_merge_verdicts": 0,
+      "prs_merged": 2,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 1,
+        "num": 0
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 1
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": true,
+        "first_review_pass": false,
+        "fix_rounds": 2,
+        "merged_at": "2030-01-05T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#230",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 3
+      },
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": null,
+        "first_review_pass": null,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-08T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#231",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 0
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#103",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 1,
+        "num": 0
+      },
+      "cycle_seconds": 72000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": null,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": null,
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 1
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": false,
+        "ci_runs": 2,
+        "first_review_head_stale": null,
+        "first_review_pass": null,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-06T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#240",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 0
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#104",
+    "tool_version": "0.8.0",
+    "usage": null
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": null,
+      "cycle_seconds": 90000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": 0,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 1,
+      "review_first_pass": {
+        "den": 1,
+        "num": 0
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": null,
+        "ci_runs": 0,
+        "first_review_head_stale": false,
+        "first_review_pass": false,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-07T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#250",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 1
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#105",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 2,
+        "num": 2
+      },
+      "cycle_seconds": 108000,
+      "first_review_head_stale_prs": 2,
+      "fix_rounds": 3,
+      "post_merge_verdicts": 0,
+      "prs_merged": 2,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 2,
+        "num": 2
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": true,
+        "first_review_pass": true,
+        "fix_rounds": 1,
+        "merged_at": "2030-01-08T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#260",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 2
+      },
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": true,
+        "first_review_pass": true,
+        "fix_rounds": 2,
+        "merged_at": "2030-01-17T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#261",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 3
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#106",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 1,
+        "num": 1
+      },
+      "cycle_seconds": 126000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": null,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": null,
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": null,
+        "first_review_pass": null,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-09T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#270",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": null
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#107",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 1,
+        "num": 0
+      },
+      "cycle_seconds": 144000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": null,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": null,
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 1
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": false,
+        "ci_runs": 2,
+        "first_review_head_stale": null,
+        "first_review_pass": null,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-10T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#280",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 0
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#108",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl"
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review"
+        }
+      ]
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 2,
+        "num": 2
+      },
+      "cycle_seconds": 162000,
+      "first_review_head_stale_prs": 2,
+      "fix_rounds": 1,
+      "post_merge_verdicts": 0,
+      "prs_merged": 2,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 2,
+        "num": 0
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": true,
+        "first_review_pass": false,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-11T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#290",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 1
+      },
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": true,
+        "first_review_pass": false,
+        "fix_rounds": 1,
+        "merged_at": "2030-01-14T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#291",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 2
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#109",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": null,
+      "cycle_seconds": 180000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": 1,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 1,
+      "review_first_pass": {
+        "den": 1,
+        "num": 1
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": null,
+        "ci_runs": 0,
+        "first_review_head_stale": false,
+        "first_review_pass": true,
+        "fix_rounds": 1,
+        "merged_at": "2030-01-12T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#300",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 2
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#110",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 1,
+        "num": 1
+      },
+      "cycle_seconds": 198000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": 2,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 1,
+        "num": 0
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": false,
+        "first_review_pass": false,
+        "fix_rounds": 2,
+        "merged_at": "2030-01-13T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#310",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 3
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#111",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 2,
+        "num": 0
+      },
+      "cycle_seconds": 216000,
+      "first_review_head_stale_prs": 1,
+      "fix_rounds": 0,
+      "post_merge_verdicts": 0,
+      "prs_merged": 2,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 1,
+        "num": 1
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 1
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": false,
+        "ci_runs": 2,
+        "first_review_head_stale": null,
+        "first_review_pass": null,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-14T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#320",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 0
+      },
+      {
+        "ci_first_green": false,
+        "ci_runs": 2,
+        "first_review_head_stale": true,
+        "first_review_pass": true,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-23T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#321",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 1
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#112",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_role_model": []
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 1,
+        "num": 1
+      },
+      "cycle_seconds": 234000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": 0,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 1,
+        "num": 0
+      },
+      "unparsed_verdict_lines": 1,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": false,
+        "first_review_pass": false,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-15T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#330",
+        "state": "merged",
+        "unparsed_verdict_lines": 1,
+        "verdicts": 1
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#113",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 1,
+        "num": 1
+      },
+      "cycle_seconds": 252000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": 1,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 1,
+        "num": 1
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": false,
+        "first_review_pass": true,
+        "fix_rounds": 1,
+        "merged_at": "2030-01-16T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#340",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 2
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#114",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": null,
+      "cycle_seconds": 270000,
+      "first_review_head_stale_prs": 1,
+      "fix_rounds": 2,
+      "post_merge_verdicts": 0,
+      "prs_merged": 2,
+      "prs_open": 0,
+      "prs_without_ci": 2,
+      "review_first_pass": {
+        "den": 1,
+        "num": 0
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 1
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": null,
+        "ci_runs": 0,
+        "first_review_head_stale": true,
+        "first_review_pass": false,
+        "fix_rounds": 2,
+        "merged_at": "2030-01-17T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#350",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 3
+      },
+      {
+        "ci_first_green": null,
+        "ci_runs": 0,
+        "first_review_head_stale": null,
+        "first_review_pass": null,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-20T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#351",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 0
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#115",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 1,
+        "num": 0
+      },
+      "cycle_seconds": 288000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": null,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": null,
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 1
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": false,
+        "ci_runs": 2,
+        "first_review_head_stale": null,
+        "first_review_pass": null,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-18T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#360",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 0
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#116",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_role_model": []
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 1,
+        "num": 1
+      },
+      "cycle_seconds": 306000,
+      "fix_rounds": 0,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 1,
+        "num": 0
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "first_review_pass": false,
+        "fix_rounds": 0,
+        "merged_at": "2030-01-19T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#370",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 1
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#117",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 2,
+        "num": 2
+      },
+      "cycle_seconds": 324000,
+      "first_review_head_stale_prs": 2,
+      "fix_rounds": 3,
+      "post_merge_verdicts": 0,
+      "prs_merged": 2,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 2,
+        "num": 2
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": true,
+        "first_review_pass": true,
+        "fix_rounds": 1,
+        "merged_at": "2030-01-20T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#380",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 2
+      },
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": true,
+        "first_review_pass": true,
+        "fix_rounds": 2,
+        "merged_at": "2030-01-29T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#381",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 3
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#118",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": {
+        "den": 1,
+        "num": 1
+      },
+      "cycle_seconds": 342000,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": 2,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_open": 0,
+      "prs_without_ci": 0,
+      "review_first_pass": {
+        "den": 1,
+        "num": 0
+      },
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 2,
+        "first_review_head_stale": false,
+        "first_review_pass": false,
+        "fix_rounds": 2,
+        "merged_at": "2030-01-21T05:00:00Z",
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#390",
+        "state": "merged",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 3
+      }
+    ],
+    "schema_version": 2,
+    "status": "complete",
+    "ticket": "acme/widgets#119",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_model": [],
+      "by_role_model": [
+        {
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 1,
+          "cost_micro_usd": 5,
+          "input_tokens": 100,
+          "model": "model-x",
+          "output_tokens": 10,
+          "provider": "vendor",
+          "role": "impl",
+          "weighted_micro_units": 40,
+          "weighted_null_rows": 0
+        },
+        {
+          "cache_read_tokens": 3,
+          "cache_write_tokens": 4,
+          "cost_micro_usd": 9,
+          "input_tokens": 200,
+          "model": "model-y",
+          "output_tokens": 20,
+          "provider": "other",
+          "role": "review",
+          "weighted_micro_units": null,
+          "weighted_null_rows": 1
+        }
+      ],
+      "totals": {}
+    }
+  },
+  {
+    "config_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "taskquality-report",
+    "metrics": {
+      "ci_first_green": null,
+      "cycle_seconds": null,
+      "first_review_head_stale_prs": 0,
+      "fix_rounds": null,
+      "post_merge_verdicts": 0,
+      "prs_merged": 0,
+      "prs_open": 1,
+      "prs_without_ci": 0,
+      "review_first_pass": null,
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0
+    },
+    "missing": [],
+    "prs": [
+      {
+        "ci_first_green": true,
+        "ci_runs": 1,
+        "first_review_head_stale": null,
+        "first_review_pass": true,
+        "fix_rounds": 0,
+        "merged_at": null,
+        "post_merge_verdicts": 0,
+        "pr": "acme/widgets#400",
+        "state": "open",
+        "unparsed_verdict_lines": 0,
+        "verdicts": 1
+      }
+    ],
+    "schema_version": 2,
+    "status": "in_progress",
+    "ticket": "acme/widgets#120",
+    "tool_version": "0.8.0",
+    "usage": {
+      "by_role_model": []
+    }
+  }
+]

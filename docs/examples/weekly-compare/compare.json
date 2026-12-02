@@ -78,6 +78,36 @@
       "name": "fix_prs_within_7d"
     },
     {
+      "after": null,
+      "before": null,
+      "delta": null,
+      "delta_reason": [
+        "after_evidence_missing",
+        "before_evidence_missing"
+      ],
+      "name": "ci_runner_seconds"
+    },
+    {
+      "after": null,
+      "before": null,
+      "delta": null,
+      "delta_reason": [
+        "after_evidence_missing",
+        "before_evidence_missing"
+      ],
+      "name": "ci_billable_minutes"
+    },
+    {
+      "after": null,
+      "before": null,
+      "delta": null,
+      "delta_reason": [
+        "after_evidence_missing",
+        "before_evidence_missing"
+      ],
+      "name": "ci_jobs_incomplete"
+    },
+    {
       "after": {
         "den": 20,
         "num": 13

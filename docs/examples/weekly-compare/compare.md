@@ -19,6 +19,9 @@
 | post_merge_verdicts | 5 | 5 | +0 |  |
 | first_review_head_stale_prs | 4 | 4 | +0 |  |
 | fix_prs_within_7d | — | 10 | — |  |
+| ci_runner_seconds | — | — | — | 不可比（證據不全） |
+| ci_billable_minutes | — | — | — | 不可比（證據不全） |
+| ci_jobs_incomplete | — | — | — | 不可比（證據不全） |
 | review_first_pass | 15/20 | 13/20 | -0.1000 |  |
 | ci_first_green | 16/20 | 17/20 | 0.0500 |  |
 | review_rounds_dist | 中位 2、p90 4（n=20） | 中位 2、p90 4（n=20） | 中位 +0、p90 +0 |  |

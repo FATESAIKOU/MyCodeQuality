@@ -2,12 +2,7 @@
   "failed_tickets": [],
   "flags": {
     "flags_null_prs": 0,
-    "merged_without_ci": [
-      {
-        "pr": "acme/widgets#2002",
-        "ticket": "acme/widgets#202"
-      }
-    ],
+    "merged_without_ci": [],
     "merged_without_review": [],
     "verdict_format_mismatch": []
   },
@@ -20,10 +15,13 @@
   "provisional_tickets": 1,
   "rows": [
     {
+      "ci_billable_minutes": 2,
       "ci_first_green": {
         "den": 1,
         "num": 1
       },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 90,
       "closed_at": "2026-11-22T10:00:00Z",
       "config_digest": "sha256:d6b5df677f7fca58575033f8b81d3118148ed813901555efcd3caa77bda8d785",
       "cycle_seconds": 100800,
@@ -71,7 +69,13 @@
       ]
     },
     {
-      "ci_first_green": null,
+      "ci_billable_minutes": 2,
+      "ci_first_green": {
+        "den": 1,
+        "num": 1
+      },
+      "ci_jobs_incomplete": 0,
+      "ci_runner_seconds": 60,
       "closed_at": "2026-11-22T10:00:00Z",
       "config_digest": "sha256:d6b5df677f7fca58575033f8b81d3118148ed813901555efcd3caa77bda8d785",
       "cycle_seconds": 90000,
@@ -80,7 +84,7 @@
       "fix_rounds": 0,
       "post_merge_verdicts": 0,
       "prs_merged": 1,
-      "prs_without_ci": 1,
+      "prs_without_ci": 0,
       "review_first_pass": {
         "den": 1,
         "num": 1
@@ -96,12 +100,18 @@
   ],
   "schema_version": 2,
   "summary": {
+    "ci_billable_minutes": 4,
+    "ci_billable_minutes_null_rows": 0,
     "ci_first_green": {
-      "den": 1,
-      "null_rows": 1,
-      "num": 1,
+      "den": 2,
+      "null_rows": 0,
+      "num": 2,
       "sample_sufficient": false
     },
+    "ci_jobs_incomplete": 0,
+    "ci_jobs_incomplete_null_rows": 0,
+    "ci_runner_seconds": 150,
+    "ci_runner_seconds_null_rows": 0,
     "cycle_seconds_dist": {
       "median": null,
       "n": 2,
@@ -118,7 +128,7 @@
     "post_merge_verdicts_null_rows": 0,
     "prs_merged": 2,
     "prs_merged_null_rows": 0,
-    "prs_without_ci": 1,
+    "prs_without_ci": 0,
     "prs_without_ci_null_rows": 0,
     "review_first_pass": {
       "den": 2,
