@@ -152,6 +152,7 @@ def ci_cost_metrics(prs: list) -> tuple[int | None, int | None, int | None, bool
             if (
                 other.get("status") != first.get("status")
                 or other.get("event") != first.get("event")
+                or other.get("jobs_total_count") != first.get("jobs_total_count")
                 or _jobs_signature(other.get("jobs") or []) != first_jobs
             ):
                 return None, None, None, True

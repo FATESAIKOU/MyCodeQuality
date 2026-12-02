@@ -1685,8 +1685,8 @@ def test_i101_jobs_pagination(tmp_path: Path):
     calls = {}
     prs = [{"id": "acme/widgets#21", "runs": [_fake_run(9300, 21)]}]
     jobs_pages = {("acme/widgets", 9300, 1): [
-        {"total_count": 3, "jobs": [_fake_job(1), _fake_job(2)]},
-        {"total_count": 4, "jobs": [_fake_job(3)]},
+        {"total_count": 4, "jobs": [_fake_job(1), _fake_job(2)]},
+        {"total_count": 3, "jobs": [_fake_job(3)]},
     ]}
     snap = fetch_snapshot(
         "acme/widgets#11", tmp_path / "pages.json",

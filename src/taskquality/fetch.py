@@ -289,11 +289,11 @@ def fetch_run_jobs(
         "--paginate",
         f"/repos/{pr_repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100",
     ]
-    stdout, stderr, code = execute_with_retry(argv, runner, sleeper, time_func)
+    stdout, _stderr, code = execute_with_retry(argv, runner, sleeper, time_func)
     if code != 0:
         raise ToolError(
             "incomplete_pagination",
-            f"jobs pagination failed for run {run_id} attempt {attempt}: {stderr.strip()}",
+            f"jobs pagination failed for run {run_id} attempt {attempt}",
         )
 
     jobs_by_id: dict[int, dict] = {}

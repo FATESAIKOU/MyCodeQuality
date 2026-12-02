@@ -3177,6 +3177,21 @@ def test_i101_duplicate_run_conflict_is_unknown():
         assert len(_ci_missing(report)) == 3
 
 
+def test_i101_duplicate_total_count_conflict_is_unknown():
+    """C-24: copies differing only in jobs_total_count are unknown in either order."""
+    def dup(first_total, second_total):
+        jobs = [_cost_job(started=0, completed=60)]
+        return [
+            _cost_pr("acme/widgets#21", [_cost_run(9001, jobs=jobs, jobs_total_count=first_total)]),
+            _cost_pr("acme/widgets#30", [_cost_run(9001, jobs=jobs, jobs_total_count=second_total)]),
+        ]
+
+    for first_total, second_total in [(1, 3), (3, 1)]:
+        cost, report = _cost(dup(first_total, second_total))
+        assert cost == (None, None, None), (first_total, second_total)
+        assert len(_ci_missing(report)) == 3
+
+
 def test_i101_same_run_id_across_repos_not_conflict():
     """C-24: different repos with the same run_id are independent, even with different jobs."""
     cost, report = _cost([
