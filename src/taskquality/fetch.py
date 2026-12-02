@@ -307,6 +307,11 @@ def fetch_run_jobs(
                 f"jobs pagination failed for run {run_id} attempt {attempt}: {e.message}",
             ) from e
         raise
+    if not pages:
+        raise ToolError(
+            "incomplete_pagination",
+            f"jobs pagination failed for run {run_id} attempt {attempt}",
+        )
     for page in pages:
         if not isinstance(page, dict):
             raise ToolError(

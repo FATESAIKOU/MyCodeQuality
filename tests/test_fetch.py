@@ -1743,6 +1743,32 @@ def test_i101_jobs_pagination_failure_is_atomic(tmp_path: Path):
     assert sentinel.read_bytes() == b'{"sentinel": true}\n'
 
 
+def test_i101_jobs_empty_body_is_failure(tmp_path: Path):
+    """M-1: a successful but empty jobs response is not evidence of zero jobs."""
+    prs = [{"id": "acme/widgets#21", "runs": [_fake_run(9401, 21)]}]
+    for name, body in (("empty", ""), ("blank", "   \n")):
+        out = tmp_path / f"{name}.json"
+        out.write_bytes(b'{"sentinel": true}\n')
+        with pytest.raises(ToolError) as exc_info:
+            fetch_snapshot(
+                "acme/widgets#11", out,
+                runner=make_snapshot_runner(prs, {("acme/widgets", 9401, 1): body}),
+            )
+        assert exc_info.value.code == "incomplete_pagination", name
+        assert "9401" in exc_info.value.message and "1" in exc_info.value.message
+        assert out.read_bytes() == b'{"sentinel": true}\n'
+
+    # A genuine empty jobs page with total_count still succeeds.
+    out = tmp_path / "legal_empty.json"
+    snap = fetch_snapshot(
+        "acme/widgets#11", out,
+        runner=make_snapshot_runner(
+            prs, {("acme/widgets", 9401, 1): [{"jobs": [], "total_count": 0}]}),
+    )
+    run = snap["prs"][0]["ci_runs"][0]
+    assert run["jobs"] == [] and run["jobs_total_count"] == 0
+
+
 def test_i101_snapshot_deterministic_with_jobs(tmp_path: Path):
     """C-4: reversing job and page order yields byte-identical snapshots."""
     prs = [{"id": "acme/widgets#21", "runs": [_fake_run(9500, 21)]}]
