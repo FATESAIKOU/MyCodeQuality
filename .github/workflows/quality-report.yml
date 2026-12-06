@@ -1,0 +1,44 @@
+name: quality-report
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"   # code: weekly
+    - cron: "41 2 * * *"   # task: daily backfill
+  issues:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      tickets:
+        description: "issue numbers, space separated (task only)"
+        default: ""
+      rev:
+        description: "commit to measure (code only; default: the latest commit)"
+        default: ""
+permissions: {}
+jobs:
+  code:
+    if: github.event_name == 'push' || github.event.schedule == '17 3 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.tickets == '')
+    permissions:
+      contents: read
+    uses: FATESAIKOU/MyCodeQuality/.github/workflows/code-quality-report.yml@f2a40dced2146bdd8d722a072d0b93c75250b87c
+    with:
+      qmetrics-ref: f2a40dced2146bdd8d722a072d0b93c75250b87c
+      rev: ${{ inputs.rev }}
+      src: src
+      tests: tests
+  task:
+    # an issue event counts when the issue author is the owner, a member, a collaborator or a contributor (app-bot issues are CONTRIBUTOR)
+    if: >-
+      (github.event_name == 'issues' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.issue.author_association))
+      || github.event.schedule == '41 2 * * *'
+      || (github.event_name == 'workflow_dispatch' && inputs.tickets != '')
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      actions: read
+    uses: FATESAIKOU/MyCodeQuality/.github/workflows/task-quality-report.yml@f2a40dced2146bdd8d722a072d0b93c75250b87c
+    with:
+      qmetrics-ref: f2a40dced2146bdd8d722a072d0b93c75250b87c
+      tickets: ${{ inputs.tickets }}
