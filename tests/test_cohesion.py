@@ -647,6 +647,7 @@ def test_dto_setter_disallowed_syntax_not_exempt() -> None:
         "    def set_a(self, v):\n        self._a, self._b = v",
         "    def set_a(self, v):\n        self._a = self._b",
         "    def set_a(self, v):\n        self._a = f(self)",
+        "    def set_a(self, v):\n        self._a: int = f(self)",
     ]
     for setter in cases:
         src = f"""
