@@ -364,12 +364,11 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
   1. **無控制流與非同步／產生器暫停**：方法體內不含 `If`、`For`、`AsyncFor`、`While`、`Try`、`Match`，且不包含 `ast.Await`、`ast.Yield`、`ast.YieldFrom` 與 `ast.Lambda`。
   2. **不呼叫本類別方法（寫死範圍）**：方法體與右值內不得出現以下任一呼叫：
      - `self.<m>(...)`（或第一參數 `recv_name` 之 `<recv_name>.<m>(...)`）：**算（禁止）**，無論 `<m>` 是否為 $V_{\text{cls}}$ 成員。
-     - `cls.<m>(...)`（類別接收者呼叫）：**算（禁止）**。
      - `<ClassName>.<m>(...)`（以當前 `ast.ClassDef.name` 直接呼叫同類別之 `@staticmethod`／`@classmethod`／方法，如 `Box.norm(v)`）：**算（禁止）**。
-     - 外部／參數／內建函式呼叫（如 `v.strip()`、`int(v)`）：**不算本類別方法呼叫（允許）**。
+     - 外部／參數／內建函式／自由名稱呼叫（如 `v.strip()`、`int(v)`，以及在實例存取器內出現的 `cls.<m>(...)`）：**不算本類別方法呼叫（允許）**。因實例存取器（`v_inst`）的第一參數為實例接收者 `self`（`recv_name`），`cls` 在其中並非類別接收者而是未定義之自由／外部名稱（`@classmethod` 已於 `v_cls`／`v_factory` 分流，不會進入 `_is_single_attr_accessor`），故不另設 `cls` 特例。
   3. **單一屬性目標且右值不字面引用接收者**：僅允許單一目標 `Assign`（`len(targets) == 1`）或 `AnnAssign`，目標須為 `self.<attr>`（`ast.Attribute(value=ast.Name(id=recv_name))`），且右值 AST 子樹內不含 `ast.Name(id=recv_name)`（此為靜態字面 AST 檢查，不追蹤 `vars()`／`locals()` 等執行期反射）。
   4. **getter（`Return`）維持不變**：僅接受裸 `self.<attr>`，確保 computed getter（如 `return self._a + 1`）仍被拒絕。
-- **語法逐項判定表（與 §2.2 現有 DTO 規則一致）**：
+- **語法逐項判定表（延伸 §2.2 的控制流列舉）**：
   - `await`（`ast.Await`，如 `self._x = await load(v)`）：**非 setter** — `await` 會暫停協程執行並引入非同步控制流轉移，違反無控制流與同步資料存取器語義。
   - `yield` / `yield from`（`ast.Yield` / `ast.YieldFrom`，如 `self._x = yield v`）：**非 setter** — 會將函式轉變為 generator（未迭代即不生效）並引入控制流暫停／恢復。
   - `AugAssign`（`ast.AugAssign`，如 `self._x += v`）：**非 setter** — 同時讀取並修改 `self._x`，屬於狀態累積運算而非純賦值，維持現行拒絕。
@@ -382,13 +381,12 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
   1. **`Box`（呼叫 `Box.norm(v)` → 非 DTO，`0.67`）**：含 `@staticmethod def norm(v): return v.strip()`（歸入 $V_{\text{static}}$，$|V_{\text{static}}|=1 < 2$ → 靜態群組 `null`），以及 `set_a(self, v): self._a = Box.norm(v)`、`get_a`、`set_b(self, v): self._b = v`、`get_b`。因 `set_a` 呼叫 `<ClassName>.norm(v)` 屬呼叫本類別方法，判為非存取器；$V_{\text{cls}}=4$、連通分量 $k=2$（`{set_a, get_a}` 與 `{set_b, get_b}`）→ $C = 1 - (2-1)/(4-1) = \mathbf{0.67}$。
   2. **`PointNorm`（呼叫外部 `v.strip()` 與 `int(v)` → DTO 豁免，`null`）**：`set_a(self, v): self._a = v.strip()`、`get_a`、`set_b(self, v): self._b = int(v)`、`get_b`。無控制流、未呼叫本類別方法、右值無 `self`；$V_{\text{inst}} = V_{\text{cls}}$（4 個皆為存取器），$k=2 > 1$ → 符合 DTO 豁免，**`lcom4 = null, cohesion = null`**。
   3. **`SelfCallBox`（呼叫 `self._clean(v)` → 非 DTO，`0.67`）**：`_clean(self, v): return v.strip()`、`set_a(self, v): self._a = self._clean(v)`、`get_a`、`get_b`。`set_a` 呼叫 `self._clean(v)` 且右值含 `self`，`_clean` 亦非存取器；$V_{\text{cls}}=4$、連通分量 $k=2$（`{set_a, _clean, get_a}` 與 `{get_b}`）→ $C = 1 - (2-1)/(4-1) = \mathbf{0.67}$。
-  4. **`ClsCallBox`（呼叫 `cls.norm(v)` → 非 DTO，`0.67`）**：`@staticmethod def norm(v): return v.strip()`，以及 `set_a(self, v): self._a = cls.norm(v)`（或於方法內透過 `cls.<m>()` 呼叫本類別方法）、`get_a`、`set_b`、`get_b`。因 `cls.<m>()` 計為呼叫本類別方法，`set_a` 判為非存取器，$V_{\text{cls}}=4, k=2 \implies \mathbf{0.67}$。
 - **理由**：
   1. §2.2.A.2 的設計目的為「不懲罰純資料 DTO」，放寬非接收者、無控制流的輕量正規化（如 `value.strip()`、`int(v)`）可避免合法 DTO 被誤判，同時拒絕 `Await`／`Yield`／`YieldFrom`／`AugAssign`／`Lambda` 等帶有控制流或副作用之語法。
-  2. 將 `self.<m>()`、`cls.<m>()` 與 `<ClassName>.<m>()` 一律納為「呼叫本類別方法」，可確保實例方法若依賴同類別靜態／類別輔助方法時，與字面規則一致地計入內聚計算，不因呼叫語法差異產生 `null` 與 `0.67` 分歧。
+  2. 將 `self.<m>()` 與 `<ClassName>.<m>()` 一律納為「呼叫本類別方法」，可確保實例方法若依賴同類別靜態／類別輔助方法時，與字面規則一致地計入內聚計算，不因呼叫語法差異產生 `null` 與 `0.67` 分歧；同時 `cls` 在實例存取器內不具類別接收者語義，視為外部名稱處理，避免與 `<recv_name>.<m>()` 偵測路徑矛盾。
 - **對現有實作與測試的影響**：
   - **需要開立 PR-1 後續修正單**。
-  - `src/qmetrics/cohesion.py`：修改 `_is_single_attr_accessor`（及相關輔助檢查），改為：(a) 拒絕含 `ast.Await`、`ast.Yield`、`ast.YieldFrom`、`ast.Lambda` 之存取器；(b) 拒絕體內出現 `self.<m>()`、`cls.<m>()` 或 `<ClassName>.<m>()` 呼叫；(c) 將 `Assign`（`len(targets) == 1`）／`AnnAssign` 對 `stmt.value` 的 `isinstance(..., (ast.Name, ast.Constant))` 檢查，改為檢查 `stmt.value` AST 子樹內不含 `ast.Name(id=recv_name)`。
+  - `src/qmetrics/cohesion.py`：修改 `_is_single_attr_accessor`（及相關輔助檢查），改為：(a) 拒絕含 `ast.Await`、`ast.Yield`、`ast.YieldFrom`、`ast.Lambda` 之存取器；(b) 拒絕體內出現 `self.<m>()` 或 `<ClassName>.<m>()` 呼叫；(c) 將 `Assign`（`len(targets) == 1`）／`AnnAssign` 對 `stmt.value` 的 `isinstance(..., (ast.Name, ast.Constant))` 檢查，改為檢查 `stmt.value` AST 子樹內不含 `ast.Name(id=recv_name)`。
   - `src/qmetrics/arch_score.py`：**無需修改**。
   - `tests/test_cohesion.py`：新增正例測試（`self._x = value.strip()`、`self._x = int(v)` 豁免為 `null`）與反例測試（`Box.norm(v)` 應為 `0.67`、`await`／`yield`／`self._x += v`／`lambda`／`self._x = self._y` 均不得豁免），並確認既有 computed getter 拒絕測試維持通過。
 
