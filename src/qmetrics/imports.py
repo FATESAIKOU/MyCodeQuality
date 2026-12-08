@@ -19,7 +19,7 @@ INIT = "__init__"
 
 
 def analyze(trees, prefix):
-    """-> {"arch": {...}, "findings": [...], "warnings": [...]} for the modules under prefix.
+    """-> {"arch": {...}, "module_details": [...], "findings": [...], "warnings": [...]} for the modules under prefix.
 
     trees: {repo path: ast.Module}; prefix: "" or "dir/" (from metrics.prefix_of).
     """

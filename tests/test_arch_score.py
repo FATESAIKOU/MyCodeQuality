@@ -61,6 +61,13 @@ def test_s3_1_and_s5_2_hand_calculated_composite_and_module_score():
         top_n=5,
     )
     assert res["formula_version"] == "arch-score-v1"
+    assert res["components"] == {
+        "cohesion": 70.0,
+        "cycle": 50.0,
+        "coupling": 68.75,
+        "complexity": 90.0,
+    }
+    assert res["score"] == 69.75
     assert len(res["worst_modules"]) == 1
     gm = res["worst_modules"][0]
     assert gm["module"] == "pkg.god_module"
@@ -199,3 +206,105 @@ def test_s5_cli_repo_json_and_summary_and_tests_failure_nonblocking(make_repo):
 
     res_bad = _run_repo(r.path, "--top-modules", "-1")
     assert res_bad.returncode == 2
+
+
+def test_s4_1_null_cohesion_not_penalized():
+    """§4.1: module_cohesion=None (e.g. empty __init__.py) gets m_cohesion=100.0 and is not in worst_modules."""
+    res = arch_score.compute_arch_score(
+        applicable=True,
+        src_failures=[],
+        arch={"modules": 1, "modules_in_cycles": 0},
+        module_details={"pkg": _mod("pkg", "src/pkg/__init__.py", in_cycle=False, fan_in=0, fan_out=0)},
+        cohesion_by_path={"src/pkg/__init__.py": _coh(None, lcom4_max=None, weight=0)},
+        cog_units_by_path={"src/pkg/__init__.py": 0},
+        complex_functions_by_path={"src/pkg/__init__.py": 0},
+        functions_by_path={"src/pkg/__init__.py": 0},
+        total_cog_units=0,
+        total_complex_functions=0,
+        top_n=5,
+    )
+    assert res["worst_modules"] == []
+
+
+def test_s4_3_five_key_tie_breaking():
+    """§4.3: 5-key sort (raw ASC, in_cycle DESC, fan_out DESC, complex DESC, path ASC)."""
+    mods = {
+        "m_cycle": _mod("m_cycle", "src/z_cycle.py", in_cycle=True, fan_in=0, fan_out=0),
+        "m_fan_hi": _mod("m_fan_hi", "src/y_fan.py", in_cycle=False, fan_in=0, fan_out=12),
+        "m_comp_hi": _mod("m_comp_hi", "src/x_comp_hi.py", in_cycle=False, fan_in=0, fan_out=4),
+        "m_comp_lo_b": _mod("m_comp_lo_b", "src/b_comp_lo.py", in_cycle=False, fan_in=0, fan_out=4),
+        "m_comp_lo_a": _mod("m_comp_lo_a", "src/a_comp_lo.py", in_cycle=False, fan_in=0, fan_out=4),
+    }
+    cohs = {m["path"]: _coh(1.0, lcom4_max=1, weight=1) for m in mods.values()}
+    cog = {
+        "src/z_cycle.py": 0,
+        "src/y_fan.py": 0,
+        "src/x_comp_hi.py": 10,
+        "src/b_comp_lo.py": 5,
+        "src/a_comp_lo.py": 5,
+    }
+    comp = {
+        "src/z_cycle.py": 0,
+        "src/y_fan.py": 0,
+        "src/x_comp_hi.py": 10,
+        "src/b_comp_lo.py": 5,
+        "src/a_comp_lo.py": 5,
+    }
+    res = arch_score.compute_arch_score(
+        applicable=True,
+        src_failures=[],
+        arch={"modules": 5, "modules_in_cycles": 1},
+        module_details=mods,
+        cohesion_by_path=cohs,
+        cog_units_by_path=cog,
+        complex_functions_by_path=comp,
+        functions_by_path=cog,
+        total_cog_units=20,
+        total_complex_functions=20,
+        top_n=5,
+    )
+    assert [w["module"] for w in res["worst_modules"]] == [
+        "m_cycle",
+        "m_fan_hi",
+        "m_comp_hi",
+        "m_comp_lo_a",
+        "m_comp_lo_b",
+    ]
+
+
+def test_s4_3_unrounded_filter_threshold():
+    """§4.3: raw_score_m=99.996 < 100.0 is included in worst_modules even though rounded score is 100.0."""
+    res = arch_score.compute_arch_score(
+        applicable=True,
+        src_failures=[],
+        arch={"modules": 1, "modules_in_cycles": 0},
+        module_details={"m": _mod("m", "src/m.py", in_cycle=False, fan_in=0, fan_out=0)},
+        cohesion_by_path={"src/m.py": _coh(1.0, lcom4_max=1, weight=1)},
+        cog_units_by_path={"src/m.py": 10000},
+        complex_functions_by_path={"src/m.py": 2},
+        functions_by_path={"src/m.py": 10000},
+        total_cog_units=10000,
+        total_complex_functions=2,
+        top_n=5,
+    )
+    assert len(res["worst_modules"]) == 1
+    assert res["worst_modules"][0]["score"] == 100.0
+    assert res["worst_modules"][0]["raw_score"] < 100.0
+
+
+def test_round_half_up_used_in_arch_score():
+    """§3.1: ROUND_HALF_UP (not banker's rounding) is used for 99.985 -> 99.99."""
+    res = arch_score.compute_arch_score(
+        applicable=True,
+        src_failures=[],
+        arch={"modules": 1, "modules_in_cycles": 0},
+        module_details={"m": _mod("m", "src/m.py", in_cycle=False, fan_in=0, fan_out=0)},
+        cohesion_by_path={"src/m.py": _coh(1.0, lcom4_max=1, weight=1)},
+        cog_units_by_path={"src/m.py": 4000},
+        complex_functions_by_path={"src/m.py": 3},
+        functions_by_path={"src/m.py": 4000},
+        total_cog_units=4000,
+        total_complex_functions=3,
+        top_n=5,
+    )
+    assert res["worst_modules"][0]["score"] == 99.99

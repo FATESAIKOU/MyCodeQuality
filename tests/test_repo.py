@@ -266,6 +266,8 @@ def test_C_A5_syntax_error_handling(make_repo):
     assert d_src["ratios"] is None
     assert d_src["findings"] is None
     assert d_src["parse_failures"] == [{"file": "src/bad.py", "scope": "src"}]
+    assert d_src["arch_score"]["score"] is None
+    assert d_src["arch_score"]["worst_modules"] == []
 
     # Case 2: syntax error in tests
     r_tests = make_repo()
@@ -295,6 +297,8 @@ def test_C_A6_no_py_files_not_applicable(make_repo):
     assert res.rc == 0, res.err
     d = res.data()
     assert d["applicable"] is False
+    assert d["arch_score"]["score"] is None
+    assert d["arch_score"]["worst_modules"] == []
     assert d["totals"]["files"] == 0
     assert d["totals"]["lines"] == 0
     assert d["totals"]["functions"] == 0

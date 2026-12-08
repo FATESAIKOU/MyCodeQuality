@@ -65,6 +65,69 @@ def _module_reasons(
     return sorted(reasons)
 
 
+def _build_worst_modules(
+    sorted_modules: list[dict[str, Any]],
+    cohesion_by_path: dict[str, Any],
+    cog_units_by_path: dict[str, int],
+    complex_functions_by_path: dict[str, int],
+    functions_by_path: dict[str, int],
+    top_n: int,
+) -> list[dict[str, Any]]:
+    worst_candidates: list[dict[str, Any]] = []
+    for m in sorted_modules:
+        path = m["path"]
+        coh = cohesion_by_path[path]
+        m_cohesion = (
+            100.0 * coh.module_cohesion if coh.module_cohesion is not None else 100.0
+        )
+        m_cycle = 0.0 if m["in_cycle"] else 100.0
+        m_coupling = 100.0 * _coupling_factor(m["fan_out"])
+        cog_u = cog_units_by_path.get(path, 0)
+        comp_f = complex_functions_by_path.get(path, 0)
+        m_complexity = 100.0 * (1.0 - comp_f / cog_u) if cog_u > 0 else 100.0
+
+        raw_score_m = (
+            NOMINAL_WEIGHTS["cohesion"] * m_cohesion
+            + NOMINAL_WEIGHTS["cycle"] * m_cycle
+            + NOMINAL_WEIGHTS["coupling"] * m_coupling
+            + NOMINAL_WEIGHTS["complexity"] * m_complexity
+        )
+        if raw_score_m < 100.0:
+            worst_candidates.append(
+                {
+                    "module": m["module"],
+                    "path": path,
+                    "raw_score": raw_score_m,
+                    "score": round_half_up(raw_score_m, 2),
+                    "cohesion": (
+                        round_half_up(100.0 * coh.module_cohesion, 2)
+                        if coh.module_cohesion is not None
+                        else None
+                    ),
+                    "lcom4_max": coh.lcom4_max,
+                    "in_cycle": m["in_cycle"],
+                    "fan_in": m["fan_in"],
+                    "fan_out": m["fan_out"],
+                    "complex_functions": comp_f,
+                    "functions": functions_by_path.get(path, 0),
+                    "reasons": _module_reasons(
+                        coh.module_cohesion, m["in_cycle"], m["fan_out"], comp_f
+                    ),
+                }
+            )
+
+    worst_candidates.sort(
+        key=lambda c: (
+            c["raw_score"],
+            not c["in_cycle"],
+            -c["fan_out"],
+            -c["complex_functions"],
+            c["path"],
+        )
+    )
+    return worst_candidates[:top_n] if top_n > 0 else []
+
+
 def compute_arch_score(
     *,
     applicable: bool,
@@ -126,59 +189,14 @@ def compute_arch_score(
     }
     raw_score = sum(w_eff[d] * float(raw_components[d]) for d in valid_dims)
 
-    worst_candidates: list[dict[str, Any]] = []
-    for m in sorted_modules:
-        path = m["path"]
-        coh = cohesion_by_path[path]
-        m_cohesion = (
-            100.0 * coh.module_cohesion if coh.module_cohesion is not None else 100.0
-        )
-        m_cycle = 0.0 if m["in_cycle"] else 100.0
-        m_coupling = 100.0 * _coupling_factor(m["fan_out"])
-        cog_u = cog_units_by_path.get(path, 0)
-        comp_f = complex_functions_by_path.get(path, 0)
-        m_complexity = 100.0 * (1.0 - comp_f / cog_u) if cog_u > 0 else 100.0
-
-        raw_score_m = (
-            NOMINAL_WEIGHTS["cohesion"] * m_cohesion
-            + NOMINAL_WEIGHTS["cycle"] * m_cycle
-            + NOMINAL_WEIGHTS["coupling"] * m_coupling
-            + NOMINAL_WEIGHTS["complexity"] * m_complexity
-        )
-        if raw_score_m < 100.0:
-            worst_candidates.append(
-                {
-                    "module": m["module"],
-                    "path": path,
-                    "raw_score": raw_score_m,
-                    "score": round_half_up(raw_score_m, 2),
-                    "cohesion": (
-                        round_half_up(100.0 * coh.module_cohesion, 2)
-                        if coh.module_cohesion is not None
-                        else None
-                    ),
-                    "lcom4_max": coh.lcom4_max,
-                    "in_cycle": m["in_cycle"],
-                    "fan_in": m["fan_in"],
-                    "fan_out": m["fan_out"],
-                    "complex_functions": comp_f,
-                    "functions": functions_by_path.get(path, 0),
-                    "reasons": _module_reasons(
-                        coh.module_cohesion, m["in_cycle"], m["fan_out"], comp_f
-                    ),
-                }
-            )
-
-    worst_candidates.sort(
-        key=lambda c: (
-            c["raw_score"],
-            not c["in_cycle"],
-            -c["fan_out"],
-            -c["complex_functions"],
-            c["path"],
-        )
+    worst_modules = _build_worst_modules(
+        sorted_modules,
+        cohesion_by_path,
+        cog_units_by_path,
+        complex_functions_by_path,
+        functions_by_path,
+        top_n,
     )
-    worst_modules = worst_candidates[:top_n] if top_n > 0 else []
 
     return {
         "formula_version": SCORE_FORMULA_VERSION,

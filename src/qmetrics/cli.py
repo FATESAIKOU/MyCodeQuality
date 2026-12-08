@@ -120,6 +120,29 @@ def _fmt_score(v):
     return "unknown" if v is None else f"{v:.2f}"
 
 
+def _render_arch_score(asc):
+    if asc is None:
+        return []
+    if asc["score"] is None:
+        return [f"arch_score: unknown ({asc['formula_version']})"]
+    c = asc["components"]
+    out = [
+        f"arch_score: {asc['score']:.2f} ({asc['formula_version']}; "
+        f"cohesion={_fmt_score(c['cohesion'])}, cycle={_fmt_score(c['cycle'])}, "
+        f"coupling={_fmt_score(c['coupling'])}, complexity={_fmt_score(c['complexity'])})"
+    ]
+    worst = asc.get("worst_modules") or []
+    if worst:
+        out.append(f"worst_modules (top {len(worst)}):")
+        for m in worst:
+            reasons = ", ".join(m["reasons"])
+            out.append(
+                f"  {m['score']:.2f}  {m['path']}  [{reasons}]  "
+                f"lcom4={show(m['lcom4_max'])} fan_out={m['fan_out']} complex={m['complex_functions']}"
+            )
+    return out
+
+
 def render_repo_summary(r):
     out = [
         f"qmetrics repo {r['tool_version']} (schema {r['schema_version']}, python {r['python_version']}, git {r['git_version']})",
@@ -138,26 +161,7 @@ def render_repo_summary(r):
             for f in r["findings"]:
                 fn = f" {f['function']}" if f["function"] else ""
                 out.append(f"  {f['kind']} {f['file']}{fn} {f['value']}")
-    asc = r.get("arch_score")
-    if asc is not None:
-        if asc["score"] is None:
-            out.append(f"arch_score: unknown ({asc['formula_version']})")
-        else:
-            c = asc["components"]
-            out.append(
-                f"arch_score: {asc['score']:.2f} ({asc['formula_version']}; "
-                f"cohesion={_fmt_score(c['cohesion'])}, cycle={_fmt_score(c['cycle'])}, "
-                f"coupling={_fmt_score(c['coupling'])}, complexity={_fmt_score(c['complexity'])})"
-            )
-            worst = asc.get("worst_modules") or []
-            if worst:
-                out.append(f"worst_modules (top {len(worst)}):")
-                for m in worst:
-                    reasons = ", ".join(m["reasons"])
-                    out.append(
-                        f"  {m['score']:.2f}  {m['path']}  [{reasons}]  "
-                        f"lcom4={show(m['lcom4_max'])} fan_out={m['fan_out']} complex={m['complex_functions']}"
-                    )
+    out.extend(_render_arch_score(r.get("arch_score")))
     for f in r["parse_failures"]:
         out.append(f"parse_failure ({f['scope']}): {f['file']} -> undetermined")
     out += [f"warning: {w}" for w in r["warnings"]]
