@@ -480,7 +480,7 @@ mcq-report arch-weekly \
 #### 10.3.3 窗口歸屬與同 repo 同週多筆選取（§6.1 第 3 點）
 1. **Manifest 全檢範圍**：讀取 `artifacts.json` 時，先對**所有** entry 進行格式（欄位存在與型別、`repo` 為合法 `OWNER/REPO`、`committed_at`/`artifact_created_at` 嚴格 UTC 格式）與 `path` 安全性檢查（拒絕絕對路徑、`..` 與 symlink）；任一 entry 違規即 exit 2 `bad_manifest`。以 `entry["repo"]`（大小寫無關）與 `committed_at` 篩選：窗外或不在 `--repos` 清單內的 entry **只做到此層檢查**，不讀取也不驗證其 `index.json` 與 `qmetrics-repo.json` 的 `sha256`。
 2. **窗口歸屬**：以 `committed_at`（對齊 `docs/periodic.md` §4，code artifact 日期取 committer date）判斷是否落入目標 ISO 週 `[from, to)`。
-3. **排序取一**：對落入目標窗口且 `entry["repo"]` 在 `--repos` 清單內的候選，依 §6.1 第 3 點排序為每個 `(repo, week)` 取第一筆代表：
+3. **排序取一**：對落入目標窗口且 `entry["repo"]` 在 `--repos` 清單內的候選（大小寫無關），依 §6.1 第 3 點排序為每個 `(repo, week)` 取第一筆代表：
    `(committed_at DESC, artifact_created_at DESC, artifact_name ASC)`
 4. **先選後驗與 `index.json` 交叉核對**：選出代表後，讀取 `<path>/index.json` 確認 `kind == "mcq-report-index"`、`schema_version == 1`、`report == "code"`，並確認 `index.json` 的 `repo` 與 `entry["repo"]` 一致（大小寫無關；若不一致則 exit 2 `bad_manifest`）；接著驗證 `index.json` 的 `files[]` 中 `qmetrics-repo.json` 之 `sha256` 與內容。若代表之 `index.json`（除 `repo` 不一致外）或 `qmetrics-repo.json` 缺漏／損壞，該 repo 直接記為 `invalid_artifact`（`score = null`），**不靜默退回較舊 commit**。
 
@@ -625,7 +625,7 @@ mcq-report arch-weekly \
 #### 10.5.2 錯誤處理與 Exit Code 約定
 - **`EXIT_OK = 0`**：週報成功產出。**個別 repo 無法算分**（`missing_artifact`、`not_applicable`、`src_failures`、`no_modules`、`invalid_artifact`）皆記於 `repos[]` 與 `summary.null_by_reason`，**不使整體失敗**（對齊 §6.1 第 1 點）。
 - **`EXIT_TOOL_ERROR = 2`**（stderr 單行 `mcq-report: error <code>: <msg>`）：僅於全域輸入無法產出合法週報時觸發：
-  - `bad_arguments` / `bad_week`（無效 `--week`）、`bad_repos`（清單格式或重複錯）、`bad_artifacts_dir` / `missing_manifest` / `bad_manifest`（缺 `artifacts.json`、格式錯、路徑含 `..` 或 symlink）、`bad_prev_report`（`--prev` 非 `mcq-arch-weekly` v1 或非緊鄰前週）、`bad_task_table`（`--task-table` 非 `mcq-weekly-table` v1/v2）、`unreadable` / `bad_json`。
+  - `bad_arguments` / `bad_week`（無效 `--week`）、`bad_repos`（清單格式或重複錯）、`bad_artifacts_dir` / `missing_manifest` / `bad_manifest`（缺 `artifacts.json`、格式錯、路徑含 `..` 或 symlink、`index.json` 的 `repo` 與 `entry["repo"]` 不一致）、`bad_prev_report`（`--prev` 非 `mcq-arch-weekly` v1 或非緊鄰前週）、`bad_task_table`（`--task-table` 非 `mcq-weekly-table` v1/v2）、`unreadable` / `bad_json`。
 
 ### 10.6 契約編號（C-1 – C-9）
 

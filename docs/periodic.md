@@ -357,3 +357,23 @@ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"])' out/i
 - `formula_version`：固定為 `"arch-score-v1"`（內聚 40% ＋ 無循環依賴 20% ＋ 扇出耦合 20% ＋ 複雜度護欄 20%；`null` 維度會對其餘有效維度依原權重比例重正規化並寫入 `weights`）。
 - 無法計算時（`applicable=false`、`src_failures` 非空、`arch.modules == 0` 或無任何有效維度）採 fail-closed：`score = null`、`raw_score = null`、`worst_modules = []`，純文字摘要顯示 `arch_score: unknown (arch-score-v1)`。
 - 設計細節見 [docs/design-notes/109-architecture-score.md](design-notes/109-architecture-score.md)。
+
+### 10.1 週報彙總（`mcq-report arch-weekly`）
+
+`mcq-report arch-weekly` 為純離線彙總指令，從本地已解壓的 code artifact 目錄（含 `artifacts.json` 清單與各子目錄內的 `index.json`、`qmetrics-repo.json`）產出 `mcq-arch-weekly`（`schema_version: 1`）JSON 與可選的 Markdown 週報：
+
+```bash
+mcq-report arch-weekly \
+  --repos repos.json \
+  --week 2026-W49 \
+  --artifacts ./code-artifacts \
+  --out arch-weekly.json \
+  --md arch-weekly.md \
+  [--prev prev-arch-weekly.json] \
+  [--task-table mcq-weekly-table.json]
+```
+
+- `--repos`：採用 `mcq-weekly-repos`（`schema_version: 1`）格式，列出週報涵蓋的所有 repo（例如 `FATESAIKOU/MyCodeQuality` 與第二個團隊內 Python repo）。
+- `--week`：指定目標 ISO 週（`YYYY-Www`），不讀取系統時鐘；同 repo 同週多筆時依 `(committed_at DESC, artifact_created_at DESC, artifact_name ASC)` 取代表。
+- `--task-table`：可選傳入同週 `mcq-weekly-table` JSON（`schema_version` 1 或 2），於 `--md` 輸出時與架構分數週報並列呈現（唯讀不寫回）。
+

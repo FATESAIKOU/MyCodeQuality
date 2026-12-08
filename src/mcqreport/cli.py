@@ -9,6 +9,15 @@ import os
 import re
 import sys
 
+from mcqreport.arch_weekly import (
+    build_arch_weekly,
+    load_manifest,
+    load_prev_report,
+    load_repos,
+    load_task_table,
+    parse_iso_week,
+    render_md as render_arch_md,
+)
 from mcqreport.common import ToolError, parse_utc, read_json_file, render_json
 from mcqreport.compare import compare_tables, render_md as render_compare_md
 from mcqreport.index import build_index
@@ -89,6 +98,16 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("after", help="mcq-weekly-table JSON for the later window")
     cp.add_argument("--out", required=True, help="output path for compare JSON")
     cp.add_argument("--md", default=None, help="optional human-readable Markdown table")
+
+    # arch-weekly
+    aw = sub.add_parser("arch-weekly", help="weekly architecture score report from code artifacts")
+    aw.add_argument("--repos", required=True, help="mcq-weekly-repos JSON file")
+    aw.add_argument("--week", required=True, help="target ISO week (YYYY-Www)")
+    aw.add_argument("--artifacts", required=True, help="directory of unpacked code artifacts with artifacts.json")
+    aw.add_argument("--out", required=True, help="output path for mcq-arch-weekly JSON")
+    aw.add_argument("--prev", default=None, help="optional previous ISO week mcq-arch-weekly JSON")
+    aw.add_argument("--md", default=None, help="optional Markdown report output path")
+    aw.add_argument("--task-table", default=None, help="optional mcq-weekly-table JSON to juxtapose in Markdown")
 
     return p
 
@@ -235,6 +254,21 @@ def _run_compare(args) -> int:
     return EXIT_OK
 
 
+def _run_arch_weekly(args) -> int:
+    window = parse_iso_week(args.week)
+    repos = load_repos(args.repos)
+    entries = load_manifest(args.artifacts)
+    prev_report = load_prev_report(args.prev, window["prev_iso_week"]) if args.prev is not None else None
+    task_table = load_task_table(args.task_table) if args.task_table is not None else None
+    report = build_arch_weekly(repos, entries, window, prev_report=prev_report)
+    with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(render_json(report))
+    if args.md is not None:
+        with open(args.md, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(render_arch_md(report, task_table=task_table))
+    return EXIT_OK
+
+
 def main(argv=None) -> int:
     parser = build_parser()
     try:
@@ -247,6 +281,8 @@ def main(argv=None) -> int:
             return _run_table(args)
         if args.cmd == "compare":
             return _run_compare(args)
+        if args.cmd == "arch-weekly":
+            return _run_arch_weekly(args)
         return _run_select(args)
     except ToolError as e:
         sys.stderr.write(f"mcq-report: error {e.code}: {_one_line(e.message)}\n")
