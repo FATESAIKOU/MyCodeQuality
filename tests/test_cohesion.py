@@ -283,3 +283,115 @@ def g1():
     # ROUND_HALF_UP check (not banker's rounding)
     assert round_half_up(2.675, 2) == 2.68
     assert round_half_up(0.12345, 4) == 0.1235
+
+
+def test_factory_with_cls_constant():
+    src = """
+class D:
+    K = 1
+    DEFAULTS = {"x": 1}
+
+    def get_x(self):
+        return self._x
+
+    @classmethod
+    def make(cls):
+        return cls(cls.K)
+
+    @classmethod
+    def from_defaults(cls):
+        return cls(**cls.DEFAULTS)
+"""
+    mod = analyze_module_cohesion(src)
+    assert len(mod.units) == 1
+    u = mod.units[0]
+    assert u.name == "D"
+    assert u.lcom4 is None
+    assert u.cohesion is None
+
+
+def test_accessor_rejects_computation_and_calls():
+    src = """
+SCALE = 2
+
+def helper(v):
+    return v
+
+class Computed:
+    def get_a(self):
+        return self._a + 1
+
+    def get_b(self):
+        return self._b.strip()
+
+class HelperCall:
+    def get_a(self):
+        return helper(self._a)
+
+    def get_b(self):
+        return self._b * SCALE
+"""
+    mod = analyze_module_cohesion(src)
+    by_name = {u.name: u for u in mod.units}
+    assert by_name["Computed"].lcom4 == 2
+    assert by_name["Computed"].cohesion == 0.0
+    assert by_name["HelperCall"].lcom4 == 2
+    assert by_name["HelperCall"].cohesion == 0.0
+
+
+def test_long_elif_chain_no_recursion_error():
+    lines = ["if cond0:", "    def f0(): return 0"]
+    for i in range(1, 1005):
+        lines.append(f"elif cond{i}:")
+        lines.append(f"    def f{i}(): return {i}")
+    src = "\n".join(lines)
+    mod = analyze_module_cohesion(src)
+    mod_units = [u for u in mod.units if u.kind == "module"]
+    assert len(mod_units) == 1
+    assert mod_units[0].node_count == 1005
+
+
+def test_static_group_ignores_inherited_class_attr():
+    import ast
+    from qmetrics.cohesion import analyze_class
+
+    src = """
+class Base:
+    K = 1
+
+class U(Base):
+    @staticmethod
+    def a():
+        return U.K
+
+    @staticmethod
+    def b():
+        return U.K
+
+    @staticmethod
+    def c():
+        return 9
+"""
+    tree = ast.parse(src)
+    u_node = tree.body[1]
+    _, static_unit = analyze_class(u_node, set())
+    assert static_unit is not None
+    assert static_unit.lcom4 == 3
+    assert static_unit.cohesion == 0.0
+
+
+def test_decorator_setter_name_must_match_method():
+    src = """
+class C:
+    @d.setter
+    def foo(self):
+        return self._x
+
+    @d.getter
+    def bar(self):
+        return self._y
+"""
+    mod = analyze_module_cohesion(src)
+    assert len(mod.units) == 1
+    assert mod.units[0].lcom4 == 2
+    assert mod.units[0].cohesion == 0.0

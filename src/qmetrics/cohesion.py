@@ -101,7 +101,12 @@ def _decorator_names(func: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[bool
                 is_class = True
             elif dec.id == "property":
                 is_prop = True
-        elif isinstance(dec, ast.Attribute) and dec.attr in {"setter", "deleter", "getter"}:
+        elif (
+            isinstance(dec, ast.Attribute)
+            and dec.attr in {"setter", "deleter", "getter"}
+            and isinstance(dec.value, ast.Name)
+            and dec.value.id == func.name
+        ):
             is_prop = True
     return is_static, is_class, is_prop
 
@@ -174,6 +179,10 @@ def _collect_receiver_attrs_and_calls(
     return attrs, called_methods
 
 
+def _is_recv_attr(node: ast.AST, recv_name: str) -> bool:
+    return isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == recv_name
+
+
 def _is_single_attr_accessor(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """Check §2.2.A single-attribute accessor definition."""
     _, _, is_prop = _decorator_names(func)
@@ -185,9 +194,40 @@ def _is_single_attr_accessor(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bo
     if recv_name is None:
         return False
     attrs, called_methods = _collect_receiver_attrs_and_calls(func, recv_name)
-    if called_methods:
+    if called_methods or len(attrs) != 1:
         return False
-    return len(attrs) == 1
+
+    stmts = list(func.body)
+    if (
+        stmts
+        and isinstance(stmts[0], ast.Expr)
+        and isinstance(stmts[0].value, ast.Constant)
+        and isinstance(stmts[0].value.value, str)
+    ):
+        stmts = stmts[1:]
+    if not stmts:
+        return False
+
+    for stmt in stmts:
+        if isinstance(stmt, ast.Return):
+            if stmt.value is not None and not _is_recv_attr(stmt.value, recv_name):
+                return False
+        elif isinstance(stmt, ast.Assign):
+            if len(stmt.targets) != 1 or not _is_recv_attr(stmt.targets[0], recv_name):
+                return False
+            if not isinstance(stmt.value, (ast.Name, ast.Constant)):
+                return False
+        elif isinstance(stmt, ast.AnnAssign):
+            if not _is_recv_attr(stmt.target, recv_name):
+                return False
+            if stmt.value is not None and not isinstance(stmt.value, (ast.Name, ast.Constant)):
+                return False
+        elif isinstance(stmt, ast.Delete):
+            if len(stmt.targets) != 1 or not _is_recv_attr(stmt.targets[0], recv_name):
+                return False
+        else:
+            return False
+    return True
 
 
 def _is_pure_factory(
@@ -212,8 +252,8 @@ def _is_pure_factory(
             return False
         if isinstance(node, ast.Name) and node.id == "self":
             return False
-        if isinstance(node, ast.Attribute):
-            if isinstance(node.value, ast.Name) and node.value.id in allowed_ctor_names:
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if isinstance(node.func.value, ast.Name) and node.func.value.id in allowed_ctor_names:
                 return False
 
     last_stmt = func.body[-1]
@@ -442,6 +482,14 @@ def analyze_class(
             s_mod = mod_symbols if mod_symbols is not None else set()
             static_names = {m.name: i for i, m in enumerate(v_static)}
             sym_sets: list[set[str]] = []
+            class_top_attrs: set[str] = set()
+            for stmt in cls_node.body:
+                if isinstance(stmt, ast.Assign):
+                    for target in stmt.targets:
+                        class_top_attrs.update(_extract_target_names(target))
+                elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                    class_top_attrs.add(stmt.target.id)
+
             edges: list[tuple[int, int]] = []
             for i, m in enumerate(v_static):
                 reads, _ = _collect_symbol_reads(m, s_mod)
@@ -455,7 +503,7 @@ def analyze_class(
                             continue
                     if isinstance(node, ast.Attribute):
                         if isinstance(node.value, ast.Name) and node.value.id == cls_node.name:
-                            if node.attr not in static_names:
+                            if node.attr not in static_names and node.attr in class_top_attrs:
                                 cls_syms.add(f"{cls_node.name}.{node.attr}")
                 sym_sets.append(reads | cls_syms)
 
@@ -480,47 +528,47 @@ def analyze_class(
 def _collect_top_level_functions(tree: ast.Module) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
     """Collect module top-level functions (not inside ClassDef or FunctionDef)."""
     funcs: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
-
-    def visit(stmts: Sequence[ast.stmt]) -> None:
-        for stmt in stmts:
-            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                funcs.append(stmt)
-            elif isinstance(stmt, ast.ClassDef):
-                continue
-            else:
-                for child in ast.iter_child_nodes(stmt):
-                    if isinstance(child, ast.stmt):
-                        visit([child])
-                    elif isinstance(child, ast.excepthandler):
-                        visit(child.body)
-                    elif hasattr(ast, "match_case") and isinstance(child, ast.match_case):
-                        visit(child.body)
-
-    visit(tree.body)
+    stack: list[ast.stmt] = list(reversed(tree.body))
+    while stack:
+        stmt = stack.pop()
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            funcs.append(stmt)
+        elif isinstance(stmt, ast.ClassDef):
+            continue
+        else:
+            children_stmts: list[ast.stmt] = []
+            for child in ast.iter_child_nodes(stmt):
+                if isinstance(child, ast.stmt):
+                    children_stmts.append(child)
+                elif isinstance(child, ast.excepthandler):
+                    children_stmts.extend(child.body)
+                elif hasattr(ast, "match_case") and isinstance(child, ast.match_case):
+                    children_stmts.extend(child.body)
+            stack.extend(reversed(children_stmts))
     return funcs
 
 
 def _collect_top_level_classes(tree: ast.Module) -> list[ast.ClassDef]:
     """Collect ClassDef nodes not inside FunctionDef/AsyncFunctionDef."""
     classes: list[ast.ClassDef] = []
-
-    def visit(stmts: Sequence[ast.stmt]) -> None:
-        for stmt in stmts:
-            if isinstance(stmt, ast.ClassDef):
-                classes.append(stmt)
-                visit(stmt.body)
-            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            else:
-                for child in ast.iter_child_nodes(stmt):
-                    if isinstance(child, ast.stmt):
-                        visit([child])
-                    elif isinstance(child, ast.excepthandler):
-                        visit(child.body)
-                    elif hasattr(ast, "match_case") and isinstance(child, ast.match_case):
-                        visit(child.body)
-
-    visit(tree.body)
+    stack: list[ast.stmt] = list(reversed(tree.body))
+    while stack:
+        stmt = stack.pop()
+        if isinstance(stmt, ast.ClassDef):
+            classes.append(stmt)
+            stack.extend(reversed(stmt.body))
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        else:
+            children_stmts: list[ast.stmt] = []
+            for child in ast.iter_child_nodes(stmt):
+                if isinstance(child, ast.stmt):
+                    children_stmts.append(child)
+                elif isinstance(child, ast.excepthandler):
+                    children_stmts.extend(child.body)
+                elif hasattr(ast, "match_case") and isinstance(child, ast.match_case):
+                    children_stmts.extend(child.body)
+            stack.extend(reversed(children_stmts))
     return classes
 
 
