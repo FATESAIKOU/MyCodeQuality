@@ -16,7 +16,7 @@
 | 3. 版本釘選 | 固定常數 `SCORE_FORMULA_VERSION = "arch-score-v1"` 寫入 `qmetrics-repo.json`；搭配 `index.json`（格式不變）的 `qmetrics_ref`（強制 40 碼 commit SHA）、`python_version`、`rev` 共同構成可重現四元組。 |
 | 4. 介面擴充 | `qmetrics repo --json` 維持 `REPO_SCHEMA_VERSION = 1`（additive），所有回傳分支（含 `src_failures` 早退與 `applicable=false`）皆新增頂層 `arch_score` 物件；文字摘要統一名為 `arch_score:`。 |
 | 5. 最差模組清單 | 每個模組計算確定性 `score`（0–100，**越高越健康**）與字母序 `reasons[]`，以未四捨五入原始值過濾（`< 100.0`）並依 `(raw_score ASC, in_cycle DESC, fan_out DESC, complex_functions DESC, path ASC)` 排序輸出 Top $N$（預設 5）。 |
-| 6. 每週算分與週報 | 複用週一 `code-quality-report.yml` 產出快照；週報涵蓋所有可算 Python repo（不能算者列原因、不當失敗）；僅在 `(qmetrics_ref, python_version, formula_version)` 完全相同時計算 `delta_vs_prev_week`。**不自動開單**，PR-3 併入 `mcq-report` 子指令輸出週報彙總與 `worst_modules` 供每期檢討；最低實算驗收為 `MyCodeQuality` 與 `MyPublicRelations`。 |
+| 6. 每週算分與週報 | 複用週一 `quality-report.yml`（呼叫 reusable `code-quality-report.yml`）產出快照；週報涵蓋所有可算 Python repo（不能算者列原因、不當失敗）；僅在 `(qmetrics_ref, python_version, formula_version)` 完全相同時計算 `delta_vs_prev_week`。**不自動開單**，PR-3 併入 `mcq-report` 子指令輸出週報彙總與 `worst_modules` 供每期檢討；最低實算驗收為至少兩個真實 repo（`FATESAIKOU/MyCodeQuality` 與第二個團隊內 Python repo）。 |
 
 ---
 
@@ -33,7 +33,7 @@
    - **無內聚指標**：無法辨識「職責過多、方法／函式彼此無關」的上帝類別或大雜燴模組。
    - **無合成分數**：缺乏單一可追蹤趨勢的架構健康分數，也無 `formula_version` 釘選機制。
    - **無模組級明細與最差模組清單**：`arch` 只有全域最大值與 package 層數據，無法直接定位「該修哪幾個 `.py` 模組」。
-   - **無「依分數開改善單」流程**：現有 `.github/workflows/code-quality-report.yml` 標註為 *Report only*，沒有門檻觸發與 PM 派單閉環。
+   - **無跨 repo 週報彙總**：現有 `.github/workflows/code-quality-report.yml` 標註為 *Report only*，僅產出單一 repo 快照，缺乏跨 repo 架構分數與最差模組週報彙總（本設計不自動開單，改供每期檢討人工引用，見 §6.2）。
 
 ---
 
@@ -323,6 +323,6 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
 
 1. **週報實算與最低雙 Repo 門檻**：
    - 週報可對所有可算的 Python repo 實算出分數與 `worst_modules` 清單（不能算的 repo 列出原因、不當成失敗）。
-   - 最低驗收門檻為至少兩個真實 repo 完成實算與驗證：**`FATESAIKOU/MyCodeQuality`** 與 **`FATESAIKOU/MyPublicRelations`**。
+   - 最低驗收門檻為至少兩個真實 repo 完成實算與驗證：**`FATESAIKOU/MyCodeQuality`** 與第二個團隊內 Python repo（由 PM 於實作驗收時指名，不寫入公開文件）。
 2. **檢討對照與分數變化可見性**：
    - 週報可清楚列出各 repo 分數、`delta_vs_prev_week` 與 `worst_modules`；人工依每期檢討開立之改善完成後，其分數變化可從週報前後週對照中看出（PR-3 CI 層以 synthetic 前後週 fixture 驗證分數與 `worst_modules` 變化可見）。
