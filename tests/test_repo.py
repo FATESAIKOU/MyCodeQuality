@@ -234,7 +234,7 @@ def ast_fn_2():
     sorted_findings = sorted(findings, key=lambda x: (x["kind"], x["file"], x["function"] or "", x["value"]))
     assert findings == sorted_findings
 
-    # No floats anywhere
+    # No floats anywhere in legacy fields (arch_score uses floats by design)
     def check_no_floats(val, path=""):
         assert not isinstance(val, float), f"Found float at {path}: {val}"
         if isinstance(val, dict):
@@ -244,7 +244,7 @@ def ast_fn_2():
             for i, v in enumerate(val):
                 check_no_floats(v, f"{path}[{i}]")
 
-    check_no_floats(d)
+    check_no_floats({k: v for k, v in d.items() if k != "arch_score"})
 
 
 def test_C_A5_syntax_error_handling(make_repo):
