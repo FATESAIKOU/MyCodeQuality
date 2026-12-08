@@ -1,8 +1,8 @@
-# #109 架構分數：內聚（聚合）＋耦合合成分數與改善流程設計（第四版）
+# #109 架構分數：內聚（聚合）＋耦合合成分數與改善流程設計（第五版）
 
-- 狀態：第四版，已依第三版複審報告（`rev110c-report.md`，中 3／低 5／nit 2）修訂；待複審與 PM（`mycodequality-pm-w1`）核准。
+- 狀態：第五版，已依第四版複審報告（`rev110d-report.md`，高 1／低 1）修訂；待複審與 PM（`mycodequality-pm-w1`）核准。
 - 範圍：純設計文件，**不含**實作程式碼、**不含**真實 repo 實算數據。
-- 依據：`FATESAIKOU/MyCodeQuality#109`、`/home/worker/work/MyCodeQuality-team/ARCH-HANDOFF.md`、現行程式基線 `88a3752`（`qmetrics 0.9.0`、`REPO_SCHEMA_VERSION = 1`）、`rev110-report.md`、`rev110b-report.md`、`rev110c-report.md`。
+- 依據：`FATESAIKOU/MyCodeQuality#109`、`/home/worker/work/MyCodeQuality-team/ARCH-HANDOFF.md`、現行程式基線 `88a3752`（`qmetrics 0.9.0`、`REPO_SCHEMA_VERSION = 1`）、`rev110-report.md`、`rev110b-report.md`、`rev110c-report.md`、`rev110d-report.md`。
 - 核心原則：**100% 確定性靜態分析（stdlib `ast` only，無 LLM／無 AI）**、**Pin 版本可重現**、**向後相容（additive schema）**。
 
 ---
@@ -62,7 +62,7 @@
    - **單一屬性存取器（Accessor）定義**：方法屬於以下任一者，且其 body 內無任何分支／迴圈控制流（無 `If`/`For`/`AsyncFor`/`While`/`Try`/`Match`），僅對單一實例屬性（`self.<attr>`）做讀取、賦值或刪除：
      - 帶有 `@property`（或 `@<name>.setter` / `@<name>.deleter`）裝飾器；或
      - 方法名以 `get_` / `set_` 開頭。
-   - **純建構工廠（Factory）定義（低-4、nit-2 定案）**：`@classmethod` 或 `@staticmethod` 滿足其 body 內無分支／迴圈控制流（無 `If`/`For`/`AsyncFor`/`While`/`Try`/`Match`）、無 `ast.Global` / `ast.Nonlocal`、無對本類別其他方法或 `self` 的呼叫，且其最後（或唯一）陳述式為 `return cls(...)` 或 `return <ClassName>(...)`（允許前序單純區域賦值做引數拆解或呼叫標準函式解析，如 `json.loads(s)`）。
+   - **純建構工廠（Factory）定義（低-4、nit-2、v5 低-1 定案）**：`@classmethod` 或 `@staticmethod` 滿足其 body 內無分支／迴圈控制流（無 `If`/`For`/`AsyncFor`/`While`/`Try`/`Match`）、無 `ast.Global` / `ast.Nonlocal`、無對本類別其他方法或 `self` 的呼叫，且其最後（或唯一）陳述式為 `return cls(...)` 或 `return <ClassName>(...)`（允許於前序區域變數賦值或直接在 `return` 引數內呼叫標準函式解析，如 `data = json.loads(s); return ClassName(**data)` 或 `return ClassName(**json.loads(s))`）。
    - **判定集合（嚴格寫回 $V_{\text{cls}}$，中-1 定案）**：
      - 令 $V_{\text{inst}} = \{u \in V_{\text{cls}} \mid u \text{ 不帶 } \texttt{@classmethod}\}$（即 $V_{\text{cls}}$ 中所有實例方法與 `@property`，已天然排除 `__init__`、`__new__`、`__init_subclass__`、dunder 及 `@staticmethod`）。
      - 令 $V_{\text{factory}} = \{u \in V_{\text{cls}} \mid u \text{ 為純建構工廠}\}$。
@@ -75,6 +75,12 @@
      - `PointRow`（同 ＋ `@classmethod from_row`）：$V_{\text{inst}}$ 5 個存取器、$V_{\text{factory}} = \{\text{from\_row}\}$、$|V_{\text{cls}}|=6, k=6 > 1$ → `null`（N1）。
      - `Cache`（`get_value` ＋ `set_value` 共享 `_cache`）：$|V_{\text{cls}}|=2 \ge 2, k=1$ → 保留 `1.0`（N3、低-1）。
      - `Service`（3 個業務方法 ＋ `@classmethod from_cfg`）：非 DTO，$V_{\text{cls}}=4, k=2 \implies C = 1 - (2-1)/(4-1) = 0.67$（低-5）。
+3. **一般類別連邊與計算（高-1 補回）**：
+   - 若 $|V_{\text{cls}}| < 2$，該單元 `lcom4 = null`、`cohesion = null`。
+   - 對每個方法 $u \in V_{\text{cls}}$，取其第一個參數名稱為 `recv_name`（實例方法通常為 `self`，`@classmethod` 通常為 `cls`；若無參數則無接收者屬性）。
+   - **共用屬性邊**：在方法 $u$ 的 AST 內（不進入巢狀 `ClassDef`），收集所有 `ast.Attribute(value=ast.Name(id=recv_name), attr=a)` 的 `a`（含 `Load`／`Store`／`Del`，排除直接作為 `ast.Call.func` 呼叫的方法名稱，避免與呼叫邊語義重疊）。若兩方法共享至少一個屬性名 $a$，連邊 $(u, v)$。
+   - **方法互叫邊**：若方法 $u$ 內出現 `ast.Call(func=ast.Attribute(value=ast.Name(id=recv_name), attr=v))` 且 $v \in V_{\text{cls}}$（$v \ne u$），連邊 $(u, v)$。
+   - 求 $(V_{\text{cls}}, E_{\text{cls}})$ 之連通分量數 $k \ge 1$（本規則亦同時作為上述第 2 點 DTO 豁免判定時「未豁免前 LCOM4」之計算依據）。
 
 #### B. Static 方法群組單元（M1、N1、低-2 定案）
 - **背景**：若工具類別大量使用 `@staticmethod`，完全排除會使其成為盲區。
