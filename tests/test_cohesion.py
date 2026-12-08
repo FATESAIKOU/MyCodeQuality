@@ -1,0 +1,285 @@
+"""Synthetic unit tests for deterministic AST cohesion metrics (LCOM4)."""
+
+from __future__ import annotations
+
+from qmetrics.cohesion import (
+    aggregate_repo_cohesion,
+    analyze_module_cohesion,
+    round_half_up,
+)
+
+
+def test_class_lcom4_excludes_dunder_and_init_and_requires_two_nodes() -> None:
+    src = """
+class SingleMethod:
+    def __init__(self, x):
+        self.x = x
+
+    def __repr__(self):
+        return f"{self.x}"
+
+    def compute(self):
+        return self.x + 1
+"""
+    res = analyze_module_cohesion(src)
+    assert len(res.units) == 1
+    assert res.units[0].lcom4 is None
+    assert res.units[0].cohesion is None
+    assert res.module_cohesion is None
+
+
+def test_class_lcom4_shared_attr_and_method_call_edges() -> None:
+    src = """
+class Order:
+    def __init__(self, a, b):
+        self.a = a
+        self.b = b
+
+    def step1(self):
+        return self.a + 1
+
+    def step2(self):
+        return self.step1() * 2
+
+    def unrelated(self):
+        return self.b
+"""
+    res = analyze_module_cohesion(src)
+    unit = res.units[0]
+    assert unit.node_count == 3
+    assert unit.lcom4 == 2
+    assert round_half_up(unit.cohesion or 0.0, 2) == 0.5
+
+
+def test_class_lcom4_dto_point_example_exempted_to_null() -> None:
+    src = """
+class Point:
+    def __init__(self, x, y, z, w, v):
+        self._x = x
+        self._y = y
+        self._z = z
+        self._w = w
+        self._v = v
+
+    @property
+    def x(self):
+        return self._x
+
+    @property
+    def y(self):
+        return self._y
+
+    @property
+    def z(self):
+        return self._z
+
+    @property
+    def w(self):
+        return self._w
+
+    @property
+    def v(self):
+        return self._v
+"""
+    res = analyze_module_cohesion(src)
+    assert res.units[0].lcom4 is None
+    assert res.units[0].cohesion is None
+    assert res.module_cohesion is None
+
+
+def test_class_lcom4_dto_point_row_with_classmethod_factory_exempted_to_null() -> None:
+    src = """
+class PointRow:
+    def __init__(self, x, y, z, w, v):
+        self._x = x
+        self._y = y
+        self._z = z
+        self._w = w
+        self._v = v
+
+    @property
+    def x(self):
+        return self._x
+
+    @property
+    def y(self):
+        return self._y
+
+    @property
+    def z(self):
+        return self._z
+
+    @property
+    def w(self):
+        return self._w
+
+    @property
+    def v(self):
+        return self._v
+
+    @classmethod
+    def from_row(cls, row):
+        data = dict(row)
+        return cls(**data)
+"""
+    res = analyze_module_cohesion(src)
+    assert res.units[0].node_count == 6
+    assert res.units[0].lcom4 is None
+    assert res.units[0].cohesion is None
+    assert res.module_cohesion is None
+
+
+def test_class_lcom4_dto_cache_paired_accessors_kept_as_one() -> None:
+    src = """
+class Cache:
+    def get_value(self):
+        return self._cache
+
+    def set_value(self, val):
+        self._cache = val
+"""
+    res = analyze_module_cohesion(src)
+    unit = res.units[0]
+    assert unit.node_count == 2
+    assert unit.lcom4 == 1
+    assert unit.cohesion == 1.0
+    assert res.module_cohesion == 1.0
+
+
+def test_class_lcom4_non_dto_service_with_factory_includes_factory_node() -> None:
+    src = """
+class Service:
+    def __init__(self, cfg):
+        self.cfg = cfg
+
+    def load(self):
+        return self.cfg
+
+    def run(self):
+        return self.load()
+
+    def validate(self):
+        return self.cfg is not None
+
+    @classmethod
+    def from_cfg(cls, cfg):
+        return cls(cfg)
+"""
+    res = analyze_module_cohesion(src)
+    unit = res.units[0]
+    assert unit.node_count == 4
+    assert unit.lcom4 == 2
+    assert round_half_up(unit.cohesion or 0.0, 2) == 0.67
+
+
+def test_class_static_group_cohesion_and_dto_static_factory_exemption() -> None:
+    src = """
+class MathUtil:
+    SCALE = 2
+
+    @staticmethod
+    def add(a, b):
+        return a + b
+
+    @staticmethod
+    def add_scaled(a, b):
+        return MathUtil.add(a, b) * MathUtil.SCALE
+
+    @staticmethod
+    def unrelated():
+        return 42
+
+
+class DtoWithStaticFactories:
+    @property
+    def x(self):
+        return self._x
+
+    @staticmethod
+    def from_a(a):
+        return DtoWithStaticFactories(a)
+
+    @staticmethod
+    def from_b(b):
+        return DtoWithStaticFactories(b)
+"""
+    res = analyze_module_cohesion(src)
+    math_static = [u for u in res.units if u.name == "MathUtil.__static__"][0]
+    assert math_static.node_count == 3
+    assert math_static.lcom4 == 2
+    assert math_static.cohesion == 0.5
+
+    dto_static = [u for u in res.units if u.name == "DtoWithStaticFactories.__static__"][0]
+    assert dto_static.lcom4 is None
+    assert dto_static.cohesion is None
+
+
+def test_module_lcom4_conditional_defs_and_scoping_rules() -> None:
+    src = """
+import os
+
+SHARED_CFG = 1
+OTHER_CFG = 2
+FLAG = True
+
+if FLAG:
+    def branch_fn():
+        return SHARED_CFG
+else:
+    def branch_fn():
+        return OTHER_CFG
+
+def caller():
+    return branch_fn()
+
+def shadowed_local(SHARED_CFG):
+    return SHARED_CFG + 1
+
+def global_writer():
+    global OTHER_CFG
+    OTHER_CFG = 3
+"""
+    res = analyze_module_cohesion(src)
+    mod_unit = [u for u in res.units if u.kind == "module"][0]
+    # Nodes: branch_fn (0), branch_fn (1), caller (2), shadowed_local (3), global_writer (4)
+    # Edges: caller -> branch_fn(0), branch_fn(1); global_writer <-> branch_fn(1) via OTHER_CFG
+    # shadowed_local is isolated. So 2 connected components.
+    assert mod_unit.node_count == 5
+    assert mod_unit.lcom4 == 2
+    assert mod_unit.cohesion == 0.75
+
+
+def test_module_and_repo_aggregation_with_cache_example_and_rounding() -> None:
+    src_a = """
+class Cache:
+    def get_value(self):
+        return self._cache
+
+    def set_value(self, val):
+        self._cache = val
+
+def f1():
+    return 1
+
+def f2():
+    return 2
+"""
+    mod_a = analyze_module_cohesion(src_a)
+    assert mod_a.module_cohesion == 0.5
+    assert mod_a.lcom4_max == 2
+    assert mod_a.weight == 4
+
+    src_b = """
+def g1():
+    return 1
+"""
+    mod_b = analyze_module_cohesion(src_b)
+    assert mod_b.module_cohesion is None
+
+    repo_score = aggregate_repo_cohesion([("b.py", mod_b), ("a.py", mod_a)])
+    assert repo_score == 50.0
+    assert aggregate_repo_cohesion([("b.py", mod_b)]) is None
+
+    # ROUND_HALF_UP check (not banker's rounding)
+    assert round_half_up(2.675, 2) == 2.68
+    assert round_half_up(0.12345, 4) == 0.1235
