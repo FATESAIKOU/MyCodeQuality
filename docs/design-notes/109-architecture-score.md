@@ -326,3 +326,51 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
    - 最低驗收門檻為至少兩個真實 repo 完成實算與驗證：**`FATESAIKOU/MyCodeQuality`** 與第二個團隊內 Python repo（由 PM 於實作驗收時指名，不寫入公開文件）。
 2. **檢討對照與分數變化可見性**：
    - 週報可清楚列出各 repo 分數、`delta_vs_prev_week` 與 `worst_modules`；人工依每期檢討開立之改善完成後，其分數變化可從週報前後週對照中看出（PR-3 CI 層以 synthetic 前後週 fixture 驗證分數與 `worst_modules` 變化可見）。
+
+---
+
+## 9. 裁決紀錄（PR-1／PR-2 實作審查遺留議題）
+
+本節針對 PR-1（`cohesion.py`）與 PR-2（`arch_score.py`）實作審查遺留的三項設計細節進行架構裁決。公式權重與其他規則維持不變。
+
+### 裁決 1：Class body 複合陳述句內的 `def`（PR-1 審查低-3）
+
+- **問題**：`class` body 複合陳述句內（例如 `if X:`、`try:` 底下）定義的 `def` 是否計入 Class LCOM4 節點？現行實作依 §2.2.A.1「直接定義在 `class` body 內」不計入。
+- **選擇**：**維持現狀（不計入）**。維持 §2.2.A.1 規則，僅納入直接定義在 `class` body 內的 `FunctionDef` / `AsyncFunctionDef`；複合陳述句內的 `def` 不計入 $V_{\text{cls}}$ 與 $V_{\text{static}}$。
+- **理由**：
+  1. 類別內的條件式方法定義（如版本相容性分支 `if ...: def foo` / `else: def foo`）通常代表同一邏輯方法在不同環境下的替代實作；若比照模組層納入所有分支節點，會人為膨脹 $|V_{\text{cls}}|$ 並產生重複或孤立節點，扭曲 LCOM4 計算。
+  2. 維持直接定義於 `class` body 的規則與 §2.2.A.1 設計字面完全一致，亦無需在類別層引入 `(name, k)` 節點身分複雜度。
+- **對現有實作與測試的影響**：
+  - `src/qmetrics/cohesion.py`：**無需修改**（現行 `analyze_class` 僅遍歷 `cls_node.body` 直接子節點，已符合裁決）。
+  - `src/qmetrics/arch_score.py`：**無需修改**。
+  - 測試與後續單：**不需要**開立 PR-1 後續修正單（若日後補防迴歸測試，可於 `tests/test_cohesion.py` 補單一案例確認 `if X:` 內 `def` 不計入即可）。
+
+### 裁決 2：單一屬性存取器（DTO 豁免）setter 右值限制（PR-1 審查 N-1）
+
+- **問題**：現行 `_is_single_attr_accessor` 對 `Assign`／`AnnAssign` 的右值僅限 `ast.Name | ast.Constant`，導致 `self._x = value.strip()`、`self._x = int(v)` 等合法 setter 所屬類別被判成非 DTO。應放寬或維持？
+- **選擇**：**放寬 setter 右值限制**。針對 `Assign`／`AnnAssign` 形式的 setter，取消「右值僅限 `ast.Name | ast.Constant`」的限制，放寬為「無控制流、不呼叫本類別方法，且右值表達式不引用接收者（`self`）」。getter（`Return`）則維持僅接受裸 `self.<attr>`，以確保 computed getter（如 `return self._a + 1`）仍被拒絕。
+- **理由**：
+  1. §2.2.A.2 的設計目的明確為「不懲罰 DTO」，僅要求方法無分支／迴圈控制流且僅對單一實例屬性做讀取、賦值或刪除，原本並未將賦值右值限死於 `Name`／常數。
+  2. Python 實務上的 `@property` setter 或 `set_*` 方法常包含對輸入參數的輕量正規化或轉型（如 `value.strip()`、`int(v)`），過度限縮右值會造成合法 DTO 的 false negative，與設計初衷相悖。
+  3. 以「右值不引用接收者（`self`）」搭配既有的「無控制流」與「無實例方法呼叫」條件，既可涵蓋合法 setter，也能防止 setter 讀取其他實例屬性或夾帶複雜邏輯。
+- **對現有實作與測試的影響**：
+  - **需要開立 PR-1 後續修正單**。
+  - `src/qmetrics/cohesion.py`：修改 `_is_single_attr_accessor`，將 `Assign`／`AnnAssign` 對 `stmt.value` 的 `isinstance(..., (ast.Name, ast.Constant))` 檢查，改為檢查 `stmt.value` AST 子樹內不含 `ast.Name(id=recv_name)`（其餘無控制流、單一 `self.<attr>` 與無 `called_methods` 檢查維持不變）。
+  - `src/qmetrics/arch_score.py`：**無需修改**。
+  - `tests/test_cohesion.py`：新增正例測試（如 `self._x = value.strip()`、`self._x = int(v)` 應豁免為 DTO）與反例測試（如 `self._x = self._y` 仍不豁免），並確認既有 computed getter 拒絕測試維持通過。
+
+### 裁決 3：Repo 層內聚聚合重複實作（PR-2 審查低-6）
+
+- **原樣引用（PR-2 審查報告低-6）**：
+  > ### 低-6　repo 層內聚聚合與 PR-1 的 `cohesion.aggregate_repo_cohesion` 重複實作
+  > `arch_score.py:88-100` 自己寫了一次 §2.4 的加權平均；`cohesion.py:653-663` 已經有 `aggregate_repo_cohesion`，現在只剩 `tests/test_cohesion.py:279` 在用（等於 PR-1 的 helper 在本 PR 變成只有測試在呼叫）。公式目前等價（我逐行比對過），但兩份會漂移。**交架構師**：請決定 canonical 是哪一份（建議 `arch_score` 改用 helper，或刪掉 helper 並把測試移到 `arch_score` 上），我不替 PM 選。
+- **選擇**：**以 `cohesion.aggregate_repo_cohesion` 為 canonical 實作**。`src/qmetrics/arch_score.py` 應移除內聯的 §2.4 加權平均實作，改為直接呼叫 `cohesion.aggregate_repo_cohesion`。
+- **理由**：
+  1. **職責分層明確**：§2.4 的 repo 層內聚加權平均屬於內聚指標計算模型的一部分，集中於 `cohesion.py` 可讓 `arch_score.py` 專注於四維度合成分數、重正規化與 `worst_modules` 組裝。
+  2. **消除重複與漂移風險**：保留單一 canonical 實作可避免日後修改 §2.4 聚合邏輯時兩處不同步。
+  3. **維持既有介面與測試**：`cohesion.aggregate_repo_cohesion` 已有 `tests/test_cohesion.py` 單元測試保護，直接複用無需移除既有公開 helper。
+- **對現有實作與測試的影響**：
+  - **需要開立 PR-2 後續修正單**。
+  - `src/qmetrics/cohesion.py`：**無需修改**（保留 `aggregate_repo_cohesion` 為 canonical helper）。
+  - `src/qmetrics/arch_score.py`：於 `compute_arch_score` 中匯入並呼叫 `cohesion.aggregate_repo_cohesion([(m["path"], cohesion_by_path[m["path"]]) for m in sorted_modules])` 取得 `raw_cohesion`，移除內聯計算 `coh_weighted_sum`／`coh_total_weight` 的迴圈。
+  - `tests/test_cohesion.py`、`tests/test_arch_score.py`：維持既有測試，修正後應全部通過且輸出完全等價。
