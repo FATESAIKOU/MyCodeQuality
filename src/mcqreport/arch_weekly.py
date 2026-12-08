@@ -179,7 +179,7 @@ def _find_qmetrics_sha(index_data: dict) -> str | None:
     if not isinstance(files, list):
         return None
     for f in files:
-        if isinstance(f, dict) and f.get("path") == "qmetrics-repo.json":
+        if isinstance(f, dict) and f.get("name") == "qmetrics-repo.json":
             sha = f.get("sha256")
             if isinstance(sha, str) and SHA64_RE.fullmatch(sha):
                 return sha

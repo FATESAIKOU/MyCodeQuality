@@ -11,12 +11,14 @@ import pytest
 
 from mcqreport.arch_weekly import (
     build_arch_weekly,
+    compute_delta,
     load_repos,
     parse_iso_week,
     render_md,
 )
 from mcqreport.cli import main as cli_main
 from mcqreport.common import ToolError
+from mcqreport.index import build_index
 from mcqreport.table import build_table
 from mcqweekly.repos import load_repos as mcqweekly_load_repos
 
@@ -41,6 +43,7 @@ def _make_qmetrics(
     formula_version="arch-score-v1",
 ):
     return {
+        "kind": "qmetrics-repo",
         "schema_version": 1,
         "applicable": applicable,
         "parse_failures": parse_failures or [],
@@ -76,21 +79,18 @@ def _make_artifact(
     index_repo: str | None = None,
 ) -> dict:
     sub = artifacts_dir / rel_dir
-    qm_bytes = _write_json(sub / "qmetrics-repo.json", qm_obj)
-    sha = hashlib.sha256(qm_bytes).hexdigest()
-    _write_json(
-        sub / "index.json",
-        {
-            "kind": "mcq-report-index",
-            "schema_version": 1,
-            "report": "code",
-            "repo": index_repo if index_repo is not None else repo,
-            "qmetrics_ref": qmetrics_ref,
-            "python_version": python_version,
-            "rev": REV40,
-            "files": [{"path": "qmetrics-repo.json", "sha256": sha}],
-        },
+    qm_path = sub / "qmetrics-repo.json"
+    _write_json(qm_path, qm_obj)
+    idx_obj = build_index(
+        "code",
+        repo=index_repo if index_repo is not None else repo,
+        qmetrics_ref=qmetrics_ref,
+        python_version=python_version,
+        file_paths=[str(qm_path)],
+        rev=REV40,
+        target="repo",
     )
+    _write_json(sub / "index.json", idx_obj)
     return {
         "repo": repo,
         "artifact_name": artifact_name,
@@ -363,3 +363,161 @@ def test_c9_manifest_security_and_non_repos_skip(tmp_path: Path):
     rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p)])
     assert rc == 2
     assert "bad_manifest" in err
+
+
+def test_manifest_rejects_absolute_path_and_symlink(tmp_path: Path):
+    repos_p = _write_repos(tmp_path / "repos.json", ["owner/a"])
+    art_dir = tmp_path / "arts"
+    out_p = tmp_path / "out.json"
+
+    # 中-2: absolute path in manifest -> exit 2 bad_manifest
+    _write_manifest(
+        art_dir,
+        [
+            {
+                "repo": "owner/a",
+                "artifact_name": "n-abs",
+                "committed_at": "2026-12-01T10:00:00Z",
+                "artifact_created_at": "2026-12-01T10:05:00Z",
+                "path": "/abs/escape",
+            }
+        ],
+    )
+    rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p)])
+    assert rc == 2
+    assert "bad_manifest" in err
+
+    # 中-3: symlink in artifact path -> exit 2 bad_manifest
+    target_dir = tmp_path / "outside"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    link_path = art_dir / "owner_a_link"
+    os.symlink(target_dir, link_path)
+    _write_manifest(
+        art_dir,
+        [
+            {
+                "repo": "owner/a",
+                "artifact_name": "n-sym",
+                "committed_at": "2026-12-01T10:00:00Z",
+                "artifact_created_at": "2026-12-01T10:05:00Z",
+                "path": "owner_a_link",
+            }
+        ],
+    )
+    rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p)])
+    assert rc == 2
+    assert "bad_manifest" in err
+
+
+def test_delta_guards_comparable_count_and_prev_score_null(tmp_path: Path):
+    repos_p = _write_repos(tmp_path / "repos.json", ["owner/ok", "owner/miss", "owner/nullprev"])
+    art_dir = tmp_path / "arts"
+    entries = [
+        # W48: owner/ok has score; owner/miss is missing_artifact; owner/nullprev has no_modules (score=None)
+        _make_artifact(
+            art_dir,
+            "ok_w48",
+            repo="owner/ok",
+            artifact_name="ok-48",
+            committed_at="2026-11-25T10:00:00Z",
+            created_at="2026-11-25T10:05:00Z",
+            qm_obj=_make_qmetrics(score=100.0, raw_score=100.0),
+        ),
+        _make_artifact(
+            art_dir,
+            "null_w48",
+            repo="owner/nullprev",
+            artifact_name="null-48",
+            committed_at="2026-11-25T10:00:00Z",
+            created_at="2026-11-25T10:05:00Z",
+            qm_obj=_make_qmetrics(score=None, raw_score=None),
+        ),
+        # W49: all three have valid scored artifacts
+        _make_artifact(
+            art_dir,
+            "ok_w49",
+            repo="owner/ok",
+            artifact_name="ok-49",
+            committed_at="2026-12-02T10:00:00Z",
+            created_at="2026-12-02T10:05:00Z",
+            qm_obj=_make_qmetrics(score=100.0, raw_score=100.0),
+        ),
+        _make_artifact(
+            art_dir,
+            "miss_w49",
+            repo="owner/miss",
+            artifact_name="miss-49",
+            committed_at="2026-12-02T10:00:00Z",
+            created_at="2026-12-02T10:05:00Z",
+            qm_obj=_make_qmetrics(score=100.0, raw_score=100.0),
+        ),
+        _make_artifact(
+            art_dir,
+            "null_w49",
+            repo="owner/nullprev",
+            artifact_name="null-49",
+            committed_at="2026-12-02T10:00:00Z",
+            created_at="2026-12-02T10:05:00Z",
+            qm_obj=_make_qmetrics(score=100.0, raw_score=100.0),
+        ),
+    ]
+    _write_manifest(art_dir, entries)
+
+    out_1 = tmp_path / "out1.json"
+    md_1 = tmp_path / "out1.md"
+    out_2 = tmp_path / "out2.json"
+    md_2 = tmp_path / "out2.md"
+
+    assert cli_main(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_1), "--md", str(md_1)]) == 0
+    assert cli_main(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_2), "--md", str(md_2)]) == 0
+
+    # Byte-for-byte determinism
+    assert out_1.read_bytes() == out_2.read_bytes()
+    assert md_1.read_bytes() == md_2.read_bytes()
+
+    data = json.loads(out_1.read_text(encoding="utf-8"))
+    by_repo = {r["repo"]: r for r in data["repos"]}
+
+    # 中-5: comparable_deltas == 1
+    assert by_repo["owner/ok"]["delta_status"] == "comparable"
+    assert by_repo["owner/ok"]["delta_vs_prev_week"] == 0.0
+    assert data["summary"]["comparable_deltas"] == 1
+
+    # 中-4: prev week missing_artifact -> missing_prev_week
+    assert by_repo["owner/miss"]["delta_status"] == "missing_prev_week"
+    assert by_repo["owner/miss"]["delta_vs_prev_week"] is None
+
+    # 低-6: prev week score is None -> not_comparable + delta_reason == prev_score_null
+    assert by_repo["owner/nullprev"]["delta_status"] == "not_comparable"
+    assert by_repo["owner/nullprev"]["delta_reason"] == ["prev_score_null"]
+    assert by_repo["owner/nullprev"]["delta_vs_prev_week"] is None
+
+    # Summary fields & Markdown 2-decimal formatting
+    summary = data["summary"]
+    assert summary["total_repos"] == 3
+    assert summary["scored_repos"] == 3
+    assert summary["null_repos"] == 0
+    assert summary["incomplete"] is False
+    assert summary["mean_score"] == by_repo["owner/ok"]["score"]
+    assert summary["min_score"] == by_repo["owner/ok"]["score"]
+    assert summary["max_score"] == by_repo["owner/ok"]["score"]
+
+    md_text = md_1.read_text(encoding="utf-8")
+    assert f"{summary['mean_score']:.2f}" in md_text
+    assert "| owner/ok | 100.00 | +0.00 | ok |" in md_text
+
+    # 中-4: compute_delta with prev_row.status == "missing_artifact" -> missing_prev_week
+    _, _, d_status, d_reasons = compute_delta(
+        {"score": 80.0, "provenance": {"formula_version": "arch-score-v1"}},
+        {"status": "missing_artifact", "score": None, "provenance": None},
+    )
+    assert d_status == "missing_prev_week"
+    assert d_reasons == []
+
+    # 低-6: compute_delta with curr_score=None and prev_score=None -> ["curr_score_null", "prev_score_null"]
+    _, _, d_status2, d_reasons2 = compute_delta(
+        {"score": None, "provenance": None},
+        {"status": "no_modules", "score": None, "provenance": None},
+    )
+    assert d_status2 == "not_comparable"
+    assert d_reasons2 == ["curr_score_null", "prev_score_null"]
