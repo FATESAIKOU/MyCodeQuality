@@ -1,8 +1,8 @@
-# #109 架構分數：內聚（聚合）＋耦合合成分數與改善流程設計（第五版）
+# #109 架構分數：內聚（聚合）＋耦合合成分數與改善流程設計（第六版）
 
-- 狀態：第五版，已依第四版複審報告（`rev110d-report.md`，高 1／低 1）修訂；待複審與 PM（`mycodequality-pm-w1`）核准。
+- 狀態：第六版，已依本人 2026-12-08 22:05 JST 核准指示修訂（定位為背景指標、週算分涵蓋所有可算 repo、不自動開單）；待確認。
 - 範圍：純設計文件，**不含**實作程式碼、**不含**真實 repo 實算數據。
-- 依據：`FATESAIKOU/MyCodeQuality#109`、`/home/worker/work/MyCodeQuality-team/ARCH-HANDOFF.md`、現行程式基線 `88a3752`（`qmetrics 0.9.0`、`REPO_SCHEMA_VERSION = 1`）、`rev110-report.md`、`rev110b-report.md`、`rev110c-report.md`、`rev110d-report.md`。
+- 依據：`FATESAIKOU/MyCodeQuality#109`、`/home/worker/work/MyCodeQuality-team/ARCH-HANDOFF.md`、現行程式基線 `88a3752`（`qmetrics 0.9.0`、`REPO_SCHEMA_VERSION = 1`）、`rev110-report.md`～`rev110d-report.md`、本人 12-08 22:05 JST 指示。
 - 核心原則：**100% 確定性靜態分析（stdlib `ast` only，無 LLM／無 AI）**、**Pin 版本可重現**、**向後相容（additive schema）**。
 
 ---
@@ -16,7 +16,7 @@
 | 3. 版本釘選 | 固定常數 `SCORE_FORMULA_VERSION = "arch-score-v1"` 寫入 `qmetrics-repo.json`；搭配 `index.json`（格式不變）的 `qmetrics_ref`（強制 40 碼 commit SHA）、`python_version`、`rev` 共同構成可重現四元組。 |
 | 4. 介面擴充 | `qmetrics repo --json` 維持 `REPO_SCHEMA_VERSION = 1`（additive），所有回傳分支（含 `src_failures` 早退與 `applicable=false`）皆新增頂層 `arch_score` 物件；文字摘要統一名為 `arch_score:`。 |
 | 5. 最差模組清單 | 每個模組計算確定性 `score`（0–100，**越高越健康**）與字母序 `reasons[]`，以未四捨五入原始值過濾（`< 100.0`）並依 `(raw_score ASC, in_cycle DESC, fan_out DESC, complex_functions DESC, path ASC)` 排序輸出 Top $N$（預設 5）。 |
-| 6. 每週算分與開單 | 複用週一 `code-quality-report.yml` 產出快照；僅在 `(qmetrics_ref, python_version, formula_version)` 完全相同時計算 `delta_vs_prev_week`；開單門檻待 Shadow Run 校準，跨 repo 憑證歸屬與 PR-3 驗收範圍列為 **待 PM／PMO 決定**。 |
+| 6. 每週算分與週報 | 複用週一 `code-quality-report.yml` 產出快照；週報涵蓋所有可算 Python repo（不能算者列原因、不當失敗）；僅在 `(qmetrics_ref, python_version, formula_version)` 完全相同時計算 `delta_vs_prev_week`。**不自動開單**，PR-3 併入 `mcq-report` 子指令輸出週報彙總與 `worst_modules` 供每期檢討；最低實算驗收為 `MyCodeQuality` 與 `MyPublicRelations`。 |
 
 ---
 
@@ -278,50 +278,51 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
 
 ---
 
-## 6. 每週算分與依分數開改善單流程
+## 6. 每週算分與每期檢討流程
 
-### 6.1 每週算分與可比較性規則（M5 修正）
+### 6.1 每週算分與涵蓋範圍（M5 修正＋12-08 範圍擴大）
 
-1. **各 Repo 端（每週一 UTC 03:17）**：
+1. **涵蓋範圍（所有可算 repo）**：
+   - 週算分與週報彙總**盡量涵蓋所有可算的 repo**：凡具備 Python 原始碼且 `qmetrics` 可執行的 repo 一律納入計算（不再只以兩個 repo 為目標）。
+   - 若個別 repo 無法算出分數（例如無 Python 原始碼 `not_applicable`、尚無對應 `code` artifact `missing_artifact`、或發生 `src_failures`），於週報中明確列出該 repo 之具體原因並標記 `score = null`，**不當成整體週報失敗**。
+2. **各 Repo 端（每週一 UTC 03:17）**：
    - 複用既有 `.github/workflows/quality-report.yml`（`cron: "17 3 * * 1"`）呼叫 `code-quality-report.yml@<40-char-sha>`，產出 `qmetrics-repo.json` 與 `index.json` artifact。
-2. **中央彙總端週報選取規則（M5 定案）**：
+3. **中央彙總端週報選取規則（M5 定案）**：
    - 週期窗口採用 **ISO 週**（UTC 週一 `00:00:00Z` 至下週一 `00:00:00Z`，左閉右開）。
    - 同一 repo 同一 ISO 週若有多筆 `code` artifact，依 `(committed_at DESC, artifact_created_at DESC, artifact_name ASC)` 取第一筆為該週代表。
    - **`delta_vs_prev_week` 計算守衛**：僅當「本週與緊鄰前一 ISO 週皆存在有效 `score`（非 `null`）」**且**「兩週的 `(qmetrics_ref, python_version, formula_version)` 完全相同」時才相減（`ROUND_HALF_UP` 至 2 位）；否則 `delta_vs_prev_week = null`，並標記 `delta_status` 為 `"not_comparable"` 或 `"missing_prev_week"`。
 
-### 6.2 依分數開改善單流程（含 M4、M6、L3 修正）
+### 6.2 不自動開單的決定與每期檢討流程
 
-1. **確定性觸發門檻（暫定基準，待 Shadow Run 校準，M4）**：
-   - 現況推估中大型 repo 單一模組缺陷對總分稀釋較大（如 36 個模組時單一模組最多影響 `coupling`/`cycle` 約 `0.56` 分）。本版訂定以下初始門檻，並建議 **PR-3 先以 Shadow Run 實算至少 2 週（或雙 repo 歷史點）後由 PM 核定微調**：
-     - **條件 A（整體過低，中-3 修正）**：`arch_score["raw_score"] is not None and arch_score["raw_score"] < 70.0`
-     - **條件 B（顯著退化，nit-1 修正）**：`delta_vs_prev_week is not None and delta_vs_prev_week <= -3.0`（僅於同版本可比較時觸發；使用輸出之 `delta_vs_prev_week` 比較）
-     - **條件 C（單一模組嚴重劣化，N4、中-3 修正）**：`len(worst_modules) > 0 and worst_modules[0]["raw_score"] < 60.0`（條件 A、C 均直接讀取 artifact 新增之 `raw_score` 欄位，避免進位誤差漏觸發）
-   - 若 `arch_score.score is None`（`src_failures` 或 `modules == 0`），不觸發架構改善單，改發資料／語法異常通知。
-2. **節流與去重**：
-   - 開單前查詢目標 repo 是否已有帶 label `arch-improvement` 且 `open` 的 issue；若已有則僅追加週報追蹤留言，不重複開單。
-3. **跨 Repo 開單憑證與執行身分【待 PM／PMO 決定】（M6）**：
-   - 現有 `quality-report.yml` 僅有 `contents: read`／`issues: read`，無跨 repo 寫入權限。建議下列選項交 **PM／PMO 決定**：
-     - **選項 A（架構師建議）**：由 PMO 中央排程使用細粒度 GitHub App，僅對 `repos.json` 白名單 repo 授予 `issues: write`（與 `contents: read`），憑證存於中央排程 secret，不進任何 repo。
-     - **選項 B**：由各 repo 自己的 workflow 加上 `issues: write` 權限本地執行開單（無跨 repo token 爆炸半徑，但開單與節流邏輯分散於各 repo）。
+- **決定（不自動開單）**：本設計**不實作自動開單**、不設自動開單門檻與節流機制、不使用自動開單標籤，亦不需任何跨 repo `issues: write` 憑證或 GitHub App（原跨 repo 憑證問題隨之消除）。
+- **理由**：架構分數的修正屬於每一期要檢討的 issue；應在每期檢討中觀察到開發成本變高或速度下降時，再由人工決定開單修正，避免僅憑靜態分數自動開單產生噪音。
+- **每期檢討引用方式**：PR-3 僅負責產出跨 repo 週報彙總與各 repo `worst_modules` 清單，供每期檢討會議與各 repo PM 人工引用追蹤。
 
 ---
 
-## 7. 實作切分與驗收計畫（含 M9 待決項）
+## 7. 與任務品質計算（成本控制線）的關係
 
-### 7.1 建議 PR 切分（待設計核准後執行）
+- **定位**：架構分數屬於**任務品質的背景指標**，不直接驅動開單。
+- **並列呈現**：在每週報表中，架構分數與 `worst_modules` 清單會與任務品質報表（如 `taskquality`／`mcq-report` 週表之每票 CI／成本欄）**並列呈現**，供每期檢討時對照「分數低的模組或 repo 是否對應任務成本變高、開發速度下降」；讓團隊與 PM 有意識到即可，**不在程式或資料層新增耦合**。
+- **明確不做什麼**：
+  1. **不合併進任務品質分數**：`taskquality` 與 `mcq-report` 既有的任務品質計算公式完全不納入 `arch_score`。
+  2. **不改動既有 schema 欄位**：不修改任務品質報告、週表或 `index.json` 的任何既有欄位與語意。
+  3. **不自動觸發開單或阻塞流程**：不以 `arch_score` 自動開立改善單，亦不作為 PR 或工單的自動阻塞閘門。
+
+---
+
+## 8. 實作切分與驗收計畫
+
+### 8.1 建議 PR 切分（待設計核准後執行）
 
 1. **PR-1（內聚指標）**：新增 `src/qmetrics/cohesion.py`（Class LCOM4 含 DTO 豁免、`@classmethod`、`@staticmethod` 群組，及 Module LCOM4），附合成單元測試。
 2. **PR-2（合成分數與介面）**：新增 `src/qmetrics/arch_score.py`（`arch-score-v1` 公式與 `worst_modules`），整合至 `imports.py`、`repo.py`、`cli.py`，更新 `docs/periodic.md` 與黃金測試。
-3. **PR-3（週報彙總與開單流程）**：工具歸屬待下列 M9 決議後實作與補齊文件。
+3. **PR-3（週報彙總與 `worst_modules`）**：併入 `mcq-report` 子指令（例如 `mcq-report arch-weekly`），產出所有可算 repo 的週報彙總（分數、`delta_vs_prev_week`、`worst_modules`，無法算者列原因不當失敗），供每期檢討引用；**不含**自動開單與跨 repo 憑證設定。
 
-### 7.2 驗收計畫與待決項【待 PM 決定】（M9）
+### 8.2 驗收標準
 
-1. **PR-3 彙總工具歸屬（待 PM 決定）**：
-   - **選項 A（架構師建議）**：整合進 `mcq-report`（例如新增 `mcq-report arch-weekly` 子指令），沿用既有 JSON/Markdown 輸出與錯誤碼慣例。
-   - **選項 B**：整合進 `mcq-weekly` 或獨立腳本。
-2. **雙 Repo 實算驗收對象（待 PM 決定）**：
-   - 已知第一個 repo 為 `FATESAIKOU/MyCodeQuality`。因 `repos.json` 位於使用方私有目錄，第二個 repo 需由 PM 指定：
-     - **選項 A（架構師建議）**：PM 指名第二個團隊內 Python repo（例如 `MyCodeControl` 或 `repos.json` 內另一專案）執行 `qmetrics repo --json` 驗證 `arch_score` 與 `worst_modules`。
-     - **選項 B**：若無第二個獨立 Python repo，改以 `FATESAIKOU/MyCodeQuality` 的兩個歷史 `rev` 加上 synthetic multi-package fixture 驗證。
-3. **改善閉環與 PR-3 合併門檻（待 PM 決定）**：
-   - **架構師建議**：PR-3 的 CI 合併門檻以 synthetic fixture 測試（含模擬重構前後分數上升案例）全部通過為準；真實 repo 開單與重構後分數上升驗證列為 **#109 整張工單的結案驗收**，避免 PR-3 被外部人工重構進度阻塞。
+1. **週報實算與最低雙 Repo 門檻**：
+   - 週報可對所有可算的 Python repo 實算出分數與 `worst_modules` 清單（不能算的 repo 列出原因、不當成失敗）。
+   - 最低驗收門檻為至少兩個真實 repo 完成實算與驗證：**`FATESAIKOU/MyCodeQuality`** 與 **`FATESAIKOU/MyPublicRelations`**。
+2. **檢討對照與分數變化可見性**：
+   - 週報可清楚列出各 repo 分數、`delta_vs_prev_week` 與 `worst_modules`；人工依每期檢討開立之改善完成後，其分數變化可從週報前後週對照中看出（PR-3 CI 層以 synthetic 前後週 fixture 驗證分數與 `worst_modules` 變化可見）。
