@@ -1,8 +1,8 @@
-# #109 架構分數：內聚（聚合）＋耦合合成分數與改善流程設計（第三版）
+# #109 架構分數：內聚（聚合）＋耦合合成分數與改善流程設計（第四版）
 
-- 狀態：第三版，已依複審報告（`rev110b-report.md`，中 2／低 4）修訂；待最終審查與 PM（`mycodequality-pm-w1`）核准。
+- 狀態：第四版，已依第三版複審報告（`rev110c-report.md`，中 3／低 5／nit 2）修訂；待複審與 PM（`mycodequality-pm-w1`）核准。
 - 範圍：純設計文件，**不含**實作程式碼、**不含**真實 repo 實算數據。
-- 依據：`FATESAIKOU/MyCodeQuality#109`、`/home/worker/work/MyCodeQuality-team/ARCH-HANDOFF.md`、現行程式基線 `88a3752`（`qmetrics 0.9.0`、`REPO_SCHEMA_VERSION = 1`）、`rev110-report.md`、`rev110b-report.md`。
+- 依據：`FATESAIKOU/MyCodeQuality#109`、`/home/worker/work/MyCodeQuality-team/ARCH-HANDOFF.md`、現行程式基線 `88a3752`（`qmetrics 0.9.0`、`REPO_SCHEMA_VERSION = 1`）、`rev110-report.md`、`rev110b-report.md`、`rev110c-report.md`。
 - 核心原則：**100% 確定性靜態分析（stdlib `ast` only，無 LLM／無 AI）**、**Pin 版本可重現**、**向後相容（additive schema）**。
 
 ---
@@ -58,26 +58,27 @@
      - `__init__`、`__new__` 與 `__init_subclass__`（建構子通常初始化全部實例屬性，若納入會人為將不相關的業務方法黏成 $k=1$，掩蓋上帝類別）。
      - 其他 dunder 特殊方法（名稱符合 `__*__`，如 `__repr__`、`__eq__`、`__hash__`、`__len__`）。
      - `@staticmethod`（改由下方 B 節「Static 方法群組」處理，避免不綁定 `self`/`cls` 的工具方法永遠孤立卻又不致成為盲區）。
-2. **純資料容器（DTO / 存取器類別）豁免規則（H1、N1、N3 定案）**：
+2. **純資料容器（DTO / 存取器類別）豁免規則（H1、N1、N3、中-1、低-1、低-4、低-5、nit-2 定案）**：
    - **單一屬性存取器（Accessor）定義**：方法屬於以下任一者，且其 body 內無任何分支／迴圈控制流（無 `If`/`For`/`AsyncFor`/`While`/`Try`/`Match`），僅對單一實例屬性（`self.<attr>`）做讀取、賦值或刪除：
      - 帶有 `@property`（或 `@<name>.setter` / `@<name>.deleter`）裝飾器；或
      - 方法名以 `get_` / `set_` 開頭。
-   - **純建構工廠（Factory）定義（N1 定案）**：`@classmethod` 或 `@staticmethod` 滿足其 body 內無分支／迴圈控制流、且僅建構並回傳該類別實例（如 `return cls(...)` 或 `return ClassName(...)`，不存取多個外部狀態）。
-   - **判定與處理**：
-     - 若類別內所有實例方法皆為「單一屬性存取器」（且至少 1 個），則在評估 $V_{\text{cls}}$ 時**將「純建構工廠」視為不破壞 DTO 性質**：僅對非存取器、非工廠的其餘方法計入，若因此使剩餘可測方法數 $< 2$（且無非工廠之 `staticmethod` 群組），先以原方法集合檢查其未豁免 LCOM4：
-       - **若未豁免前 $\text{LCOM4} == 1$**（例如僅有 `get_value` / `set_value` 共享同一 `self._cache`，N3 定案）：保留 `lcom4 = 1`、`cohesion = 1.0`（不轉成 `null`，避免移出平均反而拉低所屬模組分數）。
-       - **若未豁免前 $\text{LCOM4} > 1$**（如多個獨立屬性 getter ＋ 0～多個純建構工廠）：豁免為 **`lcom4 = null`、`cohesion = null`**（不懲罰 DTO，不拉低分數、不進入 `worst_modules`）。
-   - **理由**：此規則確保常見的「DTO ＋ `@classmethod from_row`／`@staticmethod from_json` 工廠」仍受豁免，不會被打回 0 內聚；同時 `LCOM4 == 1` 的成對存取器保留 `1.0`，而真正含業務邏輯的多職責類別仍會被正常量測。
-3. **一般類別連邊與計算**：
-   - 若 $|V_{\text{cls}}| < 2$，該單元 `lcom4 = null`、`cohesion = null`。
-   - 對每個方法 $u \in V_{\text{cls}}$，取其第一個參數名稱為 `recv_name`（實例方法為 `self`，`@classmethod` 為 `cls`；無參數則無接收者屬性）。
-   - **共用屬性邊**：在方法 AST 內（不進入巢狀 `ClassDef`），收集所有 `ast.Attribute(value=ast.Name(id=recv_name), attr=a)` 的 `a`（排除直接作為 `ast.Call.func` 呼叫的方法名稱，避免與呼叫邊語義重疊）。若兩方法共享至少一個屬性名 $a$，連邊。
-   - **方法互叫邊**：若方法 $u$ 內出現 `ast.Call(func=ast.Attribute(value=ast.Name(id=recv_name), attr=v))` 且 $v \in V_{\text{cls}}$（$v \ne u$），連邊 $(u, v)$。
-   - 求 $(V_{\text{cls}}, E_{\text{cls}})$ 之連通分量數 $k \ge 1$。
+   - **純建構工廠（Factory）定義（低-4、nit-2 定案）**：`@classmethod` 或 `@staticmethod` 滿足其 body 內無分支／迴圈控制流（無 `If`/`For`/`AsyncFor`/`While`/`Try`/`Match`）、無 `ast.Global` / `ast.Nonlocal`、無對本類別其他方法或 `self` 的呼叫，且其最後（或唯一）陳述式為 `return cls(...)` 或 `return <ClassName>(...)`（允許前序單純區域賦值做引數拆解或呼叫標準函式解析，如 `json.loads(s)`）。
+   - **判定集合（嚴格寫回 $V_{\text{cls}}$，中-1 定案）**：
+     - 令 $V_{\text{inst}} = \{u \in V_{\text{cls}} \mid u \text{ 不帶 } \texttt{@classmethod}\}$（即 $V_{\text{cls}}$ 中所有實例方法與 `@property`，已天然排除 `__init__`、`__new__`、`__init_subclass__`、dunder 及 `@staticmethod`）。
+     - 令 $V_{\text{factory}} = \{u \in V_{\text{cls}} \mid u \text{ 為純建構工廠}\}$。
+     - **豁免條件**：若 $|V_{\text{inst}}| \ge 1$ 且 $V_{\text{inst}}$ 內**所有方法**皆為「單一屬性存取器」，且 $V_{\text{cls}} \setminus (V_{\text{inst}} \cup V_{\text{factory}}) = \emptyset$（即 $V_{\text{cls}}$ 中除了存取器與純建構工廠外無其他方法）：
+       - **若 $|V_{\text{cls}}| \ge 2$ 且未豁免前 $\text{LCOM4} == 1$**（例如僅有 `get_value` / `set_value` 共享同一 `self._cache`，N3、低-1 定案）：保留 `lcom4 = 1`、`cohesion = 1.0`（不轉成 `null`，避免移出平均反而拉低所屬模組分數）。
+       - **其餘情況**（包含 $|V_{\text{cls}}| < 2$，或未豁免前 $\text{LCOM4} > 1$，例如多個獨立屬性 getter ＋ 0～多個純建構工廠）：豁免為 **`lcom4 = null`、`cohesion = null`**（不懲罰 DTO，不拉低分數、不進入 `worst_modules`）。
+   - **非 DTO 類別之工廠處理（低-5 明說）**：純建構工廠僅於上述 DTO 豁免判定時忽略；對於**非 DTO** 的一般類別（例如含業務方法與 `@classmethod from_cfg` 的 `Service`），所有 $V_{\text{cls}}$ 節點（含工廠）照常參與 LCOM4 計算（工廠視為獨立責任）。
+   - **手算對照範例**：
+     - `Point`（`__init__` ＋ 5 `@property`）：$V_{\text{inst}}$ 5 個存取器、$V_{\text{cls}} \setminus V_{\text{inst}} = \emptyset$、$|V_{\text{cls}}|=5, k=5 > 1$ → `null`（H1）。
+     - `PointRow`（同 ＋ `@classmethod from_row`）：$V_{\text{inst}}$ 5 個存取器、$V_{\text{factory}} = \{\text{from\_row}\}$、$|V_{\text{cls}}|=6, k=6 > 1$ → `null`（N1）。
+     - `Cache`（`get_value` ＋ `set_value` 共享 `_cache`）：$|V_{\text{cls}}|=2 \ge 2, k=1$ → 保留 `1.0`（N3、低-1）。
+     - `Service`（3 個業務方法 ＋ `@classmethod from_cfg`）：非 DTO，$V_{\text{cls}}=4, k=2 \implies C = 1 - (2-1)/(4-1) = 0.67$（低-5）。
 
-#### B. Static 方法群組單元（M1、N1 定案）
+#### B. Static 方法群組單元（M1、N1、低-2 定案）
 - **背景**：若工具類別大量使用 `@staticmethod`，完全排除會使其成為盲區。
-- **節點集合 $V_{\text{static}}$**：該 `ClassDef` body 內所有帶有 `@staticmethod` 的方法（**若該類別已依 §2.2.A 判定為「純資料容器 DTO＋純建構工廠」且所有 `@staticmethod` 皆為純建構工廠，則整類豁免為 `null`，不另建靜態群組**）。若 $|V_{\text{static}}| < 2$，此群組不計（`null`）。
+- **節點集合 $V_{\text{static}}$**：該 `ClassDef` body 內所有帶有 `@staticmethod` 的方法（**若該類別依 §2.2.A 符合 DTO 豁免條件且所有 `@staticmethod` 皆為純建構工廠，則僅將此靜態群組豁免為 `null`，不影響 §2.2.A 實例單元既已保留的 `1.0` 結果**，修正低-2）。若 $|V_{\text{static}}| < 2$，此群組不計（`null`）。
 - **無向邊集合 $E_{\text{static}}$**：
   - **類別內互叫邊**：方法 $u$ 內呼叫 `<ClassName>.<v>(...)` 且 $v \in V_{\text{static}}$（$v \ne u$），連邊 $(u, v)$。
   - **共用類別／模組符號邊**：收集方法 $u$ 讀取該 `ClassDef` 頂層定義之類別常數／屬性（`<ClassName>.<attr>`）或模組自有符號 $R(u)$（見 §2.3），若兩方法共享任一符號，連邊。
@@ -97,7 +98,7 @@
    - **區域遮蔽集合 $L(u)$**：包含 $u$ 的所有參數（`posonlyargs`、`args`、`vararg`、`kwonlyargs`、`kwarg`），以及 $u$ body 內（**不跨越巢狀 `FunctionDef`/`AsyncFunctionDef`/`ClassDef`/`Lambda`**）所有綁定目標（`Assign`、`AnnAssign`、`AugAssign`、`For`/`AsyncFor` target、`With`/`AsyncWith` optional_vars、`ExceptHandler` name、`NamedExpr` target、comprehension target、`Import`/`ImportFrom` alias）。
      - 若名稱在 $u$ 內有 `ast.Global` 宣告，則**從 $L(u)$ 移除**（視為全域互動）。
      - 若名稱在 $u$ 內有 `ast.Nonlocal` 宣告，僅屬外層封閉函式作用域，**保留於 $L(u)$**（不視為模組級共用狀態）。
-   - **符號讀取集合 $R(u)$（N2 對稱修正）**：收集 $u$ body 內（**同樣不跨越巢狀 `FunctionDef`/`AsyncFunctionDef`/`ClassDef`/`Lambda`**）所有 `ast.Name`（`ctx` 為 `ast.Load`；若名稱在 `ast.Global` 宣告中，則 `ast.Store` 與 `ast.Del` 亦納入）且名稱 $\notin L(u)$ 的集合，與 $S_{\text{mod}}$ 取交集：$R(u) = \text{Names}(u) \setminus L(u) \cap S_{\text{mod}}$。
+   - **符號讀取集合 $R(u)$（N2 對稱修正、低-3 說明）**：收集 $u$ body 內（**同樣不跨越巢狀 `FunctionDef`/`AsyncFunctionDef`/`ClassDef`/`Lambda`**）所有 `ast.Name`（`ctx` 為 `ast.Load`；若名稱在 `ast.Global` 宣告中，則 `ast.Store` 與 `ast.Del` 亦納入）且名稱 $\notin L(u)$ 的集合，與 $S_{\text{mod}}$ 取交集：$R(u) = \text{Names}(u) \setminus L(u) \cap S_{\text{mod}}$。（取捨說明：巢狀 `def`/`lambda` 內部的讀取不歸屬外層函式，closure 讀取模組狀態屬於已知 false negative，列為後續 scope-aware 解析之改進項。）
    - 若 $R(u) \cap R(v) \ne \emptyset$，連邊 $(u, v)$。
 4. 求 $(V_{\text{mod}}, E_{\text{mod}})$ 之連通分量數 $k \ge 1$。
 
@@ -105,16 +106,18 @@
 
 - **單元正規化內聚分**（$|V| \ge 2$）：
   $$C_{\text{unit}} = 1 - \frac{\text{LCOM4} - 1}{|V| - 1} \in [0.0, 1.0]$$
-- **模組層級聚合（`module_cohesion`）**：
-  - 收集該模組所有可計算單元（各個非 DTO 且 $|V_{\text{cls}}| \ge 2$ 的實例／類別單元、$|V_{\text{static}}| \ge 2$ 的靜態單元、以及 $|V_{\text{mod}}| \ge 2$ 的頂層函式單元），按 AST 出現行號升冪排列。
-  - 若無任何可計算單元（例如純 `__init__.py` re-export 檔、DTO 檔、單函式檔）：該模組 `module_cohesion = null`、`lcom4_max = null`。
+- **模組層級聚合（`module_cohesion`，中-2 定案）**：
+  - 收集該模組所有 **`cohesion is not None`（非 `null`）** 的可計算單元（包含 §2.2.A 保留 `1.0` 之成對存取器類別、非 DTO 類別實例單元、未豁免之靜態單元、以及 $|V_{\text{mod}}| \ge 2$ 的頂層函式單元），按 AST 出現行號升冪排列。
+  - 若無任何 `cohesion is not None` 之可計算單元（例如純 `__init__.py` re-export 檔、全部單元皆豁免為 `null` 的純 DTO 檔、單函式檔）：該模組 `module_cohesion = null`、`lcom4_max = null`。
   - 否則依單元排序逐一累加：
     $$\text{module\_cohesion} = \frac{\sum_i |V_i| \cdot C_{\text{unit}, i}}{\sum_i |V_i|}, \quad \text{lcom4\_max} = \max_i(\text{LCOM4}_i)$$
+  - *手算驗證（N3 / 中-2）*：`Cache`（`get_value`/`set_value` 保留 `cohesion = 1.0`, $|V|=2$）與 2 個不相關頂層函式（`cohesion = 0.0`, $|V|=2$）同模組時，兩單元皆非 `null`，聚合為 $(2 \times 1.0 + 2 \times 0.0) / (2 + 2) = 0.50$。
 - **Repo 層級內聚分 $C_{\text{score}}$（0–100 尺度）**：
   - 對所有 `module_cohesion is not None` 的模組 $M_{\text{coh}}$，依 `path` 升冪排列並以 $W_m = \sum_i |V_i|$ 加權累加：
     $$C_{\text{score}} = 100 \times \frac{\sum_{m \in M_{\text{coh}}} W_m \cdot \text{module\_cohesion}_m}{\sum_{m \in M_{\text{coh}}} W_m}$$
   - 若 $M_{\text{coh}} = \emptyset$，則 `components.cohesion = null`。
-- **數值精度與進位（M7、N5 定案）**：所有中間運算以雙精度浮點（依固定排序鍵累加）保持完整精度；僅於輸出 JSON 欄位前，使用 Python `decimal.Decimal` 的 `ROUND_HALF_UP` 進位（不使用 `round()` 的 banker's rounding）：
+- **數值精度與進位（M7、N5、中-3 定案）**：所有中間運算以雙精度浮點（依固定排序鍵累加）保持完整精度；輸出 JSON 欄位時使用 Python `decimal.Decimal` 的 `ROUND_HALF_UP` 進位（不使用 `round()` 的 banker's rounding）：
+  - `arch_score.raw_score` 與 `worst_modules[].raw_score` **保留原始未進位浮點數**（供下游門檻精確比較）；
   - `arch_score.weights` 欄位進位至**小數 4 位**（`Decimal("0.0001")`）；
   - 其餘所有分數、分項與 `worst_modules` 數值欄位進位至**小數 2 位**（`Decimal("0.01")`）。
 
@@ -139,18 +142,18 @@
 
 ### 3.3 Fail-closed 守衛與一般化 `null` 重正規化（H2、M3、M8、L4 定案）
 
-1. **Fail-closed 條件（以下任一成立時，`arch_score.score = null`、`components` 全 `null`、`weights` 全 `0.0`、`worst_modules = []`）**：
+1. **Fail-closed 條件（以下任一成立時，`arch_score.raw_score = null`、`arch_score.score = null`、`components` 全 `null`、`weights` 全 `0.0`、`worst_modules = []`）**：
    - `applicable == false`（`src` 無 `.py` 檔案）。
    - `src_failures` 非空（即 `src` 存在 AST 解析失敗檔案，對齊 `repo.py:53-71` 的早退條件；**僅 `tests_failures` 發生時不阻斷 `arch_score` 計算**，修正 M8）。
    - `arch.modules == 0`（例如 `--src .` 僅含一個無模組名的 root `__init__.py`，修正 L4）。
 2. **一般化重正規化公式（M3 定案）**：
    - 令名義權重為 $w_{\text{nom}} = \{\text{cohesion}: 0.40,\ \text{cycle}: 0.20,\ \text{coupling}: 0.20,\ \text{complexity}: 0.20\}$。
    - 令 $D_{\text{valid}} = \{d \mid \text{raw\_components}[d] \ne \text{null}\}$。
-   - 若 $D_{\text{valid}} = \emptyset$，回傳 `score = null`、`weights` 全 `0.0`。
+   - 若 $D_{\text{valid}} = \emptyset$，回傳 `raw_score = null`、`score = null`、`weights` 全 `0.0`。
    - 否則 $W_{\text{sum}} = \sum_{d \in D_{\text{valid}}} w_{\text{nom}}[d]$，每個維度的實際有效權重為：
      $$w_{\text{eff}}[d] = \begin{cases} \frac{w_{\text{nom}}[d]}{W_{\text{sum}}}, & d \in D_{\text{valid}} \\ 0.0, & d \notin D_{\text{valid}} \end{cases}$$
-   - 合成總分（以未四捨五入原始值計算後再 `ROUND_HALF_UP` 至 2 位）：
-     $$\text{score} = \text{round\_half\_up}\left(\sum_{d \in D_{\text{valid}}} w_{\text{eff}}[d] \cdot \text{raw\_components}[d],\ 2\right)$$
+   - 合成總分（`raw_score` 保留未四捨五入原始值，`score` 以 `ROUND_HALF_UP` 進位至 2 位）：
+     $$\text{raw\_score} = \sum_{d \in D_{\text{valid}}} w_{\text{eff}}[d] \cdot \text{raw\_components}[d], \quad \text{score} = \text{round\_half\_up}(\text{raw\_score},\ 2)$$
    - JSON 中的 `weights` 輸出實際套用的有效權重（四捨五入至小數 4 位），確保消費端可驗證 `sum(weights[d] * components[d]) ≈ score`。
 
 ### 3.4 版本釘選與欄位落點（L2 定案）
@@ -174,8 +177,8 @@
 - `m_complexity`：若該模組的認知計分單元數 `cog_units_m > 0`，為 $100.0 \times (1 - \text{complex\_functions}_m / \text{cog\_units}_m)$；否則 `100.0`。
 
 以未進位原始值合成：
-$$\text{raw\_module\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cycle}} + 0.20 \cdot m_{\text{coupling}} + 0.20 \cdot m_{\text{complexity}}$$
-輸出欄位 `score = round_half_up(raw_module_score_m, 2)`，與頂層 `arch_score.score` 同方向（**0–100，越高越健康**）。
+$$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cycle}} + 0.20 \cdot m_{\text{coupling}} + 0.20 \cdot m_{\text{complexity}}$$
+輸出欄位 `raw_score = raw_score_m`（保留原始浮點精度）與 `score = round_half_up(raw_score_m, 2)`，與頂層 `arch_score.score` 同方向（**0–100，越高越健康**）。
 
 ### 4.2 原因標籤 `reasons[]`（字母升冪排序，L1 定案）
 
@@ -187,9 +190,9 @@ $$\text{raw\_module\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\
 
 ### 4.3 過濾、排序與截斷（L3 定案）
 
-- **過濾**：使用未四捨五入的 `raw_module_score_m < 100.0` 進入候選（避免 `99.996` 進位成 `100.00` 後漏掉）。
+- **過濾**：使用未四捨五入的 `raw_score_m < 100.0` 進入候選（避免 `99.996` 進位成 `100.00` 後漏掉）。
 - **排序鍵**：
-  1. `raw_module_score` 升冪（越不健康排越前）
+  1. `raw_score` 升冪（越不健康排越前）
   2. `in_cycle` 降冪（`True` 優先）
   3. `fan_out` 降冪
   4. `complex_functions` 降冪
@@ -231,6 +234,7 @@ $$\text{raw\_module\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\
   "rev": "88a3752...",
   "arch_score": {
     "formula_version": "arch-score-v1",
+    "raw_score": 78.5,
     "score": 78.5,
     "components": {
       "cohesion": 82.5,
@@ -248,6 +252,7 @@ $$\text{raw\_module\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\
       {
         "module": "pkg.god_module",
         "path": "src/pkg/god_module.py",
+        "raw_score": 39.5,
         "score": 39.5,
         "cohesion": 40.0,
         "lcom4_max": 3,
@@ -282,9 +287,9 @@ $$\text{raw\_module\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\
 
 1. **確定性觸發門檻（暫定基準，待 Shadow Run 校準，M4）**：
    - 現況推估中大型 repo 單一模組缺陷對總分稀釋較大（如 36 個模組時單一模組最多影響 `coupling`/`cycle` 約 `0.56` 分）。本版訂定以下初始門檻，並建議 **PR-3 先以 Shadow Run 實算至少 2 週（或雙 repo 歷史點）後由 PM 核定微調**：
-     - **條件 A（整體過低）**：`arch_score.score is not None and raw_arch_score < 70.0`
-     - **條件 B（顯著退化）**：`delta_vs_prev_week is not None and delta_vs_prev_week <= -3.0`（僅於同版本可比較時觸發）
-     - **條件 C（單一模組嚴重劣化，N4 修正）**：`len(worst_modules) > 0 and raw_worst_module_score < 60.0`（所有門檻比較均使用未四捨五入之原始計算值，避免如 `59.996` 進位成 `60.00` 後漏觸發）
+     - **條件 A（整體過低，中-3 修正）**：`arch_score["raw_score"] is not None and arch_score["raw_score"] < 70.0`
+     - **條件 B（顯著退化，nit-1 修正）**：`delta_vs_prev_week is not None and delta_vs_prev_week <= -3.0`（僅於同版本可比較時觸發；使用輸出之 `delta_vs_prev_week` 比較）
+     - **條件 C（單一模組嚴重劣化，N4、中-3 修正）**：`len(worst_modules) > 0 and worst_modules[0]["raw_score"] < 60.0`（條件 A、C 均直接讀取 artifact 新增之 `raw_score` 欄位，避免進位誤差漏觸發）
    - 若 `arch_score.score is None`（`src_failures` 或 `modules == 0`），不觸發架構改善單，改發資料／語法異常通知。
 2. **節流與去重**：
    - 開單前查詢目標 repo 是否已有帶 label `arch-improvement` 且 `open` 的 issue；若已有則僅追加週報追蹤留言，不重複開單。
