@@ -395,3 +395,146 @@ class C:
     assert len(mod.units) == 1
     assert mod.units[0].lcom4 == 2
     assert mod.units[0].cohesion == 0.0
+
+
+def test_property_setter_deleter_matching_name_exempted():
+    src = """
+class C:
+    @property
+    def x(self):
+        return self._x
+
+    @x.setter
+    def x(self, v):
+        self._x = v
+
+    @x.deleter
+    def x(self):
+        del self._x
+
+    @property
+    def y(self):
+        return self._y
+"""
+    mod = analyze_module_cohesion(src)
+    assert len(mod.units) == 1
+    assert mod.units[0].lcom4 is None
+    assert mod.units[0].cohesion is None
+
+
+def test_static_group_shares_own_class_attr():
+    import ast
+    from qmetrics.cohesion import analyze_class
+
+    src = """
+class U:
+    K = 1
+
+    @staticmethod
+    def a():
+        return U.K
+
+    @staticmethod
+    def b():
+        return U.K
+
+    @staticmethod
+    def c():
+        return 9
+"""
+    tree = ast.parse(src)
+    u_node = tree.body[0]
+    _, static_unit = analyze_class(u_node, set())
+    assert static_unit is not None
+    assert static_unit.lcom4 == 2
+    assert static_unit.cohesion == 0.5
+
+
+def test_non_pure_classmethod_not_exempted():
+    src = """
+class D:
+    def get_a(self):
+        return self._a
+
+    def get_b(self):
+        return self._b
+
+    @classmethod
+    def helper(cls):
+        return cls.build()
+"""
+    mod = analyze_module_cohesion(src)
+    assert len(mod.units) == 1
+    assert mod.units[0].lcom4 == 3
+    assert mod.units[0].cohesion == 0.0
+
+
+def test_async_def_accessor_exempted():
+    src = """
+class AsyncDTO:
+    async def get_a(self):
+        return self._a
+
+    async def get_b(self):
+        return self._b
+"""
+    mod = analyze_module_cohesion(src)
+    assert len(mod.units) == 1
+    assert mod.units[0].lcom4 is None
+    assert mod.units[0].cohesion is None
+
+
+def test_augassign_shares_instance_attr():
+    src = """
+class Counter:
+    def inc(self):
+        self._x += 1
+
+    def add(self, n):
+        self._x += n
+"""
+    mod = analyze_module_cohesion(src)
+    assert len(mod.units) == 1
+    assert mod.units[0].lcom4 == 1
+    assert mod.units[0].cohesion == 1.0
+
+
+def test_nested_def_lambda_comprehension_and_getattr():
+    src = """
+class Nested:
+    def m1(self):
+        def inner():
+            return self._x
+        return inner()
+
+    def m2(self):
+        fn = lambda: self._x
+        return [fn() for _ in range(2)]
+
+    def m3(self):
+        return getattr(self, "_y")
+"""
+    mod = analyze_module_cohesion(src)
+    assert len(mod.units) == 1
+    # m1 and m2 share self._x; m3 uses getattr (not self._x) -> 2 components
+    assert mod.units[0].lcom4 == 2
+    assert mod.units[0].cohesion == 0.5
+
+
+def test_inherited_class_instance_methods():
+    src = """
+class Base:
+    def base_m(self):
+        return self._x
+
+class Child(Base):
+    def child_a(self):
+        return self._x
+
+    def child_b(self):
+        return self._x + 1
+"""
+    mod = analyze_module_cohesion(src)
+    by_name = {u.name: u for u in mod.units}
+    assert by_name["Child"].lcom4 == 1
+    assert by_name["Child"].cohesion == 1.0
