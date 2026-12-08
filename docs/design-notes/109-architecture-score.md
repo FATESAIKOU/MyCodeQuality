@@ -409,7 +409,7 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
   - **是否影響 §4.3 過濾與五鍵排序**：**完全不影響**。§4.3 的過濾（`raw_score_m < 100.0`）與五鍵排序皆作用於**單一模組**的 `worst_modules[].raw_score`，與 repo 層級 `raw_cohesion`／`arch_score.raw_score` 無關。
   - **既有黃金測試與本 repo 實算對照**：
     - 於本 repo（`d33e34b`）實測 `cohesion.py`：`sum()` 得 `85.96252687334704`、`math.fsum` 得 `85.96252687334704`（兩者相等），現行內聯 `+=` 得 `85.96252687334706`（差 1 ULP）。
-    - 本 repo `qmetrics repo --json` 實算：`arch_score.raw_score` 為 `90.03506849558532`、進位 `score` 為 **`90.04`**（`components.cohesion` 為 **`85.96`**）；切換為 `math.fsum` 後 `score` 仍為 **`90.04`**（`components.cohesion` 仍為 **`85.96`**），不變動。
+    - 本 repo `qmetrics repo --json` 實算：`arch_score.raw_score` 為 `90.03506849558532`、進位 `score` 為 **`90.04`**（`components.cohesion` 為 **`85.96`**）；單獨切換為 `math.fsum` 不改變 `score`（仍 **`90.04`**）。#116 同時放寬 setter（裁決 2）後，本 repo 實算由 main 的 **`90.04`**（`components.cohesion` **`85.96`**）變為 **`90.12`**（`components.cohesion` **`86.11`**），為放寬 setter 所致的預期變動。
     - `tests/test_arch_score.py` 既有黃金測試（2 模組手算 `raw_score == 39.5` 與 `< 100.0` 過濾）亦不受影響。
 - **對現有實作與測試的影響**：
   - **需要開立 PR-2 後續修正單**。
