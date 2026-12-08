@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from qmetrics import cohesion
 from qmetrics.cohesion import ModuleCohesion, round_half_up
 
 SCORE_FORMULA_VERSION = "arch-score-v1"
@@ -148,18 +149,8 @@ def compute_arch_score(
 
     sorted_modules = sorted(module_details.values(), key=lambda m: m["path"])
 
-    coh_weighted_sum = 0.0
-    coh_total_weight = 0
-    for m in sorted_modules:
-        coh = cohesion_by_path[m["path"]]
-        if coh.module_cohesion is not None:
-            coh_weighted_sum += coh.weight * coh.module_cohesion
-            coh_total_weight += coh.weight
-
-    raw_cohesion = (
-        100.0 * (coh_weighted_sum / coh_total_weight)
-        if coh_total_weight > 0
-        else None
+    raw_cohesion = cohesion.aggregate_repo_cohesion(
+        [(m["path"], cohesion_by_path[m["path"]]) for m in sorted_modules]
     )
     raw_cycle = 100.0 * (1.0 - arch["modules_in_cycles"] / arch["modules"])
     raw_coupling = 100.0 * (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import math
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable, Sequence
@@ -179,22 +180,43 @@ def _collect_receiver_attrs_and_calls(
     return attrs, called_methods
 
 
+_DISALLOWED_ACCESSOR_NODES = (ast.Await, ast.Yield, ast.YieldFrom, ast.Lambda)
+
+
 def _is_recv_attr(node: ast.AST, recv_name: str) -> bool:
     return isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == recv_name
 
 
-def _is_single_attr_accessor(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """Check §2.2.A single-attribute accessor definition."""
+def _has_disallowed_accessor_node(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return any(isinstance(node, _DISALLOWED_ACCESSOR_NODES) for node in _iter_method_body(func))
+
+
+def _has_class_method_call(func: ast.FunctionDef | ast.AsyncFunctionDef, class_name: str) -> bool:
+    return any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == class_name
+        for node in _iter_method_body(func)
+    )
+
+
+def _subtree_contains_name(node: ast.AST, name: str) -> bool:
+    return any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(node))
+
+
+def _is_single_attr_accessor(func: ast.FunctionDef | ast.AsyncFunctionDef, class_name: str) -> bool:
+    """Check §2.2.A & §9 single-attribute accessor definition."""
     _, _, is_prop = _decorator_names(func)
     if not (is_prop or func.name.startswith("get_") or func.name.startswith("set_")):
         return False
-    if _has_control_flow(func):
+    if _has_control_flow(func) or _has_disallowed_accessor_node(func):
         return False
     recv_name = _first_param_name(func)
     if recv_name is None:
         return False
     attrs, called_methods = _collect_receiver_attrs_and_calls(func, recv_name)
-    if called_methods or len(attrs) != 1:
+    if called_methods or len(attrs) != 1 or _has_class_method_call(func, class_name):
         return False
 
     stmts = list(func.body)
@@ -215,14 +237,15 @@ def _is_single_attr_accessor(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bo
         elif isinstance(stmt, ast.Assign):
             if len(stmt.targets) != 1 or not _is_recv_attr(stmt.targets[0], recv_name):
                 return False
-            if not isinstance(stmt.value, (ast.Name, ast.Constant)):
+            if _subtree_contains_name(stmt.value, recv_name):
                 return False
         elif isinstance(stmt, ast.AnnAssign):
             if not _is_recv_attr(stmt.target, recv_name):
                 return False
-            if stmt.value is not None and not isinstance(stmt.value, (ast.Name, ast.Constant)):
+            if stmt.value is not None and _subtree_contains_name(stmt.value, recv_name):
                 return False
         elif isinstance(stmt, ast.Delete):
+            # Deleter: @prop.deleter with `del self.<attr>` is a single-attribute accessor.
             if len(stmt.targets) != 1 or not _is_recv_attr(stmt.targets[0], recv_name):
                 return False
         else:
@@ -433,7 +456,7 @@ def analyze_class(
 
     is_dto = (
         len(v_inst) >= 1
-        and all(_is_single_attr_accessor(m) for m in v_inst)
+        and all(_is_single_attr_accessor(m, cls_node.name) for m in v_inst)
         and (len(v_inst) + len(v_factory) == len(v_cls))
     )
 
@@ -659,5 +682,5 @@ def aggregate_repo_cohesion(modules: Sequence[tuple[str, ModuleCohesion]]) -> fl
     if not computable:
         return None
     total_weight = sum(m.weight for _, m in computable)
-    weighted_sum = sum(m.weight * m.module_cohesion for _, m in computable if m.module_cohesion is not None)
+    weighted_sum = math.fsum(m.weight * m.module_cohesion for _, m in computable if m.module_cohesion is not None)
     return 100.0 * (weighted_sum / total_weight)

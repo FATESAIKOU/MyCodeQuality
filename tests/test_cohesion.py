@@ -538,3 +538,129 @@ class Child(Base):
     by_name = {u.name: u for u in mod.units}
     assert by_name["Child"].lcom4 == 1
     assert by_name["Child"].cohesion == 1.0
+
+
+def test_dto_point_norm_exempt() -> None:
+    """§9 裁決 2 範例 2: PointNorm with v.strip() and int(v) is DTO-exempt (null)."""
+    src = """
+class PointNorm:
+    def set_a(self, v):
+        self._a = v.strip()
+
+    def get_a(self):
+        return self._a
+
+    def set_b(self, v):
+        self._b = int(v)
+
+    def get_b(self):
+        return self._b
+"""
+    mod = analyze_module_cohesion(src)
+    assert len(mod.units) == 1
+    u = mod.units[0]
+    assert u.name == "PointNorm"
+    assert u.lcom4 is None
+    assert u.cohesion is None
+
+
+def test_dto_box_calls_class_method_not_exempt() -> None:
+    """§9 裁決 2 範例 1: Box calling Box.norm(v) is not DTO-exempt (0.67)."""
+    src = """
+class Box:
+    @staticmethod
+    def norm(v):
+        return v.strip()
+
+    def set_a(self, v):
+        self._a = Box.norm(v)
+
+    def get_a(self):
+        return self._a
+
+    def set_b(self, v):
+        self._b = v
+
+    def get_b(self):
+        return self._b
+"""
+    mod = analyze_module_cohesion(src)
+    by_name = {u.name: u for u in mod.units}
+    assert by_name["Box"].lcom4 == 2
+    assert round(by_name["Box"].cohesion, 2) == 0.67
+
+
+def test_dto_self_call_box_not_exempt() -> None:
+    """§9 裁決 2 範例 3: SelfCallBox calling self._clean(v) is not DTO-exempt (0.67)."""
+    src = """
+class SelfCallBox:
+    def _clean(self, v):
+        return v.strip()
+
+    def set_a(self, v):
+        self._a = self._clean(v)
+
+    def get_a(self):
+        return self._a
+
+    def get_b(self):
+        return self._b
+"""
+    mod = analyze_module_cohesion(src)
+    assert len(mod.units) == 1
+    u = mod.units[0]
+    assert u.lcom4 == 2
+    assert round(u.cohesion, 2) == 0.67
+
+
+def test_dto_setter_cls_free_name_exempt() -> None:
+    """§9 裁決 2: cls.<m>() in an instance accessor is a free name and allowed."""
+    src = """
+class FreeClsDto:
+    def set_a(self, v):
+        self._a = cls.norm(v)
+
+    def get_a(self):
+        return self._a
+
+    def set_b(self, v):
+        self._b = v
+
+    def get_b(self):
+        return self._b
+"""
+    mod = analyze_module_cohesion(src)
+    assert len(mod.units) == 1
+    assert mod.units[0].lcom4 is None
+    assert mod.units[0].cohesion is None
+
+
+def test_dto_setter_disallowed_syntax_not_exempt() -> None:
+    """§9 裁決 2: await, yield, yield from, AugAssign, lambda, rhs self are not exempt."""
+    cases = [
+        "    async def set_a(self, v):\n        self._a = await load(v)",
+        "    def set_a(self, v):\n        self._a = yield v",
+        "    def set_a(self, v):\n        self._a = yield from gen(v)",
+        "    def set_a(self, v):\n        self._a += v",
+        "    def set_a(self, v):\n        self._a = lambda y: y + 1",
+        "    def set_a(self, v):\n        self._a = self._b = v",
+        "    def set_a(self, v):\n        self._a, self._b = v",
+        "    def set_a(self, v):\n        self._a = self._b",
+        "    def set_a(self, v):\n        self._a = f(self)",
+    ]
+    for setter in cases:
+        src = f"""
+class NonDto:
+{setter}
+
+    def get_a(self):
+        return self._a
+
+    def set_b(self, v):
+        self._b = v
+
+    def get_b(self):
+        return self._b
+"""
+        mod = analyze_module_cohesion(src)
+        assert mod.units[0].cohesion is not None, f"Expected non-DTO for:\n{setter}"
