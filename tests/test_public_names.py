@@ -175,3 +175,32 @@ def test_C_P15_scanner_ignores_its_own_hash_list_and_test():
         for p in (HASH_FILE, Path(__file__))
     ]
     assert _scan(files, hashes) == []
+
+
+ISSUE_111_HASHES = (
+    "5297625bd75d4fd27c2bb02e1a78f8c125182f2c540c7e5739057ae0662b6dd4",
+    "3df9f1d9fe50e5d31c6413aff66caec7c3d5fab666943d8f57df12cf93f1b291",
+    "b8a837786c0f2744f24444ba999e060787ed44ce5f02ee061f463314cf907733",
+)
+
+
+def test_C_P15_issue_111_hashes_present_and_guard_hits(monkeypatch):
+    lines = [
+        raw.strip()
+        for raw in HASH_FILE.read_text(encoding="utf-8").splitlines()
+        if raw.strip() and not raw.strip().startswith("#")
+    ]
+    assert len(lines) == len(set(lines)), "duplicate hash in list"
+    hashes = set(lines)
+    for h in ISSUE_111_HASHES:
+        assert HASH_RE.fullmatch(h)
+        assert h in hashes, f"missing issue 111 hash: {h}"
+
+    synthetic_word = "SyntheticIssue111Word"
+    monkeypatch.setattr(
+        Path,
+        "read_text",
+        lambda self, encoding="utf-8": "\n".join([*lines, _sha(synthetic_word)]),
+    )
+    injected = _load_hashes(HASH_FILE)
+    assert _hits(f"public doc mentions {synthetic_word}", injected)
