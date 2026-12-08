@@ -347,30 +347,74 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
 
 ### 裁決 2：單一屬性存取器（DTO 豁免）setter 右值限制（PR-1 審查 N-1）
 
-- **問題**：現行 `_is_single_attr_accessor` 對 `Assign`／`AnnAssign` 的右值僅限 `ast.Name | ast.Constant`，導致 `self._x = value.strip()`、`self._x = int(v)` 等合法 setter 所屬類別被判成非 DTO。應放寬或維持？
-- **選擇**：**放寬 setter 右值限制**。針對 `Assign`／`AnnAssign` 形式的 setter，取消「右值僅限 `ast.Name | ast.Constant`」的限制，放寬為「無控制流、不呼叫本類別方法，且右值表達式不引用接收者（`self`）」。getter（`Return`）則維持僅接受裸 `self.<attr>`，以確保 computed getter（如 `return self._a + 1`）仍被拒絕。
+- **原樣引用（PR-1 複審報告 #115 發現 2、3、4）**：
+  > ### 2. warning｜N-1 規則的「不呼叫本類別方法」範圍未定義，會導致結果分歧（null vs 0.67）
+  > - 位置：裁決 2（「不呼叫本類別方法」）；`cohesion.py:157-171`（`_collect_receiver_attrs_and_calls` 只認 `<recv>.method(...)`）。
+  > - 建議：裁決明寫「右值與方法體內不得出現 `<ClassName>.<attr>(...)` 或 `<recv>.<attr>(...)` 呼叫」，並補一個 `Box` 型的測試。
+  >
+  > ### 3. warning｜N-1 規則未定義 `await`／`yield`／增量賦值，會分歧
+  > - 位置：裁決 2 的「無控制流」列舉（沿用 §2.2.A.2 的 `If/For/AsyncFor/While/Try/Match`）；`cohesion.py:186-230` 的 `AugAssign` 落入 `else: return False`。
+  > - 建議：裁決明列 `Await`、`Yield`、`YieldFrom` 與 `AugAssign` 的處理，三者各給一句結論。
+  >
+  > ### 4. nit｜反射讀取 `self` 不會被「右值不引用接收者」擋下
+  > - 位置：裁決 2 的「右值表達式不引用接收者」檢查（子樹內找 `ast.Name(id=recv)`）。
+  > - 影響：裁決 2 的理由之一是「防止 setter 讀取其他實例屬性」，但透過 `vars()`／`locals()`／`getattr` 仍可讀到整個實例狀態。風險低，只要裁決把「字面引用」的範圍說清楚即可。
+- **問題**：現行 `_is_single_attr_accessor` 對 `Assign`／`AnnAssign` 的右值僅限 `ast.Name | ast.Constant`，導致 `self._x = value.strip()`、`self._x = int(v)` 等合法 setter 所屬類別被判成非 DTO；同時需明確界定「不呼叫本類別方法」的呼叫形式與 `await`／`yield`／`AugAssign` 等語法邊界。
+- **選擇**：**放寬 setter 右值限制並寫死邊界規則**。針對 `Assign`／`AnnAssign` 形式的 setter，取消「右值僅限 `ast.Name | ast.Constant`」的限制，放寬為同時滿足以下條件：
+  1. **無控制流與非同步／產生器暫停**：方法體內不含 `If`、`For`、`AsyncFor`、`While`、`Try`、`Match`，且不包含 `ast.Await`、`ast.Yield`、`ast.YieldFrom` 與 `ast.Lambda`。
+  2. **不呼叫本類別方法（寫死範圍）**：方法體與右值內不得出現以下任一呼叫：
+     - `self.<m>(...)`（或第一參數 `recv_name` 之 `<recv_name>.<m>(...)`）：**算（禁止）**，無論 `<m>` 是否為 $V_{\text{cls}}$ 成員。
+     - `cls.<m>(...)`（類別接收者呼叫）：**算（禁止）**。
+     - `<ClassName>.<m>(...)`（以當前 `ast.ClassDef.name` 直接呼叫同類別之 `@staticmethod`／`@classmethod`／方法，如 `Box.norm(v)`）：**算（禁止）**。
+     - 外部／參數／內建函式呼叫（如 `v.strip()`、`int(v)`）：**不算本類別方法呼叫（允許）**。
+  3. **單一屬性目標且右值不字面引用接收者**：僅允許單一目標 `Assign`（`len(targets) == 1`）或 `AnnAssign`，目標須為 `self.<attr>`（`ast.Attribute(value=ast.Name(id=recv_name))`），且右值 AST 子樹內不含 `ast.Name(id=recv_name)`（此為靜態字面 AST 檢查，不追蹤 `vars()`／`locals()` 等執行期反射）。
+  4. **getter（`Return`）維持不變**：僅接受裸 `self.<attr>`，確保 computed getter（如 `return self._a + 1`）仍被拒絕。
+- **語法逐項判定表（與 §2.2 現有 DTO 規則一致）**：
+  - `await`（`ast.Await`，如 `self._x = await load(v)`）：**非 setter** — `await` 會暫停協程執行並引入非同步控制流轉移，違反無控制流與同步資料存取器語義。
+  - `yield` / `yield from`（`ast.Yield` / `ast.YieldFrom`，如 `self._x = yield v`）：**非 setter** — 會將函式轉變為 generator（未迭代即不生效）並引入控制流暫停／恢復。
+  - `AugAssign`（`ast.AugAssign`，如 `self._x += v`）：**非 setter** — 同時讀取並修改 `self._x`，屬於狀態累積運算而非純賦值，維持現行拒絕。
+  - 鏈式賦值（多目標 `ast.Assign`，如 `self._x = self._y = v`）：**非 setter** — §2.2.A.2 僅允許寫入單一實例屬性，`len(stmt.targets) != 1` 維持拒絕。
+  - 解構賦值（如 `self._x, self._y = v` 或 `(self._x,) = v`）：**非 setter** — 目標為 `Tuple`／`List` 而非單一 `self.<attr>`，不符合單一屬性目標檢查。
+  - `lambda`（`ast.Lambda`，如 `self._x = lambda y: y + 1`）：**非 setter** — 定義延遲執行的匿名函式（且可能閉包捕捉狀態），不視為純資料 setter。
+  - 右值字面引用 `self`（如 `self._x = self._y` 或 `self._x = f(self)`）：**非 setter** — 右值 AST 子樹含 `ast.Name(id=recv_name)`，可能讀取其他實例屬性或暴露接收者。
+  - 反射讀取 `self`（如 `self._x = vars()["self"]`）：**靜態檢查已知邊界（不追蹤反射）** — 本規則採靜態 AST 字面引用檢查（子樹不含 `ast.Name(id=recv_name)`），維持確定性且不實作執行期反射追蹤。
+- **可手算範例（DTO 判定結果）**：
+  1. **`Box`（呼叫 `Box.norm(v)` → 非 DTO，`0.67`）**：含 `@staticmethod def norm(v): return v.strip()`（歸入 $V_{\text{static}}$，$|V_{\text{static}}|=1 < 2$ → 靜態群組 `null`），以及 `set_a(self, v): self._a = Box.norm(v)`、`get_a`、`set_b(self, v): self._b = v`、`get_b`。因 `set_a` 呼叫 `<ClassName>.norm(v)` 屬呼叫本類別方法，判為非存取器；$V_{\text{cls}}=4$、連通分量 $k=2$（`{set_a, get_a}` 與 `{set_b, get_b}`）→ $C = 1 - (2-1)/(4-1) = \mathbf{0.67}$。
+  2. **`PointNorm`（呼叫外部 `v.strip()` 與 `int(v)` → DTO 豁免，`null`）**：`set_a(self, v): self._a = v.strip()`、`get_a`、`set_b(self, v): self._b = int(v)`、`get_b`。無控制流、未呼叫本類別方法、右值無 `self`；$V_{\text{inst}} = V_{\text{cls}}$（4 個皆為存取器），$k=2 > 1$ → 符合 DTO 豁免，**`lcom4 = null, cohesion = null`**。
+  3. **`SelfCallBox`（呼叫 `self._clean(v)` → 非 DTO，`0.67`）**：`_clean(self, v): return v.strip()`、`set_a(self, v): self._a = self._clean(v)`、`get_a`、`get_b`。`set_a` 呼叫 `self._clean(v)` 且右值含 `self`，`_clean` 亦非存取器；$V_{\text{cls}}=4$、連通分量 $k=2$（`{set_a, _clean, get_a}` 與 `{get_b}`）→ $C = 1 - (2-1)/(4-1) = \mathbf{0.67}$。
+  4. **`ClsCallBox`（呼叫 `cls.norm(v)` → 非 DTO，`0.67`）**：`@staticmethod def norm(v): return v.strip()`，以及 `set_a(self, v): self._a = cls.norm(v)`（或於方法內透過 `cls.<m>()` 呼叫本類別方法）、`get_a`、`set_b`、`get_b`。因 `cls.<m>()` 計為呼叫本類別方法，`set_a` 判為非存取器，$V_{\text{cls}}=4, k=2 \implies \mathbf{0.67}$。
 - **理由**：
-  1. §2.2.A.2 的設計目的明確為「不懲罰 DTO」，僅要求方法無分支／迴圈控制流且僅對單一實例屬性做讀取、賦值或刪除，原本並未將賦值右值限死於 `Name`／常數。
-  2. Python 實務上的 `@property` setter 或 `set_*` 方法常包含對輸入參數的輕量正規化或轉型（如 `value.strip()`、`int(v)`），過度限縮右值會造成合法 DTO 的 false negative，與設計初衷相悖。
-  3. 以「右值不引用接收者（`self`）」搭配既有的「無控制流」與「無實例方法呼叫」條件，既可涵蓋合法 setter，也能防止 setter 讀取其他實例屬性或夾帶複雜邏輯。
+  1. §2.2.A.2 的設計目的為「不懲罰純資料 DTO」，放寬非接收者、無控制流的輕量正規化（如 `value.strip()`、`int(v)`）可避免合法 DTO 被誤判，同時拒絕 `Await`／`Yield`／`YieldFrom`／`AugAssign`／`Lambda` 等帶有控制流或副作用之語法。
+  2. 將 `self.<m>()`、`cls.<m>()` 與 `<ClassName>.<m>()` 一律納為「呼叫本類別方法」，可確保實例方法若依賴同類別靜態／類別輔助方法時，與字面規則一致地計入內聚計算，不因呼叫語法差異產生 `null` 與 `0.67` 分歧。
 - **對現有實作與測試的影響**：
   - **需要開立 PR-1 後續修正單**。
-  - `src/qmetrics/cohesion.py`：修改 `_is_single_attr_accessor`，將 `Assign`／`AnnAssign` 對 `stmt.value` 的 `isinstance(..., (ast.Name, ast.Constant))` 檢查，改為檢查 `stmt.value` AST 子樹內不含 `ast.Name(id=recv_name)`（其餘無控制流、單一 `self.<attr>` 與無 `called_methods` 檢查維持不變）。
+  - `src/qmetrics/cohesion.py`：修改 `_is_single_attr_accessor`（及相關輔助檢查），改為：(a) 拒絕含 `ast.Await`、`ast.Yield`、`ast.YieldFrom`、`ast.Lambda` 之存取器；(b) 拒絕體內出現 `self.<m>()`、`cls.<m>()` 或 `<ClassName>.<m>()` 呼叫；(c) 將 `Assign`（`len(targets) == 1`）／`AnnAssign` 對 `stmt.value` 的 `isinstance(..., (ast.Name, ast.Constant))` 檢查，改為檢查 `stmt.value` AST 子樹內不含 `ast.Name(id=recv_name)`。
   - `src/qmetrics/arch_score.py`：**無需修改**。
-  - `tests/test_cohesion.py`：新增正例測試（如 `self._x = value.strip()`、`self._x = int(v)` 應豁免為 DTO）與反例測試（如 `self._x = self._y` 仍不豁免），並確認既有 computed getter 拒絕測試維持通過。
+  - `tests/test_cohesion.py`：新增正例測試（`self._x = value.strip()`、`self._x = int(v)` 豁免為 `null`）與反例測試（`Box.norm(v)` 應為 `0.67`、`await`／`yield`／`self._x += v`／`lambda`／`self._x = self._y` 均不得豁免），並確認既有 computed getter 拒絕測試維持通過。
 
 ### 裁決 3：Repo 層內聚聚合重複實作（PR-2 審查低-6）
 
 - **原樣引用（PR-2 審查報告低-6）**：
   > ### 低-6　repo 層內聚聚合與 PR-1 的 `cohesion.aggregate_repo_cohesion` 重複實作
   > `arch_score.py:88-100` 自己寫了一次 §2.4 的加權平均；`cohesion.py:653-663` 已經有 `aggregate_repo_cohesion`，現在只剩 `tests/test_cohesion.py:279` 在用（等於 PR-1 的 helper 在本 PR 變成只有測試在呼叫）。公式目前等價（我逐行比對過），但兩份會漂移。**交架構師**：請決定 canonical 是哪一份（建議 `arch_score` 改用 helper，或刪掉 helper 並把測試移到 `arch_score` 上），我不替 PM 選。
-- **選擇**：**以 `cohesion.aggregate_repo_cohesion` 為 canonical 實作**。`src/qmetrics/arch_score.py` 應移除內聯的 §2.4 加權平均實作，改為直接呼叫 `cohesion.aggregate_repo_cohesion`。
+- **原樣引用（複審報告 #115 發現 1）**：
+  > ### 1. warning｜裁決 3 宣稱「輸出完全等價」不成立（會讓 `raw_score` 位元不同）
+  > - 位置：`docs/design-notes/109-architecture-score.md`（裁決 3「輸出完全等價」）；`src/qmetrics/cohesion.py:659-663`（`aggregate_repo_cohesion` 用 `sum(...)`）；`src/qmetrics/arch_score.py:151-160`（現行內聯 `+=`）。
+  > - 證據：照裁決 3 的做法，把 `compute_arch_score` 的內聯迴圈換成 `aggregate_repo_cohesion(...)`。我用與 `arch_score.py` 內聯迴圈逐行相同的寫法，對 20000 組隨機輸入（路徑排序、約 25% 為 `null`、權重 1–40）與 `aggregate_repo_cohesion` 比對 `repr()`：**3361 / 20000 不同**（只差最後一個 ULP，例如 `87.33314710146169` vs `87.33314710146168`）。
+  > - 原因（已單獨驗證）：CPython 3.12.3 的內建 `sum()` 對浮點數使用補償加總；逐項 `+=` 則不補償。同樣的 20000 組中，「逐項 `+=`」與「`sum()`」本身就有 5934 組不同。
+- **選擇**：**以 `cohesion.aggregate_repo_cohesion` 搭配 `math.fsum` 為唯一 canonical 實作**。`src/qmetrics/cohesion.py` 的 `aggregate_repo_cohesion` 將 `weighted_sum` 改用 `math.fsum(...)` 累加；`src/qmetrics/arch_score.py` 移除內聯 `+=` 迴圈，改為直接呼叫 `cohesion.aggregate_repo_cohesion`。
 - **理由**：
-  1. **職責分層明確**：§2.4 的 repo 層內聚加權平均屬於內聚指標計算模型的一部分，集中於 `cohesion.py` 可讓 `arch_score.py` 專注於四維度合成分數、重正規化與 `worst_modules` 組裝。
-  2. **消除重複與漂移風險**：保留單一 canonical 實作可避免日後修改 §2.4 聚合邏輯時兩處不同步。
-  3. **維持既有介面與測試**：`cohesion.aggregate_repo_cohesion` 已有 `tests/test_cohesion.py` 單元測試保護，直接複用無需移除既有公開 helper。
+  1. **跨版本確定性精度**：Python 標準庫 `math.fsum` 保證全精度補償加總（不依賴 CPython 3.12+ 才啟用的 `sum()` 浮點補償，亦不受逐項 `+=` 誤差累積影響），可讓 repo 層聚合在任何支援的 Python 版本下位元一致。
+  2. **職責分層與消除重複**：§2.4 的 repo 層內聚加權平均集中於 `cohesion.py`，`arch_score.py` 僅專注於四維度合成分數、重正規化與 `worst_modules` 組裝，消除兩份實作漂移風險。
+- **`raw_score` 差異範圍、§4.3 影響與實算驗證（不再宣稱「輸出完全等價」）**：
+  - **差異範圍**：將 `arch_score.py` 現行內聯 `+=` 切換為 `math.fsum`（或 `sum()`）後，因浮點累加補償差異，`raw_cohesion` 與 `arch_score.raw_score` 允許 **1 至數個 ULP（約 $10^{-14}$ 量級）** 的末位浮點差異，不得宣稱與舊有 `+=` 實作「位元完全等價」。
+  - **是否影響 §4.3 過濾與五鍵排序**：**完全不影響**。§4.3 的過濾（`raw_score_m < 100.0`）與五鍵排序皆作用於**單一模組**的 `worst_modules[].raw_score`，與 repo 層級 `raw_cohesion`／`arch_score.raw_score` 無關。
+  - **既有黃金測試與本 repo 實算對照**：
+    - 於本 repo（`d33e34b`）實測 `cohesion.py`：`sum()` 得 `85.96252687334704`、`math.fsum` 得 `85.96252687334704`（兩者相等），現行內聯 `+=` 得 `85.96252687334706`（差 1 ULP）。
+    - 本 repo `qmetrics repo --json` 實算：`arch_score.raw_score` 為 `90.03506849558532`、進位 `score` 為 **`90.04`**（`components.cohesion` 為 **`85.96`**）；切換為 `math.fsum` 後 `score` 仍為 **`90.04`**（`components.cohesion` 仍為 **`85.96`**），不變動。
+    - `tests/test_arch_score.py` 既有黃金測試（2 模組手算 `raw_score == 39.5` 與 `< 100.0` 過濾）亦不受影響。
 - **對現有實作與測試的影響**：
   - **需要開立 PR-2 後續修正單**。
-  - `src/qmetrics/cohesion.py`：**無需修改**（保留 `aggregate_repo_cohesion` 為 canonical helper）。
+  - `src/qmetrics/cohesion.py`：於 `aggregate_repo_cohesion` 將 `weighted_sum` 改用 `math.fsum(m.weight * m.module_cohesion for _, m in computable if m.module_cohesion is not None)`。
   - `src/qmetrics/arch_score.py`：於 `compute_arch_score` 中匯入並呼叫 `cohesion.aggregate_repo_cohesion([(m["path"], cohesion_by_path[m["path"]]) for m in sorted_modules])` 取得 `raw_cohesion`，移除內聯計算 `coh_weighted_sum`／`coh_total_weight` 的迴圈。
-  - `tests/test_cohesion.py`、`tests/test_arch_score.py`：維持既有測試，修正後應全部通過且輸出完全等價。
+  - `tests/test_cohesion.py`、`tests/test_arch_score.py`：維持既有測試（修正後應全部通過），並可補單一 ULP／排序不變測試確認與 `aggregate_repo_cohesion` 一致。
