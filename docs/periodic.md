@@ -349,3 +349,11 @@ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"])' out/i
 - [ ] `uses:` 與 `qmetrics-ref` 都 pin 完整 SHA（或 tag 對應的 SHA），兩者是同一版
 - [ ] 第一天手動跑一次，確認 artifact 名稱與 `index.json` 正常
 - [ ] 之後每週拉取一次最新 run 的結果
+
+## 10. 架構分數（`arch_score`，`arch-score-v1`）
+
+`qmetrics repo`（`REPO_SCHEMA_VERSION = 1`，additive）在所有回傳分支新增頂層 `arch_score` 物件，並於純文字摘要輸出 `arch_score:` 與 `worst_modules`（可用 `--top-modules N` 控制數量，預設 `5`，`0` 表示不列出）。
+
+- `formula_version`：固定為 `"arch-score-v1"`（內聚 40% ＋ 無循環依賴 20% ＋ 扇出耦合 20% ＋ 複雜度護欄 20%；`null` 維度會對其餘有效維度依原權重比例重正規化並寫入 `weights`）。
+- 無法計算時（`applicable=false`、`src_failures` 非空、`arch.modules == 0` 或無任何有效維度）採 fail-closed：`score = null`、`raw_score = null`、`worst_modules = []`，純文字摘要顯示 `arch_score: unknown (arch-score-v1)`。
+- 設計細節見 [docs/design-notes/109-architecture-score.md](design-notes/109-architecture-score.md)。

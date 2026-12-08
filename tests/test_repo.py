@@ -234,7 +234,7 @@ def ast_fn_2():
     sorted_findings = sorted(findings, key=lambda x: (x["kind"], x["file"], x["function"] or "", x["value"]))
     assert findings == sorted_findings
 
-    # No floats anywhere
+    # No floats anywhere in legacy fields (arch_score uses floats by design)
     def check_no_floats(val, path=""):
         assert not isinstance(val, float), f"Found float at {path}: {val}"
         if isinstance(val, dict):
@@ -244,7 +244,7 @@ def ast_fn_2():
             for i, v in enumerate(val):
                 check_no_floats(v, f"{path}[{i}]")
 
-    check_no_floats(d)
+    check_no_floats({k: v for k, v in d.items() if k != "arch_score"})
 
 
 def test_C_A5_syntax_error_handling(make_repo):
@@ -266,6 +266,8 @@ def test_C_A5_syntax_error_handling(make_repo):
     assert d_src["ratios"] is None
     assert d_src["findings"] is None
     assert d_src["parse_failures"] == [{"file": "src/bad.py", "scope": "src"}]
+    assert d_src["arch_score"]["score"] is None
+    assert d_src["arch_score"]["worst_modules"] == []
 
     # Case 2: syntax error in tests
     r_tests = make_repo()
@@ -295,6 +297,8 @@ def test_C_A6_no_py_files_not_applicable(make_repo):
     assert res.rc == 0, res.err
     d = res.data()
     assert d["applicable"] is False
+    assert d["arch_score"]["score"] is None
+    assert d["arch_score"]["worst_modules"] == []
     assert d["totals"]["files"] == 0
     assert d["totals"]["lines"] == 0
     assert d["totals"]["functions"] == 0

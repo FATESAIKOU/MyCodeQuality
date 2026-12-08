@@ -33,6 +33,7 @@ def build_parser():
     r.add_argument("--rev", default="HEAD", help="commit to measure (default: HEAD)")
     r.add_argument("--src", default="src", help="source directory (default: src)")
     r.add_argument("--tests", default="tests", help="tests directory (default: tests)")
+    r.add_argument("--top-modules", type=int, default=5, help="number of worst modules to list (default: 5)")
     r.add_argument("--json", action="store_true", help="print the JSON report instead of the summary")
     return p
 
@@ -82,11 +83,14 @@ def run_diff(a):
 
 
 def run_repo(a):
+    top_modules = getattr(a, "top_modules", 5)
+    if top_modules < 0:
+        raise gitio.ToolError("bad_arguments", "--top-modules must be >= 0")
     with gitio.make_home() as home:
         git = gitio.Git(a.repo, home)
         warnings = gitio.preflight(git, history=False)
         rev = gitio.resolve_commit(git, a.rev)
-        result = repo.analyze(git, rev, a.src, a.tests)
+        result = repo.analyze(git, rev, a.src, a.tests, top_modules=top_modules)
         codes = result.pop("warnings")  # analyze's codes join preflight's: one sorted, de-duplicated list
         return {
             "kind": "qmetrics-repo",
@@ -112,6 +116,33 @@ def show(v):
     return str(v).lower() if isinstance(v, bool) else str(v)
 
 
+def _fmt_score(v):
+    return "unknown" if v is None else f"{v:.2f}"
+
+
+def _render_arch_score(asc):
+    if asc is None:
+        return []
+    if asc["score"] is None:
+        return [f"arch_score: unknown ({asc['formula_version']})"]
+    c = asc["components"]
+    out = [
+        f"arch_score: {asc['score']:.2f} ({asc['formula_version']}; "
+        f"cohesion={_fmt_score(c['cohesion'])}, cycle={_fmt_score(c['cycle'])}, "
+        f"coupling={_fmt_score(c['coupling'])}, complexity={_fmt_score(c['complexity'])})"
+    ]
+    worst = asc.get("worst_modules") or []
+    if worst:
+        out.append(f"worst_modules (top {len(worst)}):")
+        for m in worst:
+            reasons = ", ".join(m["reasons"])
+            out.append(
+                f"  {m['score']:.2f}  {m['path']}  [{reasons}]  "
+                f"lcom4={show(m['lcom4_max'])} fan_out={m['fan_out']} complex={m['complex_functions']}"
+            )
+    return out
+
+
 def render_repo_summary(r):
     out = [
         f"qmetrics repo {r['tool_version']} (schema {r['schema_version']}, python {r['python_version']}, git {r['git_version']})",
@@ -130,6 +161,7 @@ def render_repo_summary(r):
             for f in r["findings"]:
                 fn = f" {f['function']}" if f["function"] else ""
                 out.append(f"  {f['kind']} {f['file']}{fn} {f['value']}")
+    out.extend(_render_arch_score(r.get("arch_score")))
     for f in r["parse_failures"]:
         out.append(f"parse_failure ({f['scope']}): {f['file']} -> undetermined")
     out += [f"warning: {w}" for w in r["warnings"]]

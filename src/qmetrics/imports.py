@@ -19,7 +19,7 @@ INIT = "__init__"
 
 
 def analyze(trees, prefix):
-    """-> {"arch": {...}, "findings": [...], "warnings": [...]} for the modules under prefix.
+    """-> {"arch": {...}, "module_details": [...], "findings": [...], "warnings": [...]} for the modules under prefix.
 
     trees: {repo path: ast.Module}; prefix: "" or "dir/" (from metrics.prefix_of).
     """
@@ -31,8 +31,20 @@ def analyze(trees, prefix):
     adj, fan_in = _adjacency(names, edges)
 
     comps = [c for c in _sccs(names, {n: sorted(adj[n]) for n in names}) if len(c) >= 2]
+    in_cycle_mods = {n for c in comps for n in c}
     findings = [{"kind": "import_cycle", "file": mods[n][0], "function": None, "value": len(c)}
                 for c in comps for n in c]
+
+    module_details = {
+        n: {
+            "module": n,
+            "path": mods[n][0],
+            "in_cycle": n in in_cycle_mods,
+            "fan_in": fan_in[n],
+            "fan_out": len(adj[n]),
+        }
+        for n in names
+    }
 
     arch = {
         "modules": len(names),
@@ -51,7 +63,12 @@ def analyze(trees, prefix):
         warnings.append("arch_import_root_suspect")
     if shadowed:
         warnings.append("arch_module_shadowed")
-    return {"arch": arch, "findings": findings, "warnings": sorted(warnings)}
+    return {
+        "arch": arch,
+        "findings": findings,
+        "warnings": sorted(warnings),
+        "module_details": module_details,
+    }
 
 
 def _modules(trees, prefix, pre):

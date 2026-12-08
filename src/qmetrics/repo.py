@@ -1,12 +1,12 @@
 """Repository-wide static code quality metrics at a single commit."""
 
 from collections import defaultdict
-from qmetrics import cognitive, imports, metrics
+from qmetrics import arch_score, cognitive, cohesion, imports, metrics
 
 COMPLEX_THRESHOLD = 15  # a scoring unit above this cognitive complexity is a complex function
 
 
-def analyze(git, rev, src, tests):
+def analyze(git, rev, src, tests, top_modules=5):
     sp = metrics.prefix_of(src)
     tp = metrics.prefix_of(tests)
 
@@ -66,6 +66,7 @@ def analyze(git, rev, src, tests):
             "ratios": None,
             "findings": None,
             "arch": None,
+            "arch_score": arch_score.null_result(),
             "parse_failures": parse_failures,
             "warnings": [],
         }
@@ -108,6 +109,7 @@ def analyze(git, rev, src, tests):
                 "max_fan_in": 0, "max_fan_out": 0, "unresolved_internal_like": 0,
                 "unresolved_self_prefix": 0, "shadowed_files": [], "packages": [],
             },
+            "arch_score": arch_score.null_result(),
             "parse_failures": parse_failures,
             "warnings": [],
         }
@@ -123,6 +125,10 @@ def analyze(git, rev, src, tests):
     cog_total = 0
     complex_functions = 0
     trees = {}
+    cog_units_by_path = {}
+    complex_functions_by_path = {}
+    functions_by_path = {}
+    cohesion_by_path = {}
 
     for f in sorted(src_blobs):
         text = text_of(src_blobs[f])
@@ -141,7 +147,9 @@ def analyze(git, rev, src, tests):
 
         tree, _ = tree_of(src_blobs[f])
         trees[f] = tree
+        cohesion_by_path[f] = cohesion.analyze_module_cohesion(tree)
         fn_dict = metrics.funcs(tree)
+        functions_by_path[f] = len(fn_dict)
         for (qname, k), (start, end, d, sh) in sorted(fn_dict.items()):
             fn_len = end - start + 1
             all_funcs.append((f, qname, fn_len, d, sh))
@@ -152,12 +160,18 @@ def analyze(git, rev, src, tests):
             if sh is not None:
                 shape_groups[sh].append((f, qname))
 
+        file_cog_units = 0
+        file_complex_functions = 0
         for (qname, _), value in cognitive.scores(tree).items():
             cog_units += 1
+            file_cog_units += 1
             cog_total += value
             if value > COMPLEX_THRESHOLD:
                 complex_functions += 1
+                file_complex_functions += 1
                 findings.append({"kind": "complex_function", "file": f, "function": qname, "value": value})
+        cog_units_by_path[f] = file_cog_units
+        complex_functions_by_path[f] = file_complex_functions
 
     long_functions = sum(1 for _, _, fn_len, _, _ in all_funcs if fn_len > 50)
     deep_functions = sum(1 for _, _, _, d, _ in all_funcs if d >= 4)
@@ -228,6 +242,20 @@ def analyze(git, rev, src, tests):
     findings += arch["findings"]
     findings.sort(key=lambda x: (x["kind"], x["file"], x["function"] or "", x["value"]))
 
+    score_payload = arch_score.compute_arch_score(
+        applicable=True,
+        src_failures=src_failures,
+        arch=arch["arch"],
+        module_details=arch["module_details"],
+        cohesion_by_path=cohesion_by_path,
+        cog_units_by_path=cog_units_by_path,
+        complex_functions_by_path=complex_functions_by_path,
+        functions_by_path=functions_by_path,
+        total_cog_units=cog_units,
+        total_complex_functions=complex_functions,
+        top_n=top_modules,
+    )
+
     return {
         "applicable": True,
         "totals": totals,
@@ -235,6 +263,7 @@ def analyze(git, rev, src, tests):
         "ratios": ratios,
         "findings": findings,
         "arch": arch["arch"],
+        "arch_score": score_payload,
         "parse_failures": parse_failures,
         "warnings": arch["warnings"],
     }
