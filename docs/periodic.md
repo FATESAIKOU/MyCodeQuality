@@ -376,4 +376,7 @@ mcq-report arch-weekly \
 - `--repos`：採用 `mcq-weekly-repos`（`schema_version: 1`）格式，列出週報涵蓋的所有 repo（例如 `FATESAIKOU/MyCodeQuality` 與第二個團隊內 Python repo）。
 - `--week`：指定目標 ISO 週（`YYYY-Www`），不讀取系統時鐘；同 repo 同週多筆時依 `(committed_at DESC, artifact_created_at DESC, artifact_name ASC)` 取代表。
 - `--task-table`：可選傳入同週 `mcq-weekly-table` JSON（`schema_version` 1 或 2），於 `--md` 輸出時與架構分數週報並列呈現（唯讀不寫回）。
+- `--prev`：可選傳入緊鄰前一 ISO 週的 `mcq-arch-weekly` JSON（`schema_version: 1`），用於計算 `delta_vs_prev_week`；週次不符或格式錯即 exit 2 `bad_prev_report`。未提供時自動從 `--artifacts` 目錄解析前一週代表 artifact。
+- `--out`：必填，`mcq-arch-weekly` JSON 的輸出路徑。
+- `--md`：可選，額外輸出人類可讀的 Markdown 週報；未提供時只寫 JSON。
 

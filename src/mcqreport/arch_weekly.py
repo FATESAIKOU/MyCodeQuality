@@ -42,12 +42,23 @@ def _round2(value) -> float:
     return float(d)
 
 
+def _finite_float(value):
+    """Return `value` as a finite float, or None for bools, non-numbers, and huge ints.
+
+    An int over ~308 digits cannot be converted to float at all (OverflowError); it is
+    treated as an invalid number rather than failing the whole weekly report.
+    """
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _is_num(value) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    return _finite_float(value) is not None
 
 
 def _is_int_or_none(value) -> bool:
@@ -81,11 +92,13 @@ def parse_iso_week(week_str) -> dict:
     year, week = int(m.group(1)), int(m.group(2))
     try:
         monday = datetime.date.fromisocalendar(year, week, 1)
-    except ValueError:
+        start = datetime.datetime(monday.year, monday.month, monday.day, tzinfo=datetime.timezone.utc)
+        end = start + datetime.timedelta(days=7)
+        prev_monday = monday - datetime.timedelta(days=7)
+    except (ValueError, OverflowError):
+        # ValueError: no such ISO week. OverflowError: a real week whose Monday or the
+        # following Monday falls outside datetime.date.min/max (e.g. 0001-W01, 9999-W52).
         raise ToolError("bad_week", f"invalid ISO week: {week_str!r}") from None
-    start = datetime.datetime(monday.year, monday.month, monday.day, tzinfo=datetime.timezone.utc)
-    end = start + datetime.timedelta(days=7)
-    prev_monday = monday - datetime.timedelta(days=7)
     prev_iso = prev_monday.isocalendar()
     return {
         "iso_week": week_str,
@@ -202,7 +215,12 @@ def select_repo_artifact(candidates: list[dict], window: dict):
     ]
     if not in_win:
         return None
-    in_win.sort(key=lambda c: (_dt_desc_key(c["_committed_dt"]), _dt_desc_key(c["_created_dt"]), c["artifact_name"]))
+    in_win.sort(key=lambda c: (
+        _dt_desc_key(c["_committed_dt"]),
+        _dt_desc_key(c["_created_dt"]),
+        c["artifact_name"],
+        c["path"],
+    ))
     return in_win[0]
 
 
@@ -292,10 +310,12 @@ def _extract_ok_fields(arch_score: dict) -> tuple[dict | None, str | None]:
     norm_comp = {}
     norm_weights = {}
     for k in COMPONENT_KEYS:
-        if not (_is_num(components.get(k)) and _is_num(weights.get(k))):
+        comp = _finite_float(components.get(k))
+        weight = _finite_float(weights.get(k))
+        if comp is None or weight is None:
             return None, f"invalid component or weight: {k}"
-        norm_comp[k] = _round2(components[k])
-        norm_weights[k] = float(weights[k])
+        norm_comp[k] = _round2(comp)
+        norm_weights[k] = weight
     return {
         "score": _round2(score),
         "raw_score": _round2(raw_score),
@@ -356,7 +376,11 @@ def compute_delta(curr_row: dict, prev_row: dict | None) -> tuple[float | None, 
     prev_score = prev_row.get("score") if prev_row is not None else None
     if curr_row["score"] is None:
         reasons = ["curr_score_null"]
-        if prev_row is not None and (prev_row.get("score") is None or prev_row.get("provenance") is None):
+        if (
+            prev_row is not None
+            and prev_row.get("status") != "missing_artifact"
+            and (prev_row.get("score") is None or prev_row.get("provenance") is None)
+        ):
             reasons.append("prev_score_null")
         return prev_score, None, "not_comparable", reasons
 
@@ -441,6 +465,17 @@ def _build_summary(rows: list[dict]) -> dict:
     }
 
 
+def _prev_rows_by_repo(prev_report: dict) -> dict[str, dict]:
+    rows: dict[str, dict] = {}
+    for pr in prev_report.get("repos", []):
+        # F4: a previous-week missing_artifact row means "no previous record", exactly like
+        # the --artifacts auto path (select_repo_artifact returns None).
+        if pr.get("status") == "missing_artifact":
+            continue
+        rows[pr["repo"].lower()] = pr
+    return rows
+
+
 def build_arch_weekly(repos: list[str], manifest_entries: list[dict], window: dict, prev_report: dict | None = None) -> dict:
     """Build the mcq-arch-weekly v1 report."""
     by_repo: dict[str, list[dict]] = {r.lower(): [] for r in repos}
@@ -449,11 +484,10 @@ def build_arch_weekly(repos: list[str], manifest_entries: list[dict], window: di
         if low in by_repo:
             by_repo[low].append(entry)
 
-    prev_rows_by_repo: dict[str, dict] = {}
     if prev_report is not None:
-        for pr in prev_report.get("repos", []):
-            prev_rows_by_repo[pr["repo"].lower()] = pr
+        prev_rows_by_repo = _prev_rows_by_repo(prev_report)
     else:
+        prev_rows_by_repo = {}
         prev_win = parse_iso_week(window["prev_iso_week"])
         for repo in repos:
             prev_entry = select_repo_artifact(by_repo[repo.lower()], prev_win)
@@ -486,6 +520,33 @@ def build_arch_weekly(repos: list[str], manifest_entries: list[dict], window: di
     }
 
 
+_PREV_PROV_STR_KEYS = ("qmetrics_ref", "python_version", "formula_version", "rev", "committed_at", "artifact_name")
+
+
+def _valid_prev_provenance(prov) -> bool:
+    """None, or a dict whose scalar fields are strings (or None); otherwise a row is rejected."""
+    if prov is None:
+        return True
+    if not isinstance(prov, dict):
+        return False
+    return all(prov.get(k) is None or isinstance(prov.get(k), str) for k in _PREV_PROV_STR_KEYS)
+
+
+def _valid_prev_row(row) -> bool:
+    if not isinstance(row, dict):
+        return False
+    try:
+        split_repo(row.get("repo"))
+    except ToolError:
+        return False
+    if not isinstance(row.get("status"), str):
+        return False
+    score = row.get("score")
+    if score is not None and not _is_num(score):
+        return False
+    return _valid_prev_provenance(row.get("provenance"))
+
+
 def load_prev_report(path: str, expected_prev_week: str) -> dict:
     """Load and validate --prev mcq-arch-weekly v1 JSON."""
     data = read_json_file(path, "prev")
@@ -499,13 +560,71 @@ def load_prev_report(path: str, expected_prev_week: str) -> dict:
     if not isinstance(data.get("repos"), list):
         raise ToolError("bad_prev_report", "prev report missing repos list")
     for row in data["repos"]:
-        if not isinstance(row, dict):
-            raise ToolError("bad_prev_report", "prev report repos entries must be objects")
-        try:
-            split_repo(row.get("repo"))
-        except ToolError as e:
-            raise ToolError("bad_prev_report", e.message) from None
+        if not _valid_prev_row(row):
+            raise ToolError(
+                "bad_prev_report",
+                "prev report rows need a valid repo, a string status, a finite score or null, and an object provenance or null",
+            )
     return data
+
+
+TASK_TABLE_SUMMARY_KEYS = (
+    "tickets",
+    "usage_by_role_model",
+    "review_rounds_dist",
+    "review_first_pass",
+    "ci_first_green",
+    "unreviewed_merged_prs",
+    "prs_without_ci",
+    "first_review_head_stale_prs",
+    "fix_prs_within_7d",
+    "ci_runner_seconds",
+    "ci_jobs_incomplete",
+    "ci_runner_seconds_null_rows",
+    "ci_billable_minutes",
+)
+TASK_TABLE_ROW_KEYS = (
+    "ticket",
+    "usage",
+    "review_rounds",
+    "review_first_pass",
+    "ci_first_green",
+    "unreviewed_merged_prs",
+    "prs_without_ci",
+    "first_review_head_stale_prs",
+    "fix_prs_within_7d",
+    "ci_runner_seconds",
+    "ci_jobs_incomplete",
+    "ci_billable_minutes",
+)
+TASK_TABLE_NESTED_KEYS = {
+    "review_rounds_dist": ("median", "p90", "sample_sufficient"),
+    "review_first_pass": ("num", "den", "sample_sufficient"),
+    "ci_first_green": ("num", "den", "sample_sufficient"),
+}
+
+
+def _missing(obj: dict, keys) -> bool:
+    return any(k not in obj for k in keys)
+
+
+def _valid_task_table_shape(data: dict) -> str | None:
+    win = data.get("window")
+    if not isinstance(win, dict) or not (isinstance(win.get("from"), str) and isinstance(win.get("to"), str)):
+        return "task-table window must be an object with string from/to"
+    summary = data.get("summary")
+    if not isinstance(summary, dict) or _missing(summary, TASK_TABLE_SUMMARY_KEYS):
+        return "task-table summary is missing required fields"
+    for key, nested in TASK_TABLE_NESTED_KEYS.items():
+        if not isinstance(summary[key], dict) or _missing(summary[key], nested):
+            return f"task-table summary.{key} is missing required fields"
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        return "task-table rows must be a list"
+    for row in rows:
+        if not isinstance(row, dict) or _missing(row, TASK_TABLE_ROW_KEYS):
+            return "task-table rows[] is missing required fields"
+    return None
 
 
 def load_task_table(path: str) -> dict:
@@ -516,6 +635,9 @@ def load_task_table(path: str) -> dict:
     sv = data.get("schema_version")
     if data.get("kind") != "mcq-weekly-table" or sv not in (1, 2) or isinstance(sv, bool):
         raise ToolError("bad_task_table", "task-table must be mcq-weekly-table schema_version 1 or 2")
+    problem = _valid_task_table_shape(data)
+    if problem is not None:
+        raise ToolError("bad_task_table", problem)
     return data
 
 
@@ -540,8 +662,13 @@ def _status_note(row: dict) -> str:
 def _render_task_table_section(task_table: dict | None, win: dict) -> list[str]:
     if task_table is None:
         return []
-    lines = [render_task_table_md(task_table).rstrip("\n"), ""]
-    t_win = task_table.get("window", {})
+    try:
+        table_md = render_task_table_md(task_table).rstrip("\n")
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+        # Last line of defence: load_task_table already checks the shape; never traceback.
+        raise ToolError("bad_task_table", "task-table cannot be rendered") from None
+    lines = [table_md, ""]
+    t_win = task_table["window"]
     if t_win.get("from") != win["from"] or t_win.get("to") != win["to"]:
         lines.append(
             f"> **Warning**: task-table window ({t_win.get('from')} .. {t_win.get('to')}) "
