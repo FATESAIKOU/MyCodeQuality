@@ -25,6 +25,21 @@ from taskquality.fetch import default_runner, invoke_runner
 from taskquality.formats import CONFIG_SCHEMA_VERSIONS, parse_pr_id, validate_config, validate_snapshot
 from taskquality.score import score_ticket
 from mcqweekly import __version__ as TOOL_VERSION
+from mcqweekly._artifacts import (
+    LIST_ARGV,
+    MAX_MEMBER_BYTES,
+    MAX_TOTAL_BYTES,
+    MAX_ZIP_BYTES,
+    SAFE_FILE_RE,
+    ArtifactFail,
+    _install_manifest,
+    _read_member,
+    _tighten,
+    extract_zip,
+    list_artifacts,
+    normalize_artifact,
+    parse_artifact_pages,
+)
 from mcqweekly._table import load_table_api
 from mcqweekly.errors import TOOL_ERRORS
 from mcqweekly.fsio import ensure_private_dir, fsync_dir, render, replace_atomically
@@ -44,25 +59,11 @@ EXIT_OK = 0
 EXIT_INCOMPLETE = 3
 MANIFEST_KIND = "mcq-weekly-manifest"
 INDEX_NAME = "index.json"
-SAFE_FILE_RE = re.compile(r"[A-Za-z0-9._-]+")
-MAX_ZIP_BYTES = 32 * 2**20
-MAX_MEMBER_BYTES = 16 * 2**20
-MAX_TOTAL_BYTES = 32 * 2**20
 NOTE_CROSS_REPO = "cross-repo PRs are not counted (search_repos = own repo)"
 NOTE_NO_ARTIFACT = "tickets closed before workflow adoption have no artifact"
 NOTE_NO_LEVEL_NO_CHECK = "level filter not applied (--no-missing-check)"
 NOTE_NO_LEVEL_OFFLINE = "level filter not applied (--offline)"
-LIST_ARGV = ["gh", "api", "--paginate", "repos/{repo}/actions/artifacts?per_page=100"]
 POPULATION_STATUSES = ("ok", "list_failed", "truncated")
-
-
-class ArtifactFail(Exception):
-    """One ticket's artifact failed: becomes failed(stage, code) and the run goes on."""
-
-    def __init__(self, stage: str, code: str):
-        super().__init__(code)
-        self.stage = stage
-        self.code = code
 
 
 def utc(value: datetime.datetime) -> str:
@@ -99,40 +100,6 @@ def manifest_key(lo, hi, repos: list[str]) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
-def normalize_artifact(item) -> dict:
-    if not isinstance(item, dict) or type(item.get("id")) is not int or item["id"] < 1:
-        raise ToolError("bad_shape", "artifact id must be a positive integer")
-    if not isinstance(item.get("name"), str) or not isinstance(item.get("expired"), bool):
-        raise ToolError("bad_shape", "artifact needs a name and a boolean expired")
-    parse_utc(item.get("created_at"), "created_at")
-    return {"id": item["id"], "name": item["name"], "created_at": item["created_at"], "expired": item["expired"]}
-
-
-def parse_artifact_pages(stdout: str) -> list[dict]:
-    """`gh api --paginate` prints one JSON object per page; each carries an `artifacts` list (same as taskquality's fetch)."""
-    decoder = json.JSONDecoder()
-    body = stdout.strip()
-    pos, items, seen = 0, [], set()
-    while pos < len(body):
-        while pos < len(body) and body[pos].isspace():
-            pos += 1
-        if pos >= len(body):
-            break
-        try:
-            obj, pos = decoder.raw_decode(body, pos)
-        except ValueError:
-            raise ToolError("bad_json", "artifact list is not valid JSON") from None
-        if not isinstance(obj, dict) or not isinstance(obj.get("artifacts"), list):
-            raise ToolError("bad_shape", "artifact page needs an artifacts list")
-        for raw in obj["artifacts"]:
-            row = normalize_artifact(raw)
-            if row["id"] in seen:
-                raise ToolError("bad_shape", "artifact id repeats across pages")
-            seen.add(row["id"])
-            items.append(row)
-    return items
-
-
 def check_population_record(rec) -> None:
     """Manifest population record (#80 fix 2): {"status": "ok", "closed": {"<n>": closed_at}, "skipped_outside": int}, or a
     failure status alone. Anything else is a malformed manifest (exit 2), never a guess."""
@@ -145,23 +112,6 @@ def check_population_record(rec) -> None:
         raise ToolError("bad_manifest", "manifest population record is malformed")
     if not all(isinstance(k, str) and k.isdigit() and isinstance(v, str) for k, v in closed.items()):
         raise ToolError("bad_manifest", "manifest population record is malformed")
-
-
-def list_artifacts(counting, repo: str) -> tuple[list[dict] | None, str | None]:
-    """One paginated REST listing per repo. Rate limits propagate (RateLimitStop); other failures are repo-level."""
-    argv = [part.format(repo=repo) for part in LIST_ARGV]
-    try:
-        stdout, _stderr, code = invoke_runner(counting, argv)
-    except RateLimitStop:
-        raise
-    except TOOL_ERRORS:
-        return None, "list_failed"
-    if code != 0:
-        return None, "list_failed"
-    try:
-        return parse_artifact_pages(stdout), None
-    except TOOL_ERRORS:
-        return None, "list_failed"
 
 
 def artifact_pattern(repo: str) -> re.Pattern:
@@ -193,78 +143,6 @@ def choose_artifacts(repo: str, items: list[dict], lo, hi) -> tuple[dict, set]:
             continue
         chosen[number] = max(live, key=lambda c: (c[0] == "final", parse_utc(c[1]["created_at"], "created_at"), c[1]["id"]))
     return chosen, expired
-
-
-def _tighten(path: Path) -> None:
-    """Cache hygiene: directories 0700, regular files 0600, and no symlink anywhere inside (exit 2)."""
-    os.chmod(path, 0o700)
-    for entry in os.scandir(path):
-        if entry.is_symlink():
-            raise ToolError("unsafe_path", "artifact cache contains a symlink")
-        os.chmod(entry.path, 0o600)
-
-
-def _read_member(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
-    out = bytearray()
-    with zf.open(info) as fh:
-        while True:
-            chunk = fh.read(65536)
-            if not chunk:
-                return bytes(out)
-            out += chunk
-            if len(out) > MAX_MEMBER_BYTES:
-                raise ArtifactFail("download", "zip_too_large")
-
-
-def extract_zip(data: bytes, target: Path) -> None:
-    """C-3 / Zip Slip: every entry is checked before anything is written. Flat safe names only, no symlink, no duplicate,
-    size caps. Writes into `target` (created fresh, 0700, files 0600). Any failure removes `target` again."""
-    if len(data) > MAX_ZIP_BYTES:
-        raise ArtifactFail("download", "zip_too_large")
-    try:
-        zf = zipfile.ZipFile(io.BytesIO(data))
-    except (zipfile.BadZipFile, ValueError, OSError):
-        raise ArtifactFail("download", "bad_zip") from None
-    with zf:
-        try:
-            infos = zf.infolist()
-            names, total = set(), 0
-            for info in infos:
-                if (info.external_attr >> 16) & 0o170000 == 0o120000:
-                    raise ArtifactFail("download", "zip_symlink")
-                name = info.filename
-                if info.is_dir() or name in (".", "..") or not SAFE_FILE_RE.fullmatch(name):
-                    raise ArtifactFail("download", "zip_unsafe_entry")
-                if name in names:
-                    raise ArtifactFail("download", "zip_duplicate")
-                names.add(name)
-                if info.file_size > MAX_MEMBER_BYTES:
-                    raise ArtifactFail("download", "zip_too_large")
-                total += info.file_size
-                if total > MAX_TOTAL_BYTES:
-                    raise ArtifactFail("download", "zip_too_large")
-
-            os.mkdir(target, 0o700)
-            os.chmod(target, 0o700)
-            written = 0
-            for info in infos:
-                body = _read_member(zf, info)
-                written += len(body)
-                if written > MAX_TOTAL_BYTES:
-                    raise ArtifactFail("download", "zip_too_large")
-                dest = target / info.filename
-                fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(body)
-                    fh.flush()
-                    os.fsync(fh.fileno())
-                os.chmod(dest, 0o600)
-        except ArtifactFail:
-            shutil.rmtree(target, ignore_errors=True)
-            raise
-        except (zipfile.BadZipFile, zlib.error, OSError, EOFError, RuntimeError, NotImplementedError, ValueError):
-            shutil.rmtree(target, ignore_errors=True)
-            raise ArtifactFail("download", "bad_zip") from None
 
 
 def _load_member(path: Path, name: str) -> dict:
@@ -616,15 +494,6 @@ def run_collect(
     finally:
         staged.unlink(missing_ok=True)
     return exit_code
-
-
-def _install_manifest(staged: Path, manifest_path: Path) -> None:
-    """Move the staged manifest over the previous one. Called only after publish succeeded (#85)."""
-    try:
-        os.replace(staged, manifest_path)
-        fsync_dir(manifest_path.parent)
-    except OSError as e:
-        raise ToolError("write_failed", f"cannot publish manifest: {e.strerror}") from None
 
 
 def _publish_collect(collector, repos, lo, hi, work_dir, runs, table_api, pacer, counting, abort_reason,

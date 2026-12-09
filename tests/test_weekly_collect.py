@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+import mcqweekly._artifacts as artifacts_mod
 import mcqweekly.collect as collect_mod
 from mcqreport.common import ToolError
 from mcqreport.compare import compare_tables
@@ -306,7 +307,7 @@ def test_c3_non_utf8_zip_bytes_go_through_binary_path_without_decode_error(tmp_p
 
 def test_extra3_interrupted_extraction_does_not_poison_cache(tmp_path, monkeypatch):
     gh = FakeGh(listing={R1: listed_ok(artifact_row(33, task_name(R1, 1)))}, zips={33: artifact_zip(R1, 1)})
-    real = collect_mod._read_member
+    real = artifacts_mod._read_member
     calls = {"n": 0}
 
     def flaky(zf, info):
@@ -315,11 +316,11 @@ def test_extra3_interrupted_extraction_does_not_poison_cache(tmp_path, monkeypat
             raise OSError("synthetic disk error")
         return real(zf, info)
 
-    monkeypatch.setattr(collect_mod, "_read_member", flaky)
+    monkeypatch.setattr(artifacts_mod, "_read_member", flaky)
     assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
     assert not (tmp_path / "w" / "artifacts" / "33").exists()
     assert not (tmp_path / "w" / "artifacts" / "33.tmp").exists()
-    monkeypatch.setattr(collect_mod, "_read_member", real)
+    monkeypatch.setattr(artifacts_mod, "_read_member", real)
     assert collect(tmp_path, gh, extra=["--no-missing-check"], work="w") == 0
 
 
@@ -937,7 +938,7 @@ def test_f_total_over_32_mib_is_refused_at_the_real_default_cap(tmp_path):
 
 def test_f_zip_over_its_cap_is_refused_before_it_is_read(tmp_path, monkeypatch):
     body = artifact_zip(R1, 1)
-    monkeypatch.setattr(collect_mod, "MAX_ZIP_BYTES", len(body) - 1)
+    monkeypatch.setattr(artifacts_mod, "MAX_ZIP_BYTES", len(body) - 1)
     gh = FakeGh(listing={R1: listed_ok(artifact_row(304, task_name(R1, 1)))}, zips={304: body})
     assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
     assert table_of(tmp_path)["failed_tickets"] == [{"ticket": f"{R1}#1", "stage": "download", "code": "zip_too_large"}]
