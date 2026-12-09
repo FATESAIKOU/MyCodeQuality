@@ -172,7 +172,7 @@ mcq-weekly collect-code \
 
 - `0`：全部 repo 成功（含 `not_applicable` / `no_modules`）。
 - `2`：參數錯誤、`--work`/`--prev`/`--task-table` 位於 git 工作樹內、快取含 symlink、`--offline` 缺 manifest 或寫檔失敗。
-- `3`：任一 repo `list_failed`、全過期 `expired`、artifact 失敗、`rate_limited` / `quota_unknown`，或 `arch-weekly` 逐 repo 結果為 `missing_artifact` / `invalid_artifact` / `src_failures`。
+- `3`：任一 repo `list_failed`、全過期 `expired`、artifact 失敗、`rate_limited` / `quota_unknown`（限流立即中止優先於盡量收：中止後不再發任何 `gh` 呼叫，所有有候選但未寫入 manifest 的 repo 皆記 `rate_limited` / `quota_unknown`，已完成並寫入 manifest 的 repo 照常發佈），或 `arch-weekly` 逐 repo 結果為 `missing_artifact` / `invalid_artifact` / `src_failures`。
 
 ### 額度估計與排程身分
 

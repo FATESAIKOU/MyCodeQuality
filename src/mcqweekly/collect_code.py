@@ -69,6 +69,26 @@ def _parse_code_day(yyyymmdd: str, lo_date: datetime.date, hi_date: datetime.dat
     return yyyymmdd
 
 
+def _keep_newest_per_week(non_expired: list[dict], max_candidates_per_week: int) -> tuple[list[dict], int]:
+    """Group non-expired candidates by ISO week and keep at most `max_candidates_per_week` newest."""
+    by_week: dict[tuple[int, int], list[dict]] = {}
+    for row in non_expired:
+        d = row["day"]
+        iso = datetime.date(int(d[:4]), int(d[4:6]), int(d[6:8])).isocalendar()
+        by_week.setdefault((iso.year, iso.week), []).append(row)
+
+    chosen: list[dict] = []
+    skipped = 0
+    for group in by_week.values():
+        group.sort(key=lambda r: (-parse_utc(r["created_at"], "created_at").timestamp(), r["name"], r["id"]))
+        chosen.extend(group[:max_candidates_per_week])
+        if len(group) > max_candidates_per_week:
+            skipped += len(group) - max_candidates_per_week
+
+    chosen.sort(key=lambda r: (r["name"], r["id"]))
+    return chosen, skipped
+
+
 def choose_code_artifacts(
     repo: str,
     items: list[dict],
@@ -109,21 +129,7 @@ def choose_code_artifacts(
     if not non_expired:
         return [], True, 0
 
-    by_week: dict[tuple[int, int], list[dict]] = {}
-    for row in non_expired:
-        d = row["day"]
-        iso = datetime.date(int(d[:4]), int(d[4:6]), int(d[6:8])).isocalendar()
-        by_week.setdefault((iso.year, iso.week), []).append(row)
-
-    chosen: list[dict] = []
-    skipped = 0
-    for group in by_week.values():
-        group.sort(key=lambda r: (-parse_utc(r["created_at"], "created_at").timestamp(), r["name"], r["id"]))
-        chosen.extend(group[:max_candidates_per_week])
-        if len(group) > max_candidates_per_week:
-            skipped += len(group) - max_candidates_per_week
-
-    chosen.sort(key=lambda r: (r["name"], r["id"]))
+    chosen, skipped = _keep_newest_per_week(non_expired, max_candidates_per_week)
     return chosen, False, skipped
 
 
@@ -442,6 +448,19 @@ def _collect_online(
     return candidates, candidates_skipped, repo_reasons, abort_reason
 
 
+def _mark_incomplete_repos(
+    repos: list[str],
+    candidates: dict[str, list[dict]],
+    manifest_entries: list[dict],
+    repo_reasons: dict[str, str],
+    abort_reason: str,
+) -> None:
+    completed = {entry["repo"] for entry in manifest_entries}
+    for repo in repos:
+        if candidates.get(repo) and repo not in completed:
+            repo_reasons.setdefault(repo, abort_reason)
+
+
 def _materialize_candidates(
     repos: list[str],
     candidates: dict[str, list[dict]],
@@ -449,10 +468,13 @@ def _materialize_candidates(
     run_artifacts_dir: Path,
     abort_reason: str | None,
     repo_reasons: dict[str, str],
+    *,
+    offline: bool = False,
 ) -> tuple[list[dict], list[dict], str | None]:
     manifest_entries: list[dict] = []
     failed: list[dict] = []
-    if abort_reason is not None:
+    if not offline and abort_reason is not None:
+        _mark_incomplete_repos(repos, candidates, manifest_entries, repo_reasons, abort_reason)
         return manifest_entries, failed, abort_reason
     for repo in repos:
         for item in candidates.get(repo, []):
@@ -473,6 +495,7 @@ def _materialize_candidates(
             except (RateLimitStop, QuotaStop) as e:
                 abort_reason = "rate_limited" if isinstance(e, RateLimitStop) else "quota_unknown"
                 repo_reasons.setdefault(repo, abort_reason)
+                _mark_incomplete_repos(repos, candidates, manifest_entries, repo_reasons, abort_reason)
                 return manifest_entries, failed, abort_reason
     return manifest_entries, failed, abort_reason
 
@@ -616,7 +639,7 @@ def run_collect_code(
     run_artifacts_dir = run_dir / "artifacts"
     ensure_private_dir(run_artifacts_dir)
     manifest_entries, failed, abort_reason = _materialize_candidates(
-        repos, candidates, collector, run_artifacts_dir, abort_reason, repo_reasons
+        repos, candidates, collector, run_artifacts_dir, abort_reason, repo_reasons, offline=offline
     )
 
     replace_atomically(

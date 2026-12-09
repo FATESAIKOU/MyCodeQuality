@@ -882,7 +882,7 @@ def test_c6_task_table_and_src_failures_exit_3(tmp_path):
     gh = FakeGh(arts, zips, commits)
     assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--task-table", str(tt), "--min-interval", "0"], gh) == 0
     md = (work / "runs" / "001" / "arch-weekly.md").read_text()
-    assert "任務品質" in md or "Tickets" in md or "2026-W47" in md
+    assert "每週表（mcq-weekly-table）" in md
 
     # src_failures -> exit 3
     sub2 = tmp_path / "sf"
@@ -901,17 +901,164 @@ def test_c6_task_table_and_src_failures_exit_3(tmp_path):
         "findings": [],
         "summary": {"arch_score": None, "modules_total": 0, "modules_ok": 0, "files_total": 0, "files_failed": 1},
     }).encode("utf-8")
-    idx_payload = json.dumps({
-        "kind": "mcq-code-artifact",
-        "schema_version": 1,
-        "repo": R1,
-        "rev": REV1,
-        "target": "main",
-        "files": [{"path": "qmetrics-repo.json", "sha256": hashlib.sha256(repo_payload).hexdigest()}],
-    }).encode("utf-8")
+    with zipfile.ZipFile(io.BytesIO(zips2[101]), "r") as zf_in:
+        old_idx = json.loads(zf_in.read("index.json"))
+    for f in old_idx["files"]:
+        if f.get("name") == "qmetrics-repo.json" or f.get("path") == "qmetrics-repo.json":
+            f["sha256"] = hashlib.sha256(repo_payload).hexdigest()
+            if "size" in f:
+                f["size"] = len(repo_payload)
     with zipfile.ZipFile(zbuf, "w") as zf:
-        zf.writestr("index.json", idx_payload)
+        zf.writestr("index.json", json.dumps(old_idx).encode("utf-8"))
         zf.writestr("qmetrics-repo.json", repo_payload)
     zips2[101] = zbuf.getvalue()
     gh2 = FakeGh(arts2, zips2, commits2)
     assert _run_cli(["collect-code", "--repos", str(repos_file2), "--week", WEEK, "--work", str(work2), "--min-interval", "0"], gh2) == 3
+    meta2 = json.loads((work2 / "runs" / "001" / "run.json").read_text())
+    assert meta2["repo_reasons"] == {}
+    assert meta2["failed"] == []
+    assert meta2["abort_reason"] is None
+
+
+def _art_item(art_id: int, repo: str, day: str, rev7: str, created_at: str) -> dict:
+    slug = repo.replace("/", ".")
+    return {"id": art_id, "name": f"mcq-code--{slug}--src--{day}--{rev7}", "expired": False, "created_at": created_at}
+
+
+def test_h1_offline_after_rate_limit_rebuilds_cached_entries(tmp_path):
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    # 1: list R1, 2: list R2, 3: download R1, 4: commit R1, 5: download R2 -> 429
+    gh = FakeGh(arts, zips, commits, rate_limit_at=5)
+    rc1 = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], gh)
+    assert rc1 == 3
+    online_arts = (work / "runs" / "001" / "artifacts" / "artifacts.json").read_bytes()
+    assert [e["repo"] for e in json.loads(online_arts)["artifacts"]] == [R1]
+
+    gh_off = FakeGh({}, {}, {})
+    rc2 = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--offline", "--min-interval", "0"], gh_off)
+    assert rc2 == 3
+    assert len(gh_off.calls) == 0
+    offline_arts = (work / "runs" / "002" / "artifacts" / "artifacts.json").read_bytes()
+    assert offline_arts == online_arts
+
+
+def test_m1_rate_limit_marks_all_incomplete_repos_and_stops_gh_calls(tmp_path):
+    R3 = "acme/gamma"
+    REV3 = "c" * 40
+    # 1) bytes 429 on R1: R2 and R3 have candidates but must be marked rate_limited, 0 gh calls after 429
+    sub1 = tmp_path / "bytes429"
+    sub1.mkdir()
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(sub1, include_prev=False)
+    arts[R3] = [_art_item(301, R3, "20261118", REV3[:7], "2026-11-18T12:00:00Z")]
+    zips[301] = b"unused"
+    commits[(R3, REV3[:7])] = "2026-11-18T10:00:00Z"
+    repos_file.write_text(json.dumps({"kind": "mcq-weekly-repos", "schema_version": 1, "repos": [R1, R2, R3]}), encoding="utf-8")
+
+    gh1 = FakeGh(arts, zips, commits, rate_limit_at=4)  # 3 list calls + 1st download -> 429
+    rc1 = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh1)
+    assert rc1 == 3
+    meta1 = json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert meta1["repo_reasons"] == {R1: "rate_limited", R2: "rate_limited", R3: "rate_limited"}
+    # 3 list calls + 1 download + 1 commit (429) = 5 total
+    assert meta1["gh_calls"] == 5
+    assert len(gh1.calls) == 5
+
+    # 2) list 429 on R2 (of 3 repos): R1 (listed with candidates), R2, R3 all marked rate_limited; 0 calls after 429
+    sub2 = tmp_path / "list429"
+    sub2.mkdir()
+    repos_file2, work2, arts2, zips2, commits2 = _setup_two_repo_env(sub2, include_prev=False)
+    arts2[R3] = [_art_item(301, R3, "20261118", REV3[:7], "2026-11-18T12:00:00Z")]
+    repos_file2.write_text(json.dumps({"kind": "mcq-weekly-repos", "schema_version": 1, "repos": [R1, R2, R3]}), encoding="utf-8")
+
+    gh2 = FakeGh(arts2, zips2, commits2, rate_limit_at=2)  # list R1 ok, list R2 -> 429
+    rc2 = _run_cli(["collect-code", "--repos", str(repos_file2), "--week", WEEK, "--work", str(work2), "--collect-only", "--min-interval", "0"], gh2)
+    assert rc2 == 3
+    meta2 = json.loads((work2 / "runs" / "001" / "run.json").read_text())
+    assert meta2["repo_reasons"] == {R1: "rate_limited", R2: "rate_limited", R3: "rate_limited"}
+    # 2 list calls (R1 ok, R2 429), R3 never called, no downloads
+    assert meta2["gh_calls"] == 2
+    assert len(gh2.calls) == 2
+
+
+def test_c2_tie_break_name_asc_against_id_desc():
+    import datetime
+    from mcqweekly.collect_code import choose_code_artifacts
+    lo = datetime.datetime(2026, 11, 16, tzinfo=datetime.timezone.utc)
+    hi = datetime.datetime(2026, 11, 23, tzinfo=datetime.timezone.utc)
+    # id=10 has smaller name ("aaaaaaa"), id=11 has larger name ("bbbbbbb"); same created_at
+    items = [
+        _art_item(11, R1, "20261118", "bbbbbbb", "2026-11-18T12:00:00Z"),
+        _art_item(10, R1, "20261118", "aaaaaaa", "2026-11-18T12:00:00Z"),
+    ]
+    chosen, all_exp, skipped = choose_code_artifacts(R1, items, lo, hi, max_candidates_per_week=1)
+    assert not all_exp
+    assert skipped == 1
+    assert [c["id"] for c in chosen] == [10]
+
+
+def test_c1_default_k_is_5(tmp_path):
+    from mcqweekly.collect_code import DEFAULT_MAX_CANDIDATES_PER_WEEK
+    assert DEFAULT_MAX_CANDIDATES_PER_WEEK == 5
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    arts[R1] = [
+        _art_item(101 + i, R1, "20261118", f"{i:07x}", f"2026-11-18T{10+i:02d}:00:00Z")
+        for i in range(6)
+    ]
+    for i in range(6):
+        zips[101 + i] = zips[101]
+        commits[(R1, f"{i:07x}")] = f"2026-11-18T{10+i:02d}:00:00Z"
+    gh = FakeGh(arts, zips, commits)
+    rc = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh)
+    assert rc == 0
+    meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert meta["candidates_skipped"][R1] == 1
+
+
+def test_c1_k_rejects_bool():
+    import datetime
+    import pytest
+    from mcqweekly.collect_code import choose_code_artifacts
+    from mcqweekly.pacing import ToolError
+    lo = datetime.datetime(2026, 11, 16, tzinfo=datetime.timezone.utc)
+    hi = datetime.datetime(2026, 11, 23, tzinfo=datetime.timezone.utc)
+    with pytest.raises(ToolError):
+        choose_code_artifacts(R1, [], lo, hi, max_candidates_per_week=True)
+
+
+def test_c3_extract_zip_precheck_and_stream_limit_independent(tmp_path, monkeypatch):
+    import io, zipfile
+    import pytest
+    import mcqweekly._artifacts as artifacts_mod
+    from mcqweekly._artifacts import extract_zip
+    from mcqweekly.collect_code import ArtifactFail
+
+    monkeypatch.setattr(artifacts_mod, "MAX_MEMBER_BYTES", 50)
+
+    # 1) Precheck: info.file_size > 50
+    zbuf1 = io.BytesIO()
+    with zipfile.ZipFile(zbuf1, "w") as zf:
+        zf.writestr("big.txt", b"x" * 60)
+    with pytest.raises(ArtifactFail) as exc1:
+        extract_zip(zbuf1.getvalue(), tmp_path / "out1")
+    assert exc1.value.code == "zip_too_large"
+
+    # 2) Stream limit: _read_member enforces limit independently of ZipInfo.file_size
+    from mcqweekly._artifacts import _read_member
+    class _FakeZf:
+        def open(self, _info):
+            return io.BytesIO(b"y" * 60)
+    with pytest.raises(ArtifactFail) as exc2:
+        _read_member(_FakeZf(), None)
+    assert exc2.value.code == "zip_too_large"
+
+
+def test_offline_bad_cache_not_unlinked(tmp_path):
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    gh = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh) == 0
+    cached_json = work / "artifacts" / "101" / "qmetrics-repo.json"
+    assert cached_json.is_file()
+    cached_json.write_bytes(b"{bad json")
+    rc = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--offline", "--collect-only", "--min-interval", "0"], FakeGh({}, {}, {}))
+    assert rc == 3
+    assert cached_json.is_file()

@@ -172,7 +172,7 @@ mcq-weekly collect-code \
 | 單一 artifact 下載／zip／驗證／`commit_date` 失敗 | 該 artifact 記入 `run.json` `failed`（`stage`, `code`），不寫入 `artifacts.json`，其餘照跑並照常發佈 | `3` (`EXIT_INCOMPLETE`) |
 | 某 repo 在收集窗內有符合名稱的 artifact 但全部已過期（`expired`） | 該 repo 記入 `run.json` `repo_reasons` 為 `expired`，`artifacts.json` 無該 repo 項目（`arch-weekly` 標為 `missing_artifact`），其餘 repo 照跑並照常發佈 | `3` (`EXIT_INCOMPLETE`) |
 | 任一 repo 在 `arch-weekly` 結果為 `missing_artifact`、`invalid_artifact` 或 `src_failures` | 週報照常發佈 | `3` (`EXIT_INCOMPLETE`) |
-| Rate limit（429、含 rate limit 的 403、GraphQL `RATE_LIMITED`）或 `QuotaStop` | `Pacer` 立即中止、不重試；未完成 repo 記 `rate_limited` / `quota_unknown`；已收集結果照常發佈並寫入已完成的 manifest | `3` (`EXIT_INCOMPLETE`) |
+| Rate limit（429、含 rate limit 的 403、GraphQL `RATE_LIMITED`）或 `QuotaStop` | `Pacer` 立即中止、不重試；中止後不再發任何 `gh` 呼叫，所有有候選但未寫入 manifest 的 repo 皆記 `rate_limited` / `quota_unknown`，已完成並寫入 manifest 的 repo 照常發佈（列表階段即限流時已列出但未下載的 repo 亦記 `rate_limited` 不補下載） | `3` (`EXIT_INCOMPLETE`) |
 | 參數錯誤（`--week`、`--repos`、`--min-interval`、`--min-remaining`）、`--work` 位於 git 工作樹內、快取含 symlink、`--offline` 缺 manifest 或 manifest 損壞、`arch-weekly`／寫檔失敗 | 寫 stderr 單行 `mcq-weekly: error <code>: <msg>`；不動既有的 `out.json` 與 manifest | `2` (`EXIT_TOOL_ERROR`) |
 
 > **Exit 3 判斷規則（定案）**：`collect-code` 一律以**逐 repo `status`** 與收集階段狀態判斷 exit code，**不讀 `arch-weekly` 的 `summary.incomplete`**（因 `summary.incomplete` 會將 `not_applicable` 與 `no_modules` 計入）。只要任一 repo 發生 `list_failed`、`rate_limited`、`quota_unknown`、artifact 下載／zip／驗證／`commit_date` 失敗、全過期 `expired`，或 `arch-weekly` 逐 repo 結果為 `missing_artifact`、`invalid_artifact`、`src_failures`，即回傳 `3`；若僅有 `not_applicable` 或 `no_modules` 則維持 `0`。
