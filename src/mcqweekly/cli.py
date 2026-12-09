@@ -12,6 +12,11 @@ from types import SimpleNamespace
 from mcqreport.common import ToolError, parse_utc
 from mcqweekly._table import load_table_api
 from mcqweekly.collect import run_collect
+from mcqweekly.collect_code import (
+    DEFAULT_MAX_CANDIDATES_PER_WEEK,
+    MAX_CANDIDATES_PER_WEEK_CAP,
+    run_collect_code,
+)
 from mcqweekly.errors import TOOL_ERRORS
 from mcqweekly.fsio import render, replace_atomically
 from mcqweekly.pacing import Pacer
@@ -75,6 +80,22 @@ def build_parser() -> argparse.ArgumentParser:
     col.add_argument("--no-missing-check", action="store_true", help="skip the closed-ticket list (no no_artifact reasons)")
     add_pacing(col)
 
+    cc = sub.add_parser("collect-code", help="fetch published code artifacts, verify, and build arch-weekly report")
+    cc.add_argument("--repos", required=True, help="repos JSON (kind mcq-weekly-repos)")
+    cc.add_argument("--week", required=True, help="target ISO week (YYYY-Www)")
+    cc.add_argument("--work", required=True, help="private work directory (must be outside git worktrees)")
+    cc.add_argument("--prev", default=None, help="previous week's mcq-arch-weekly JSON (optional)")
+    cc.add_argument("--task-table", default=None, help="same-week mcq-weekly-table JSON for combined markdown (optional)")
+    cc.add_argument("--collect-only", action="store_true", help="collect, verify, and build artifacts.json without running arch-weekly")
+    cc.add_argument("--offline", action="store_true", help="no gh call at all: use the saved manifest and cached artifacts")
+    cc.add_argument(
+        "--max-candidates-per-week",
+        type=int,
+        default=DEFAULT_MAX_CANDIDATES_PER_WEEK,
+        help=f"per repo per ISO week, 1..{MAX_CANDIDATES_PER_WEEK_CAP}",
+    )
+    add_pacing(cc)
+
     sel = sub.add_parser("select", help="query GitHub once and freeze the population of eligible tickets (fallback)")
     sel.add_argument("--repos", required=True, help="repos JSON (kind mcq-weekly-repos)")
     sel.add_argument("--from", dest="window_from", required=True, help="window start, UTC YYYY-MM-DDTHH:MM:SSZ (included)")
@@ -113,6 +134,20 @@ def cmd_collect(args, deps) -> int:
         sleeper=deps.sleeper, time_func=deps.time_func,
     )
     sys.stderr.write(f"mcq-weekly: collect exit={code}\n")
+    return code
+
+
+def cmd_collect_code(args, deps) -> int:
+    code = run_collect_code(
+        args.repos, args.week, args.work,
+        prev_path=args.prev, task_table_path=args.task_table,
+        collect_only=args.collect_only, offline=args.offline,
+        max_candidates_per_week=args.max_candidates_per_week,
+        min_interval=args.min_interval, min_remaining=args.min_remaining,
+        runner=deps.runner, bytes_runner=deps.bytes_runner,
+        sleeper=deps.sleeper, time_func=deps.time_func,
+    )
+    sys.stderr.write(f"mcq-weekly: collect-code exit={code}\n")
     return code
 
 
@@ -164,6 +199,8 @@ def main(argv=None, *, runner=None, sleeper=None, time_func=None, table_api=None
         args = parser.parse_args(argv)
         if args.cmd == "collect":
             return cmd_collect(args, deps)
+        if args.cmd == "collect-code":
+            return cmd_collect_code(args, deps)
         if args.cmd == "select":
             return cmd_select(args, deps)
         return cmd_run(args, deps)

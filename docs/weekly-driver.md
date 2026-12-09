@@ -122,3 +122,60 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 ## 效能紀錄
 
 `run.json` 記 `gh_calls`（run 階段所有 gh 呼叫）、`gh_api_calls`（其中 `gh api` 的呼叫次數；`select` 的 `gh issue list` 不計入）、`api_pages`（一律 `null`）、`rate_limit_waits`（taskquality 的重試等待次數，加上額度暫停次數）、`quota_checks`（額度查詢次數，不計入 gh_calls）、`min_interval`、`min_remaining`、`tickets`、`prs`、`exit_code`。 `api_pages` 記 null 的原因：taskquality 的 fetch 對 comments、reviews、commits、actions runs 使用 `gh api --paginate`，一次呼叫可能發出多頁請求，而 gh 不回報頁數，所以拿不到真實頁數。端到端時間由呼叫端量測。10 分鐘是試跑的量測目標，不是保證。
+
+---
+
+## `mcq-weekly collect-code`（跨 Repo 架構週報）
+
+一站式收集各 repo 的 `mcq-code--...` artifact、驗證 `index.json` 與 `qmetrics-repo.json`、組裝 `artifacts.json` 並呼叫 `mcqreport.arch_weekly` 產出週報 JSON 與 Markdown。
+
+### 用法
+
+```text
+mcq-weekly collect-code \
+  --repos <repos.json> \
+  --week <YYYY-Www> \
+  --work <目錄> \
+  [--prev <prev-arch-weekly.json>] \
+  [--task-table <mcq-weekly-table.json>] \
+  [--collect-only] \
+  [--offline] \
+  [--max-candidates-per-week 5] \
+  [--min-interval 3] \
+  [--min-remaining 2500]
+```
+
+- 未傳 `--prev` 時，收集窗口自動擴展為 `[prev_week.from, curr_week.to)`（涵蓋前一週與本週），以便在無狀態 CI 環境計算 `delta_vs_prev_week`。
+- `--collect-only` 只組裝 `runs/<NNN>/artifacts/artifacts.json`，不執行 `arch-weekly` 出表、不切換 `out.json`。
+- `--offline` 零 `gh` 呼叫，僅使用已儲存的 `manifests/code-<key>.json`、`<work>/artifacts/<id>/` 與 `<work>/commits/`（不重新截斷）。
+- `--max-candidates-per-week K`（整數 `1`–`50`，預設 `5`；非法 → exit 2 `bad_arguments`）：先依 `artifact_name` 去重，再依 `(repo, 名稱日期所屬 ISO 週)` 分組，每組只保留 `created_at` 最新的 `K` 份（同分時 `artifact_name` 升冪）；其餘不下載、不查 commits，計入 `run.json` 的 `candidates_skipped`。
+- `collect` 與 `collect-code` 各自使用獨立的 `--work` 目錄。
+
+### `--work` 佈局
+
+```text
+<work>/
+  artifacts/<id>/                  # 共用快取（0700/0600，禁止 symlink）
+  commits/<repo_slug>__<rev>.json  # committed_at 快取
+  manifests/code-<key>.json        # 離線清單
+  runs/<NNN>/
+    artifacts/
+      artifacts.json               # kind: "mcq-code-artifacts", schema_version: 1
+      <id>/                        # 已驗證檔案副本（禁止 symlink）
+    arch-weekly.json               # mcq-arch-weekly v1（--collect-only 省略）
+    arch-weekly.md                 # Markdown 週報（--collect-only 省略）
+    run.json                       # 診斷統計
+  out.json                         # {"current": "runs/<NNN>"}（--collect-only 不切換）
+```
+
+### Exit Code
+
+- `0`：全部 repo 成功（含 `not_applicable` / `no_modules`）。
+- `2`：參數錯誤、`--work`/`--prev`/`--task-table` 位於 git 工作樹內、快取含 symlink、`--offline` 缺 manifest 或寫檔失敗。
+- `3`：任一 repo `list_failed`、全過期 `expired`、artifact 失敗、`rate_limited` / `quota_unknown`（限流立即中止優先於盡量收：中止後不再發任何 `gh` 呼叫，所有有候選但未寫入 manifest 的 repo 皆記 `rate_limited` / `quota_unknown`，已完成並寫入 manifest 的 repo 照常發佈），或 `arch-weekly` 逐 repo 結果為 `missing_artifact` / `invalid_artifact` / `src_failures`。
+
+### 額度估計與排程身分
+
+- 以 10 個 repo、每週每 repo 去重＋截斷後候選數 $M \le K$（預設 $K=5$；兩週無 `--prev` 時每 repo 最多 $2K$ 份）計：冷快取為 $10$ 次列表 + 每保留候選 $2$ 次 REST（1 次 zip 下載 + 1 次 `commits/{rev}`），上限約 $10 + 40K$ 次 REST（$K=5$ 上限約 210 次 REST，在 `--min-interval 3` 下約 10.5 分鐘；實際常見 $M \le 5$ 時更低）；暖快取重跑約 10 次 REST。
+- 截斷取捨：若舊 commit 在同一週內被重跑超過 `K` 次且 `created_at` 比最新 commit 還新，可能漏掉真正最新 commit 的 artifact。
+- 排程所需跨 repo 讀取身分由營運面決定。

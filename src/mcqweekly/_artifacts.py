@@ -52,7 +52,7 @@ def parse_artifact_pages(stdout: str) -> list[dict]:
             break
         try:
             obj, pos = decoder.raw_decode(body, pos)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ToolError("bad_json", "artifact list is not valid JSON") from None
         if not isinstance(obj, dict) or not isinstance(obj.get("artifacts"), list):
             raise ToolError("bad_shape", "artifact page needs an artifacts list")
