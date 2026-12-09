@@ -625,7 +625,7 @@ mcq-report arch-weekly \
 #### 10.5.2 錯誤處理與 Exit Code 約定
 - **`EXIT_OK = 0`**：週報成功產出。**個別 repo 無法算分**（`missing_artifact`、`not_applicable`、`src_failures`、`no_modules`、`invalid_artifact`）皆記於 `repos[]` 與 `summary.null_by_reason`，**不使整體失敗**（對齊 §6.1 第 1 點）。
 - **`EXIT_TOOL_ERROR = 2`**（stderr 單行 `mcq-report: error <code>: <msg>`）：僅於全域輸入無法產出合法週報時觸發：
-  - `bad_arguments` / `bad_week`（無效 `--week`）、`bad_repos`（清單格式或重複錯）、`bad_artifacts_dir` / `missing_manifest` / `bad_manifest`（缺 `artifacts.json`、格式錯、路徑含 `..` 或 symlink、`index.json` 的 `repo` 與 `entry["repo"]` 不一致）、`bad_prev_report`（`--prev` 非 `mcq-arch-weekly` v1 或非緊鄰前週）、`bad_task_table`（`--task-table` 非 `mcq-weekly-table` v1/v2）、`unreadable` / `bad_json`。
+  - `bad_arguments` / `bad_week`（無效 `--week`）、`bad_repos`（清單格式或重複錯）、`bad_artifacts_dir` / `missing_manifest` / `bad_manifest`（缺 `artifacts.json`、格式錯、路徑含 `..` 或 symlink、`index.json` 的 `repo` 與 `entry["repo"]` 不一致）、`bad_prev_report`（`--prev` 檔案不可讀／整檔非 JSON／非 `mcq-arch-weekly` v1／非緊鄰前週）、`bad_task_table`（`--task-table` 檔案不可讀／整檔非 JSON／非 `mcq-weekly-table` v1/v2）、`unreadable` / `bad_json`（其餘輸入檔）。
 
 ### 10.6 契約編號（C-1 – C-9）
 
