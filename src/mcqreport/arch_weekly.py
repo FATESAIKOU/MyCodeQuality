@@ -32,6 +32,12 @@ NULL_REASONS = (
 
 COMPONENT_KEYS = ("cohesion", "cycle", "coupling", "complexity")
 
+# Value domains from design §3/§4: score, raw_score and components are 0-100;
+# the effective weights qmetrics writes are normalised to 0-1 (evidence: real
+# qmetrics-repo.json has weights 0.4/0.2/0.2/0.2 and null_result writes 0.0).
+SCORE_MIN, SCORE_MAX = 0.0, 100.0
+WEIGHT_MIN, WEIGHT_MAX = 0.0, 1.0
+
 
 def _round2(value) -> float:
     # A large but finite float (e.g. 1e308) needs more digits than the default
@@ -65,18 +71,30 @@ def _is_int_or_none(value) -> bool:
     return value is None or (isinstance(value, int) and not isinstance(value, bool))
 
 
+def _is_count_or_none(value) -> bool:
+    """None, or a real int that is also representable as a finite float (no huge ints)."""
+    if value is None:
+        return True
+    return _is_int_or_none(value) and _finite_float(value) is not None
+
+
+def _in_range(value, low: float, high: float) -> bool:
+    number = _finite_float(value)
+    return number is not None and low <= number <= high
+
+
 def _is_valid_worst_module(module) -> bool:
     if not isinstance(module, dict):
         return False
     path = module.get("path")
     if not isinstance(path, str) or not path:
         return False
-    if not _is_num(module.get("score")):
+    if not _in_range(module.get("score"), SCORE_MIN, SCORE_MAX):
         return False
     reasons = module.get("reasons")
     if not isinstance(reasons, list) or not all(isinstance(r, str) for r in reasons):
         return False
-    return all(_is_int_or_none(module.get(k)) for k in ("lcom4_max", "fan_out", "complex_functions"))
+    return all(_is_count_or_none(module.get(k)) for k in ("lcom4_max", "fan_out", "complex_functions"))
 
 
 def _validate_worst_modules(worst_modules: list) -> bool:
@@ -274,6 +292,15 @@ def _read_and_check_qmetrics(entry: dict, expected_sha: str) -> tuple[dict | Non
         return None, "invalid qmetrics-repo.json"
     if not isinstance(qm_data, dict):
         return None, "qmetrics-repo.json must be an object"
+    if qm_data.get("kind") != "qmetrics-repo":
+        return None, "qmetrics-repo.json kind must be 'qmetrics-repo'"
+    sv = qm_data.get("schema_version")
+    if sv != 1 or isinstance(sv, bool):
+        return None, "qmetrics-repo.json schema_version must be 1"
+    if not isinstance(qm_data.get("applicable"), bool):
+        return None, "qmetrics-repo.json applicable must be a boolean"
+    if not isinstance(qm_data.get("parse_failures", []), list):
+        return None, "qmetrics-repo.json parse_failures must be a list"
     return qm_data, None
 
 
@@ -301,8 +328,8 @@ def _extract_ok_fields(arch_score: dict) -> tuple[dict | None, str | None]:
     components = arch_score.get("components")
     weights = arch_score.get("weights")
     worst_modules = arch_score.get("worst_modules", [])
-    if not (_is_num(score) and _is_num(raw_score)):
-        return None, "invalid score"
+    if not (_in_range(score, SCORE_MIN, SCORE_MAX) and _in_range(raw_score, SCORE_MIN, SCORE_MAX)):
+        return None, "score out of range"
     if not isinstance(components, dict) or not isinstance(weights, dict) or not isinstance(worst_modules, list):
         return None, "invalid arch_score structure"
     if not _validate_worst_modules(worst_modules):
@@ -312,8 +339,10 @@ def _extract_ok_fields(arch_score: dict) -> tuple[dict | None, str | None]:
     for k in COMPONENT_KEYS:
         comp = _finite_float(components.get(k))
         weight = _finite_float(weights.get(k))
-        if comp is None or weight is None:
-            return None, f"invalid component or weight: {k}"
+        if comp is None or not SCORE_MIN <= comp <= SCORE_MAX:
+            return None, f"invalid component: {k}"
+        if weight is None or not WEIGHT_MIN <= weight <= WEIGHT_MAX:
+            return None, f"invalid weight: {k}"
         norm_comp[k] = _round2(comp)
         norm_weights[k] = weight
     return {
@@ -342,7 +371,7 @@ def validate_code_artifact(entry: dict) -> tuple[str, dict | str]:
     if qm_data.get("applicable") is False:
         return "not_applicable", {"provenance": provenance}
     failures = qm_data.get("parse_failures", [])
-    if isinstance(failures, list) and any(isinstance(f, dict) and f.get("scope") == "src" for f in failures):
+    if any(isinstance(f, dict) and f.get("scope") == "src" for f in failures):
         return "src_failures", {"provenance": provenance}
     arch_score = qm_data.get("arch_score")
     if not isinstance(arch_score, dict):
@@ -371,20 +400,29 @@ def _check_prov_comparable(curr_prov: dict, prev_prov: dict) -> list[str]:
     return reasons
 
 
+def _prev_row_is_absent(prev_row: dict | None) -> bool:
+    """Single rule for "no previous record".
+
+    A literally missing row, or a previous-week `missing_artifact` row, is the same
+    thing as the --artifacts auto path where select_repo_artifact returned None (F4).
+    `_prev_rows_by_repo` and `compute_delta` both call this so the rule lives once.
+    """
+    return prev_row is None or prev_row.get("status") == "missing_artifact"
+
+
 def compute_delta(curr_row: dict, prev_row: dict | None) -> tuple[float | None, float | None, str, list[str]]:
     """Compute (prev_week_score, delta_vs_prev_week, delta_status, delta_reason)."""
     prev_score = prev_row.get("score") if prev_row is not None else None
     if curr_row["score"] is None:
         reasons = ["curr_score_null"]
         if (
-            prev_row is not None
-            and prev_row.get("status") != "missing_artifact"
+            not _prev_row_is_absent(prev_row)
             and (prev_row.get("score") is None or prev_row.get("provenance") is None)
         ):
             reasons.append("prev_score_null")
         return prev_score, None, "not_comparable", reasons
 
-    if prev_row is None or prev_row.get("status") == "missing_artifact":
+    if _prev_row_is_absent(prev_row):
         return None, None, "missing_prev_week", []
 
     if prev_row.get("provenance") is None:
@@ -468,9 +506,8 @@ def _build_summary(rows: list[dict]) -> dict:
 def _prev_rows_by_repo(prev_report: dict) -> dict[str, dict]:
     rows: dict[str, dict] = {}
     for pr in prev_report.get("repos", []):
-        # F4: a previous-week missing_artifact row means "no previous record", exactly like
-        # the --artifacts auto path (select_repo_artifact returns None).
-        if pr.get("status") == "missing_artifact":
+        # F4: the "missing_artifact means no previous record" rule lives in one place.
+        if _prev_row_is_absent(pr):
             continue
         rows[pr["repo"].lower()] = pr
     return rows
@@ -549,7 +586,11 @@ def _valid_prev_row(row) -> bool:
 
 def load_prev_report(path: str, expected_prev_week: str) -> dict:
     """Load and validate --prev mcq-arch-weekly v1 JSON."""
-    data = read_json_file(path, "prev")
+    try:
+        data = read_json_file(path, "prev")
+    except ToolError as e:
+        # L-d: a whole-file read/JSON failure for --prev is a bad_prev_report (exit 2, one line).
+        raise ToolError("bad_prev_report", e.message) from None
     if not isinstance(data, dict):
         raise ToolError("bad_prev_report", "prev report must be a JSON object")
     if data.get("kind") != KIND or data.get("schema_version") != SCHEMA_VERSION or isinstance(data.get("schema_version"), bool):
@@ -629,7 +670,11 @@ def _valid_task_table_shape(data: dict) -> str | None:
 
 def load_task_table(path: str) -> dict:
     """Load and validate --task-table mcq-weekly-table v1/v2 JSON."""
-    data = read_json_file(path, "task-table")
+    try:
+        data = read_json_file(path, "task-table")
+    except ToolError as e:
+        # L-d: a whole-file read/JSON failure for --task-table is a bad_task_table (exit 2, one line).
+        raise ToolError("bad_task_table", e.message) from None
     if not isinstance(data, dict):
         raise ToolError("bad_task_table", "task-table must be a JSON object")
     sv = data.get("schema_version")

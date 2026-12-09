@@ -10,9 +10,14 @@ from pathlib import Path
 import pytest
 
 from mcqreport.arch_weekly import (
+    _prev_row_is_absent,
+    _prev_rows_by_repo,
+    _valid_task_table_shape,
     build_arch_weekly,
     compute_delta,
+    load_prev_report,
     load_repos,
+    load_task_table,
     parse_iso_week,
     render_md,
 )
@@ -921,9 +926,10 @@ def test_round2_large_finite_values(tmp_path: Path):
     rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p)])
     assert rc == 0, err
     row = json.loads(out_p.read_text(encoding="utf-8"))["repos"][0]
-    assert row["status"] == "ok"
-    assert row["raw_score"] == 1e308
-    assert row["components"]["cohesion"] == 1e308
+    # L-a: 1e308 is finite but outside the 0-100 domain, so it is an invalid artifact
+    # (and the report still exits 0 instead of crashing in _round2).
+    assert row["status"] == "invalid_artifact"
+    assert row["null_reason"] == "invalid_artifact"
 
 
 # L1: a real ISO week whose window overflows datetime.date.min/max -> bad_week (not bad_input)
@@ -946,3 +952,220 @@ def test_duplicate_manifest_entries_use_path_as_final_tiebreaker(tmp_path: Path)
     assert rc == 0, err
     row = json.loads(out_p.read_text(encoding="utf-8"))["repos"][0]
     assert row["score"] == 70.0
+
+
+# ---- L-a: arch_score value domains (design §3/§4: components/score 0-100, weights 0-1) ----
+def _rewrite_qm(art_dir: Path, rel_dir: str, qm_obj: dict) -> None:
+    """Overwrite qmetrics-repo.json after the index exists and patch its sha256.
+
+    build_index rejects a non-object/missing schema_version, so malformed envelopes can
+    only be posed after the (otherwise valid) artifact has been built.
+    """
+    raw = _write_json(art_dir / rel_dir / "qmetrics-repo.json", qm_obj)
+    idx_p = art_dir / rel_dir / "index.json"
+    idx = json.loads(idx_p.read_text(encoding="utf-8"))
+    for f in idx["files"]:
+        if f["name"] == "qmetrics-repo.json":
+            f["sha256"] = hashlib.sha256(raw).hexdigest()
+    _write_json(idx_p, idx)
+
+
+def _status_for_qm(tmp_path: Path, qm_obj: dict) -> dict:
+    repos_p = _write_repos(tmp_path / "repos.json", ["acme/a"])
+    art_dir = tmp_path / "arts"
+    entry = _make_artifact(
+        art_dir, "a", "acme/a", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n", _make_qmetrics(score=80.0)
+    )
+    _rewrite_qm(art_dir, "a", qm_obj)
+    _write_manifest(art_dir, [entry])
+    out_p = tmp_path / "out.json"
+    md_p = tmp_path / "out.md"
+    rc, _, err = _run_cli(
+        ["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p), "--md", str(md_p)]
+    )
+    assert rc == 0, err
+    return json.loads(out_p.read_text(encoding="utf-8"))["repos"][0]
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda q: q["arch_score"].__setitem__("score", -0.01),
+        lambda q: q["arch_score"].__setitem__("score", 100.01),
+        lambda q: q["arch_score"].__setitem__("raw_score", -1.0),
+        lambda q: q["arch_score"].__setitem__("raw_score", 100.5),
+        lambda q: q["arch_score"]["components"].__setitem__("cohesion", -0.5),
+        lambda q: q["arch_score"]["components"].__setitem__("cycle", 100.5),
+        lambda q: q["arch_score"]["weights"].__setitem__("coupling", -0.1),
+        lambda q: q["arch_score"]["weights"].__setitem__("complexity", 1.5),
+        lambda q: q["arch_score"]["worst_modules"].append(
+            {"path": "m.py", "score": 100.5, "reasons": [], "lcom4_max": 1, "fan_out": 1, "complex_functions": 0}
+        ),
+    ],
+)
+def test_la_out_of_range_arch_score_is_invalid_artifact(tmp_path: Path, mutate):
+    qm = _make_qmetrics(score=80.0)
+    mutate(qm)
+    row = _status_for_qm(tmp_path, qm)
+    assert row["status"] == "invalid_artifact"
+    assert row["null_reason"] == "invalid_artifact"
+    assert row["score"] is None
+
+
+def test_la_boundary_values_zero_and_hundred_stay_ok(tmp_path: Path):
+    for score in (0.0, 100.0):
+        qm = _make_qmetrics(score=score, raw_score=score)
+        qm["arch_score"]["components"] = {"cohesion": 0.0, "cycle": 100.0, "coupling": 0.0, "complexity": 100.0}
+        qm["arch_score"]["weights"] = {"cohesion": 0.0, "cycle": 0.0, "coupling": 1.0, "complexity": 0.0}
+        qm["arch_score"]["worst_modules"] = [
+            {"path": "m.py", "score": 0.0, "reasons": [], "lcom4_max": 0, "fan_out": 0, "complex_functions": 0}
+        ]
+        row = _status_for_qm(tmp_path, qm)
+        assert row["status"] == "ok", row
+        assert row["score"] == score
+        assert row["components"]["cycle"] == 100.0
+        assert row["weights"]["coupling"] == 1.0
+
+
+# ---- L-e: qmetrics-repo envelope kinds/types and huge worst_modules ints ----
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda q: q.__setitem__("kind", "mcq-code-artifacts"),
+        lambda q: q.pop("kind"),
+        lambda q: q.__setitem__("schema_version", 2),
+        lambda q: q.__setitem__("schema_version", True),
+        lambda q: q.__setitem__("applicable", "yes"),
+        lambda q: q.__setitem__("applicable", 1),
+        lambda q: q.pop("applicable"),
+        lambda q: q.__setitem__("parse_failures", "nope"),
+        lambda q: q.__setitem__("parse_failures", {"scope": "src"}),
+        lambda q: q["arch_score"]["worst_modules"].append(
+            {"path": "m.py", "score": 50.0, "reasons": [], "lcom4_max": 10 ** 400, "fan_out": 1, "complex_functions": 0}
+        ),
+        lambda q: q["arch_score"]["worst_modules"].append(
+            {"path": "m.py", "score": 50.0, "reasons": [], "lcom4_max": 1, "fan_out": 10 ** 400, "complex_functions": 0}
+        ),
+        lambda q: q["arch_score"]["worst_modules"].append(
+            {"path": "m.py", "score": 50.0, "reasons": [], "lcom4_max": 1, "fan_out": 1, "complex_functions": 10 ** 400}
+        ),
+    ],
+)
+def test_le_bad_qmetrics_envelope_is_invalid_artifact(tmp_path: Path, mutate):
+    qm = _make_qmetrics(score=80.0)
+    mutate(qm)
+    row = _status_for_qm(tmp_path, qm)
+    assert row["status"] == "invalid_artifact"
+    assert row["null_reason"] == "invalid_artifact"
+
+
+def test_le_real_artifact_shape_stays_ok(tmp_path: Path):
+    # Mirrors the field set/values seen in real qmetrics-repo.json (kind, schema_version 1,
+    # bool applicable, list parse_failures, weights 0-1, components 0-100).
+    qm = _make_qmetrics(score=90.12, raw_score=90.11682445430202)
+    qm["arch_score"]["components"] = {"cohesion": 86.11, "cycle": 100.0, "coupling": 90.79, "complexity": 87.58}
+    qm["arch_score"]["weights"] = {"cohesion": 0.4, "cycle": 0.2, "coupling": 0.2, "complexity": 0.2}
+    row = _status_for_qm(tmp_path, qm)
+    assert row["status"] == "ok"
+    assert row["score"] == 90.12
+    assert row["weights"] == {"cohesion": 0.4, "cycle": 0.2, "coupling": 0.2, "complexity": 0.2}
+
+
+# ---- L-b: the task-table shape validator is tested on its own (render catch-all stays independent) ----
+def _bad_task_tables() -> list[dict]:
+    good = build_table([], {"from": "2026-11-30T00:00:00Z", "to": "2026-12-07T00:00:00Z"})
+    no_summary = {k: v for k, v in good.items() if k != "summary"}
+    return [
+        dict(good, window=[1]),
+        dict(good, window=None),
+        dict(good, window={"iso_week": "2026-W49"}),
+        dict(good, summary=None),
+        no_summary,
+        dict(good, rows="nope"),
+        dict(good, rows=[{"ticket": "acme/a#1"}]),
+    ]
+
+
+def test_lb_task_table_shape_validator_rejects_rows_and_summary_independently(tmp_path: Path):
+    # No rendering involved: if the row/summary checks in _valid_task_table_shape are
+    # removed, these assertions go red even though render_md has its own catch-all.
+    for doc in _bad_task_tables():
+        assert _valid_task_table_shape(doc) is not None, doc
+        p = tmp_path / "task-table.json"
+        _write_json(p, doc)
+        with pytest.raises(ToolError) as exc:
+            load_task_table(str(p))
+        assert exc.value.code == "bad_task_table", doc
+
+
+def test_lb_render_catch_all_is_separate_from_the_shape_validator():
+    from mcqreport.arch_weekly import _render_task_table_section
+
+    report = build_arch_weekly([], [], parse_iso_week("2026-W49"))
+    with pytest.raises(ToolError) as exc:
+        _render_task_table_section({"window": {}, "summary": {}, "rows": [{"ticket": "x"}]}, report["window"])
+    assert exc.value.code == "bad_task_table"
+
+
+# ---- L-c: the previous-week missing_artifact rule has a single implementation point ----
+def test_lc_prev_missing_artifact_rule_is_shared():
+    assert _prev_row_is_absent(None) is True
+    assert _prev_row_is_absent({"status": "missing_artifact"}) is True
+    assert _prev_row_is_absent({"status": "ok", "score": 80.0}) is False
+    assert _prev_row_is_absent({"status": "invalid_artifact", "score": None}) is False
+
+    rows = _prev_rows_by_repo(
+        {
+            "repos": [
+                {"repo": "acme/gone", "status": "missing_artifact", "score": None, "provenance": None},
+                {"repo": "acme/here", "status": "ok", "score": 80.0, "provenance": None},
+            ]
+        }
+    )
+    assert "acme/gone" not in rows
+    assert "acme/here" in rows
+
+    # Both call sites of the shared rule: _prev_rows_by_repo above and compute_delta here.
+    _, _, status, reasons = compute_delta(
+        {"score": 80.0, "provenance": {"formula_version": "arch-score-v1"}},
+        {"status": "missing_artifact", "score": None, "provenance": None},
+    )
+    assert (status, reasons) == ("missing_prev_week", [])
+    _, _, status2, reasons2 = compute_delta(
+        {"score": None, "provenance": None},
+        {"status": "missing_artifact", "score": None, "provenance": None},
+    )
+    assert (status2, reasons2) == ("not_comparable", ["curr_score_null"])
+
+
+# ---- L-d: whole-file non-JSON (or unreadable) --prev/--task-table use their own codes ----
+def test_ld_prev_and_task_table_bad_files_use_specific_error_codes(tmp_path: Path):
+    repos_p = _write_repos(tmp_path / "repos.json", ["acme/a"])
+    art_dir = _write_manifest(tmp_path / "arts", [])
+    out_p = tmp_path / "out.json"
+    md_p = tmp_path / "out.md"
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json\n", encoding="utf-8")
+    missing = tmp_path / "nope.json"
+
+    for path in (bad, missing):
+        rc, _, err = _run_cli(
+            ["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p), "--prev", str(path)]
+        )
+        assert rc == 2, (path, err)
+        lines = err.strip().splitlines()
+        assert len(lines) == 1, err
+        assert "bad_prev_report" in lines[0]
+        assert "Traceback" not in err
+
+        rc, _, err = _run_cli(
+            [
+                "arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir),
+                "--out", str(out_p), "--md", str(md_p), "--task-table", str(path),
+            ]
+        )
+        assert rc == 2, (path, err)
+        lines = err.strip().splitlines()
+        assert len(lines) == 1, err
+        assert "bad_task_table" in lines[0]
+        assert "Traceback" not in err
