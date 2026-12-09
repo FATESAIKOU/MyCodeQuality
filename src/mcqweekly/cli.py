@@ -12,7 +12,11 @@ from types import SimpleNamespace
 from mcqreport.common import ToolError, parse_utc
 from mcqweekly._table import load_table_api
 from mcqweekly.collect import run_collect
-from mcqweekly.collect_code import run_collect_code
+from mcqweekly.collect_code import (
+    DEFAULT_MAX_CANDIDATES_PER_WEEK,
+    MAX_CANDIDATES_PER_WEEK_CAP,
+    run_collect_code,
+)
 from mcqweekly.errors import TOOL_ERRORS
 from mcqweekly.fsio import render, replace_atomically
 from mcqweekly.pacing import Pacer
@@ -84,6 +88,12 @@ def build_parser() -> argparse.ArgumentParser:
     cc.add_argument("--task-table", default=None, help="same-week mcq-weekly-table JSON for combined markdown (optional)")
     cc.add_argument("--collect-only", action="store_true", help="collect, verify, and build artifacts.json without running arch-weekly")
     cc.add_argument("--offline", action="store_true", help="no gh call at all: use the saved manifest and cached artifacts")
+    cc.add_argument(
+        "--max-candidates-per-week",
+        type=int,
+        default=DEFAULT_MAX_CANDIDATES_PER_WEEK,
+        help=f"per repo per ISO week, 1..{MAX_CANDIDATES_PER_WEEK_CAP}",
+    )
     add_pacing(cc)
 
     sel = sub.add_parser("select", help="query GitHub once and freeze the population of eligible tickets (fallback)")
@@ -132,6 +142,7 @@ def cmd_collect_code(args, deps) -> int:
         args.repos, args.week, args.work,
         prev_path=args.prev, task_table_path=args.task_table,
         collect_only=args.collect_only, offline=args.offline,
+        max_candidates_per_week=args.max_candidates_per_week,
         min_interval=args.min_interval, min_remaining=args.min_remaining,
         runner=deps.runner, bytes_runner=deps.bytes_runner,
         sleeper=deps.sleeper, time_func=deps.time_func,

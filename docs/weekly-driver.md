@@ -140,13 +140,15 @@ mcq-weekly collect-code \
   [--task-table <mcq-weekly-table.json>] \
   [--collect-only] \
   [--offline] \
+  [--max-candidates-per-week 5] \
   [--min-interval 3] \
   [--min-remaining 2500]
 ```
 
 - 未傳 `--prev` 時，收集窗口自動擴展為 `[prev_week.from, curr_week.to)`（涵蓋前一週與本週），以便在無狀態 CI 環境計算 `delta_vs_prev_week`。
 - `--collect-only` 只組裝 `runs/<NNN>/artifacts/artifacts.json`，不執行 `arch-weekly` 出表、不切換 `out.json`。
-- `--offline` 零 `gh` 呼叫，僅使用已儲存的 `manifests/code-<key>.json`、`<work>/artifacts/<id>/` 與 `<work>/commits/`。
+- `--offline` 零 `gh` 呼叫，僅使用已儲存的 `manifests/code-<key>.json`、`<work>/artifacts/<id>/` 與 `<work>/commits/`（不重新截斷）。
+- `--max-candidates-per-week K`（整數 `1`–`50`，預設 `5`；非法 → exit 2 `bad_arguments`）：先依 `artifact_name` 去重，再依 `(repo, 名稱日期所屬 ISO 週)` 分組，每組只保留 `created_at` 最新的 `K` 份（同分時 `artifact_name` 升冪）；其餘不下載、不查 commits，計入 `run.json` 的 `candidates_skipped`。
 - `collect` 與 `collect-code` 各自使用獨立的 `--work` 目錄。
 
 ### `--work` 佈局
@@ -174,5 +176,6 @@ mcq-weekly collect-code \
 
 ### 額度估計與排程身分
 
-- 以 10 個 repo（含 `FATESAIKOU/MyCodeQuality` 與第二個團隊內 Python repo）、每週去重後候選數 $N$ 計：冷快取約 $10 + 40N$ 次 REST（$N=1$ 時約 30–50 次 REST）；暖快取重跑約 10 次 REST。
+- 以 10 個 repo、每週每 repo 去重＋截斷後候選數 $M \le K$（預設 $K=5$；兩週無 `--prev` 時每 repo 最多 $2K$ 份）計：冷快取為 $10$ 次列表 + 每保留候選 $2$ 次 REST（1 次 zip 下載 + 1 次 `commits/{rev}`），上限約 $10 + 40K$ 次 REST（$K=5$ 上限約 210 次 REST，在 `--min-interval 3` 下約 10.5 分鐘；實際常見 $M \le 5$ 時更低）；暖快取重跑約 10 次 REST。
+- 截斷取捨：若舊 commit 在同一週內被重跑超過 `K` 次且 `created_at` 比最新 commit 還新，可能漏掉真正最新 commit 的 artifact。
 - 排程所需跨 repo 讀取身分由營運面決定。

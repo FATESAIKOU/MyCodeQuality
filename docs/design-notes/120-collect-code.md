@@ -31,6 +31,7 @@ mcq-weekly collect-code \
   [--task-table <mcq-weekly-table.json>] \
   [--collect-only] \
   [--offline] \
+  [--max-candidates-per-week 5] \
   [--min-interval 3] \
   [--min-remaining 2500]
 ```
@@ -43,7 +44,8 @@ mcq-weekly collect-code \
 | `--prev` | 否 | `None` | 前一 ISO 週的 `mcq-arch-weekly` JSON 檔。處理方式見 §1.2。 |
 | `--task-table` | 否 | `None` | 同週 `mcq-weekly-table` JSON（`schema_version` 1 或 2）。傳入時透傳給 `arch_weekly.render_md(..., task_table=...)`，於同一份 `arch-weekly.md` 並列輸出任務品質週表與架構分數週報（不修改 `table.json`）。 |
 | `--collect-only` | 否 | `False` | 僅完成收集、驗證與組裝 `artifacts.json`（不執行 `arch-weekly` 出表，且不切換 `out.json`），供除錯或外部手動呼叫 `mcq-report arch-weekly --artifacts ...` 時使用；exit code 仍依收集／驗證結果決定（全部成功 exit 0、部分失敗／全過期／rate limit exit 3、參數或快取／離線錯誤 exit 2）。 |
-| `--offline` | 否 | `False` | 零 `gh` 呼叫：僅讀 `<work>/manifests/code-<key>.json`、已快取的 `<work>/artifacts/<id>/` 與已快取的 commit 日期。 |
+| `--offline` | 否 | `False` | 零 `gh` 呼叫：僅讀 `<work>/manifests/code-<key>.json`、已快取的 `<work>/artifacts/<id>/` 與已快取的 commit 日期（不重新截斷）。 |
+| `--max-candidates-per-week` | 否 | `5` | 整數 `1`–`50`（非法值 → `bad_arguments` exit 2）。先依 `artifact_name` 去重，再依 `(repo, 名稱日期所屬 ISO 週)` 分組，每組只保留 `created_at` 最新的 `K` 份（同分時 `artifact_name` 升冪）。 |
 | `--min-interval` | 否 | `3` | 沿用 `cli.add_pacing`（`min_interval_value`，有限非負數），每次 `gh` 呼叫（`gh api rate_limit` 除外）間隔秒數。 |
 | `--min-remaining` | 否 | `2500` | 沿用 `cli.add_pacing`（`min_remaining_value`，非負整數），core remaining 低於此值時暫停至 reset（最多 3 次）。 |
 
@@ -116,6 +118,8 @@ mcq-weekly collect-code \
   - 下載前先依 `artifact_name` 去重（同名多筆時取 `created_at` 最新者），再對去重後所有未過期（`expired == False`）且名稱符合的候選進行下載、驗證並寫入 `artifacts.json`。
   - **理由**：(1) workflow re-run 會以同一 `(repo, target, date, rev7)` 名稱重新上傳新 `id` 的 artifact，且 `arch_weekly.select_repo_artifact` 排序鍵為 `(committed_at DESC, artifact_created_at DESC, artifact_name ASC, path ASC)`（同名同 `rev` 具相同 `committed_at`），故下載前依 `artifact_name` 取 `created_at` 最新者與 `select_repo_artifact` 排序相容，並可避免重複下載與重複查詢 `commits/{rev}`；(2) 同一 repo 可能有多個 `target` 或同日多次 commit，`collect-code` 應保留去重後的全部候選讓 `arch-weekly` 單一權威執行選取，避免兩處重複實作或與 `committed_at` 排序衝突。
   - 若某 repo 在窗內有符合名稱的 artifact 但**全部已過期**，於 `run.json` 記錄為 `expired`（`arch-weekly` 端則呈現 `missing_artifact`）。
+  - **修訂（PM 裁決：每週每 repo 候選數上限）**：真實 10 repo 實算顯示單一高頻 push repo 在兩週窗內可達約 156 份 code artifact，全數下載＋查 commits 在 3 秒節流下單一 repo 即超過 15 分鐘。因此改為：**先依 `artifact_name` 去重（同前），再依 `(repo, 名稱日期所屬 ISO 週)` 分組，每組只保留 `created_at` 最新的 `K` 份（`--max-candidates-per-week K`，整數 `1`–`50`，預設 `5`；同分時 `artifact_name` 升冪）**；其餘不下載、不查 commits，計入 `run.json` 的 `candidates_skipped`（每 repo 一個計數）。離線模式直接沿用 manifest 記錄的保留候選，不重新截斷。
+    - **取捨與限制**：CI 在 push 時產生 artifact，最新 commit 的 artifact 通常 `created_at` 最新，`arch-weekly` 依 `committed_at DESC` 取代表；`K=5` 對偶發的舊 commit 重跑留有餘裕。但若舊 commit 在同一週內被重跑超過 `K` 次且 `created_at` 比最新 commit 還新，截斷後可能漏掉真正最新 commit 的 artifact。
 
 ### 3.2 驗證規則（只信 `index.json`）
 

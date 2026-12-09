@@ -684,3 +684,234 @@ def test_l2_l3_download_oserror_and_copy_oserror_isolated(tmp_path, monkeypatch)
     meta2 = json.loads((work2 / "runs" / "001" / "run.json").read_text())
     assert meta2["failed"][0]["stage"] == "copy"
     assert meta2["failed"][0]["code"] == "write_failed"
+
+
+def test_c2_dedup_and_per_week_truncation(tmp_path):
+    # W47: 2026-11-16..2026-11-22, W46: 2026-11-09..2026-11-15
+    repos_file = tmp_path / "repos.json"
+    repos_file.write_text(json.dumps({"kind": "mcq-weekly-repos", "schema_version": 1, "repos": [R1]}))
+    work = tmp_path / "work"
+    arts = {
+        R1: [
+            # Duplicate artifact_name: keep newest created_at (id=2)
+            {"id": 1, "name": f"mcq-code--{repo_slug(R1)}--main--20261118--aaaa111", "created_at": "2026-11-18T01:00:00Z", "expired": False},
+            {"id": 2, "name": f"mcq-code--{repo_slug(R1)}--main--20261118--aaaa111", "created_at": "2026-11-18T02:00:00Z", "expired": False},
+            # Tie on created_at (03:00:00Z) between bbbb222 and cccc333 -> artifact_name ascending wins (bbbb222)
+            {"id": 3, "name": f"mcq-code--{repo_slug(R1)}--main--20261119--cccc333", "created_at": "2026-11-18T03:00:00Z", "expired": False},
+            {"id": 4, "name": f"mcq-code--{repo_slug(R1)}--main--20261119--bbbb222", "created_at": "2026-11-18T03:00:00Z", "expired": False},
+            # Different ISO week (W46): should not be affected by W47 truncation
+            {"id": 5, "name": f"mcq-code--{repo_slug(R1)}--main--20261112--dddd444", "created_at": "2026-11-12T01:00:00Z", "expired": False},
+        ]
+    }
+    zips = {
+        2: make_code_zip(R1, "aaaa111"),
+        4: make_code_zip(R1, "bbbb222"),
+        5: make_code_zip(R1, "dddd444"),
+    }
+    commits = {
+        (R1, "aaaa111"): "2026-11-18T02:00:00Z",
+        (R1, "bbbb222"): "2026-11-19T03:00:00Z",
+        (R1, "dddd444"): "2026-11-12T01:00:00Z",
+    }
+    gh = FakeGh(arts, zips, commits)
+    # K=1: W47 keeps only 1 (bbbb222, id=4), skips 2 (aaaa111 and cccc333); W46 keeps 1 (dddd444, id=5)
+    rc = _run_cli(
+        ["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--max-candidates-per-week", "1", "--min-interval", "0"],
+        gh,
+    )
+    assert rc == 0
+    run_meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert run_meta["candidates_skipped"] == {R1: 2}
+    assert run_meta["downloads"] == 2
+    assert run_meta["commit_api_calls"] == 2
+    manifest_arts = json.loads((work / "runs" / "001" / "artifacts" / "artifacts.json").read_text())["artifacts"]
+    kept_names = sorted(a["artifact_name"] for a in manifest_arts)
+    assert kept_names == [
+        f"mcq-code--{repo_slug(R1)}--main--20261112--dddd444",
+        f"mcq-code--{repo_slug(R1)}--main--20261119--bbbb222",
+    ]
+
+
+def test_c2_max_candidates_per_week_invalid_and_offline_no_retruncate(tmp_path):
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    # Add a 2nd artifact for R1 in the same week
+    arts[R1].append(
+        {"id": 103, "name": f"mcq-code--{repo_slug(R1)}--main--20261119--cccc333", "created_at": "2026-11-19T12:00:00Z", "expired": False}
+    )
+    zips[103] = make_code_zip(R1, "cccc333")
+    commits[(R1, "cccc333")] = "2026-11-19T12:00:00Z"
+    gh = FakeGh(arts, zips, commits)
+
+    # Invalid values -> exit 2 (bad_arguments)
+    for bad in ("0", "-1", "51"):
+        assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--max-candidates-per-week", bad, "--min-interval", "0"], gh) == 2
+
+    # Online run with default K=5 keeps both R1 artifacts
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh) == 0
+
+    # Offline run with --max-candidates-per-week 1 must NOT re-truncate saved manifest
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--offline", "--max-candidates-per-week", "1", "--min-interval", "0"], FakeGh({}, {}, {})) == 0
+    run_meta = json.loads((work / "runs" / "002" / "run.json").read_text())
+    assert run_meta["candidates_skipped"] == {R1: 0, R2: 0}
+    manifest_arts = json.loads((work / "runs" / "002" / "artifacts" / "artifacts.json").read_text())["artifacts"]
+    assert len(manifest_arts) == 3
+
+
+def test_n1_rate_limit_no_further_gh_calls_text_and_bytes(tmp_path):
+    # Case 1: rate limit during list on R2 (text path) -> R1 candidates must NOT be downloaded (0 calls after rate limit)
+    sub1 = tmp_path / "list_rl"
+    sub1.mkdir()
+    repos_file1, work1, arts1, zips1, commits1 = _setup_two_repo_env(sub1, include_prev=False)
+    gh1 = FakeGh(arts1, zips1, commits1, rate_limit_at=2)  # list R1(1), list R2(2 -> rate_limited)
+    rc1 = _run_cli(["collect-code", "--repos", str(repos_file1), "--week", WEEK, "--work", str(work1), "--collect-only", "--min-interval", "0"], gh1)
+    assert rc1 == 3
+    meta1 = json.loads((work1 / "runs" / "001" / "run.json").read_text())
+    assert meta1["abort_reason"] == "rate_limited"
+    assert meta1["downloads"] == 0
+    assert meta1["commit_api_calls"] == 0
+    assert meta1["repo_reasons"][R2] == "rate_limited"
+
+    # Case 2: rate limit during bytes download on R1 -> R2 must NOT be downloaded
+    sub2 = tmp_path / "bytes_rl"
+    sub2.mkdir()
+    repos_file2, work2, arts2, zips2, commits2 = _setup_two_repo_env(sub2, include_prev=False)
+    gh2 = FakeGh(arts2, zips2, commits2, rate_limit_at=3)  # list R1(1), list R2(2), download R1(3 -> rate_limited)
+    rc2 = _run_cli(["collect-code", "--repos", str(repos_file2), "--week", WEEK, "--work", str(work2), "--collect-only", "--min-interval", "0"], gh2)
+    assert rc2 == 3
+    meta2 = json.loads((work2 / "runs" / "001" / "run.json").read_text())
+    assert meta2["abort_reason"] == "rate_limited"
+    assert meta2["repo_reasons"][R1] == "rate_limited"
+    # No download or commit call for R2 after R1 rate limit
+    assert not any(f"repos/{R2}/actions/artifacts" in " ".join(c) and "/zip" in " ".join(c) for c in gh2.calls)
+
+
+def test_n2_commit_api_recursion_error_isolated(tmp_path):
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+
+    class DeepCommitGh(FakeGh):
+        def __call__(self, argv):
+            if len(argv) >= 3 and argv[1] == "api" and f"repos/{R1}/commits/" in argv[2]:
+                self.calls.append(list(argv))
+                deep = "[" * 10000 + "1" + "]" * 10000
+                return deep, "", 0
+            return super().__call__(argv)
+
+    gh = DeepCommitGh(arts, zips, commits)
+    rc = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh)
+    assert rc == 3
+    meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert len(meta["failed"]) == 1
+    assert meta["failed"][0]["repo"] == R1
+    assert meta["failed"][0]["stage"] == "commit_date"
+    assert meta["failed"][0]["code"] == "gh_failed"
+
+
+def test_n3_c7_offline_manifest_validation_bad_manifest(tmp_path, capsys):
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    gh = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh) == 0
+    mpath = next((work / "manifests").glob("code-*.json"))
+    valid = json.loads(mpath.read_text())
+
+    bad_cases = []
+    for key in ("id", "name", "created_at", "day"):
+        bad = json.loads(json.dumps(valid))
+        del bad["candidates"][R1][0][key]
+        bad_cases.append(bad)
+    for bad_commits in (123, {"k": 123}):
+        bad = json.loads(json.dumps(valid))
+        bad["commits"] = bad_commits
+        bad_cases.append(bad)
+    for bad_rr in (5, "abc", {"r": 1}):
+        bad = json.loads(json.dumps(valid))
+        bad["repo_reasons"] = bad_rr
+        bad_cases.append(bad)
+    bad_ar = json.loads(json.dumps(valid))
+    bad_ar["abort_reason"] = 123
+    bad_cases.append(bad_ar)
+
+    for bad in bad_cases:
+        mpath.write_text(json.dumps(bad), encoding="utf-8")
+        capsys.readouterr()
+        rc = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--offline", "--min-interval", "0"], FakeGh({}, {}, {}))
+        err = capsys.readouterr().err
+        assert rc == 2
+        assert "bad_manifest" in err
+        assert "internal_error" not in err
+
+
+def test_c3_single_file_size_limit_monkeypatched(tmp_path, monkeypatch):
+    import mcqweekly._artifacts as artifacts_mod
+    monkeypatch.setattr(artifacts_mod, "MAX_MEMBER_BYTES", 50)
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    gh = FakeGh(arts, zips, commits)
+    rc = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh)
+    assert rc == 3
+    meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert len(meta["failed"]) == 2
+
+
+def test_c6_task_table_and_src_failures_exit_3(tmp_path):
+    # --task-table renders combined markdown
+    sub1 = tmp_path / "tt"
+    sub1.mkdir()
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(sub1, include_prev=False)
+    tt = sub1 / "table.json"
+    tt.write_text(json.dumps({
+        "kind": "mcq-weekly-table",
+        "schema_version": 2,
+        "iso_week": WEEK,
+        "window": {"from": "2026-11-16", "to": "2026-11-23"},
+        "summary": {
+            "tickets": {"total": 1, "completed": 1},
+            "usage_by_role_model": {},
+            "review_rounds_dist": {"median": 1, "p90": 1, "sample_sufficient": True},
+            "review_first_pass": {"num": 1, "den": 1, "sample_sufficient": True},
+            "ci_first_green": {"num": 1, "den": 1, "sample_sufficient": True},
+            "unreviewed_merged_prs": 0,
+            "prs_without_ci": 0,
+            "first_review_head_stale_prs": 0,
+            "fix_prs_within_7d": {"fixed": 0, "total": 0},
+            "ci_runner_seconds": 10,
+            "ci_jobs_incomplete": 0,
+            "ci_runner_seconds_null_rows": 0,
+            "ci_billable_minutes": 1,
+        },
+        "rows": [],
+    }), encoding="utf-8")
+    gh = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--task-table", str(tt), "--min-interval", "0"], gh) == 0
+    md = (work / "runs" / "001" / "arch-weekly.md").read_text()
+    assert "任務品質" in md or "Tickets" in md or "2026-W47" in md
+
+    # src_failures -> exit 3
+    sub2 = tmp_path / "sf"
+    sub2.mkdir()
+    repos_file2, work2, arts2, zips2, commits2 = _setup_two_repo_env(sub2, include_prev=False)
+    # Build zip with status="src_failures" in qmetrics-repo.json
+    import io, zipfile, hashlib
+    zbuf = io.BytesIO()
+    repo_payload = json.dumps({
+        "kind": "qmetrics-repo",
+        "schema_version": 2,
+        "repo": R1,
+        "rev": REV1,
+        "status": "src_failures",
+        "modules": [],
+        "findings": [],
+        "summary": {"arch_score": None, "modules_total": 0, "modules_ok": 0, "files_total": 0, "files_failed": 1},
+    }).encode("utf-8")
+    idx_payload = json.dumps({
+        "kind": "mcq-code-artifact",
+        "schema_version": 1,
+        "repo": R1,
+        "rev": REV1,
+        "target": "main",
+        "files": [{"path": "qmetrics-repo.json", "sha256": hashlib.sha256(repo_payload).hexdigest()}],
+    }).encode("utf-8")
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("index.json", idx_payload)
+        zf.writestr("qmetrics-repo.json", repo_payload)
+    zips2[101] = zbuf.getvalue()
+    gh2 = FakeGh(arts2, zips2, commits2)
+    assert _run_cli(["collect-code", "--repos", str(repos_file2), "--week", WEEK, "--work", str(work2), "--min-interval", "0"], gh2) == 3

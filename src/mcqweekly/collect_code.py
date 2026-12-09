@@ -39,6 +39,17 @@ from taskquality.fetch import default_runner, invoke_runner
 
 MANIFEST_KIND = "mcq-code-manifest"
 ARTIFACTS_KIND = "mcq-code-artifacts"
+DEFAULT_MAX_CANDIDATES_PER_WEEK = 5
+MAX_CANDIDATES_PER_WEEK_CAP = 50
+
+
+def _validate_max_candidates_per_week(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not (1 <= value <= MAX_CANDIDATES_PER_WEEK_CAP):
+        raise ToolError(
+            "bad_arguments",
+            f"--max-candidates-per-week must be an integer between 1 and {MAX_CANDIDATES_PER_WEEK_CAP}",
+        )
+    return value
 
 
 def code_artifact_pattern(repo: str) -> re.Pattern:
@@ -59,12 +70,18 @@ def _parse_code_day(yyyymmdd: str, lo_date: datetime.date, hi_date: datetime.dat
 
 
 def choose_code_artifacts(
-    repo: str, items: list[dict], lo: datetime.datetime, hi: datetime.datetime
-) -> tuple[list[dict], bool]:
-    """Filter by name & date window, deduplicate by artifact_name (newest created_at), keep all non-expired.
+    repo: str,
+    items: list[dict],
+    lo: datetime.datetime,
+    hi: datetime.datetime,
+    max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
+) -> tuple[list[dict], bool, int]:
+    """Filter by name & date window, deduplicate by artifact_name (newest created_at),
+    drop expired, and keep at most `max_candidates_per_week` newest per ISO week.
 
-    Returns (chosen_list, all_expired_flag).
+    Returns (chosen_list, all_expired_flag, skipped_count).
     """
+    _validate_max_candidates_per_week(max_candidates_per_week)
     pat = code_artifact_pattern(repo)
     lo_date, hi_date = lo.date(), hi.date()
     by_name: dict[str, dict] = {}
@@ -87,10 +104,27 @@ def choose_code_artifacts(
             by_name[item["name"]] = {**item, "day": yyyymmdd}
 
     if not by_name:
-        return [], False
-    chosen = [row for row in by_name.values() if not row["expired"]]
+        return [], False, 0
+    non_expired = [row for row in by_name.values() if not row["expired"]]
+    if not non_expired:
+        return [], True, 0
+
+    by_week: dict[tuple[int, int], list[dict]] = {}
+    for row in non_expired:
+        d = row["day"]
+        iso = datetime.date(int(d[:4]), int(d[4:6]), int(d[6:8])).isocalendar()
+        by_week.setdefault((iso.year, iso.week), []).append(row)
+
+    chosen: list[dict] = []
+    skipped = 0
+    for group in by_week.values():
+        group.sort(key=lambda r: (-parse_utc(r["created_at"], "created_at").timestamp(), r["name"], r["id"]))
+        chosen.extend(group[:max_candidates_per_week])
+        if len(group) > max_candidates_per_week:
+            skipped += len(group) - max_candidates_per_week
+
     chosen.sort(key=lambda r: (r["name"], r["id"]))
-    return chosen, len(chosen) == 0
+    return chosen, False, skipped
 
 
 def _read_regular_json(path: Path, code: str) -> dict:
@@ -242,9 +276,9 @@ class CodeCollector:
                 self.commits[key] = norm
                 return norm
             except ArtifactFail:
-                cpath.unlink(missing_ok=True)
                 if self.offline:
                     raise
+                cpath.unlink(missing_ok=True)
         return None
 
     def _fetch_commit_date(self, repo: str, rev: str) -> str:
@@ -267,7 +301,7 @@ class CodeCollector:
         try:
             obj = json.loads(stdout)
             raw = obj["commit"]["committer"]["date"]
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             raise ArtifactFail("commit_date", "gh_failed") from None
         committed_at = _normalize_commit_date(raw)
         replace_atomically(cpath, render({"repo": repo, "rev": rev, "committed_at": committed_at}))
@@ -328,7 +362,16 @@ def _validate_manifest_candidates(candidates: object) -> None:
         if not isinstance(items, list):
             raise ToolError("bad_manifest", "invalid code manifest candidates")
         for item in items:
-            if not isinstance(item, dict) or not isinstance(item.get("day"), str):
+            if not isinstance(item, dict):
+                raise ToolError("bad_manifest", "invalid code manifest candidate item")
+            aid = item.get("id")
+            valid_id = (isinstance(aid, int) and not isinstance(aid, bool)) or isinstance(aid, str)
+            if (
+                not valid_id
+                or not isinstance(item.get("day"), str)
+                or not isinstance(item.get("name"), str)
+                or not isinstance(item.get("created_at"), str)
+            ):
                 raise ToolError("bad_manifest", "invalid code manifest candidate item")
 
 
@@ -352,6 +395,15 @@ def _load_offline_manifest(manifest_path: Path) -> dict:
     commits = data.get("commits")
     if commits is not None and (not isinstance(commits, dict) or any(not isinstance(v, str) for v in commits.values())):
         raise ToolError("bad_manifest", "invalid code manifest commits")
+    repo_reasons = data.get("repo_reasons")
+    if repo_reasons is not None and (
+        not isinstance(repo_reasons, dict)
+        or any(not isinstance(k, str) or not isinstance(v, str) for k, v in repo_reasons.items())
+    ):
+        raise ToolError("bad_manifest", "invalid code manifest repo_reasons")
+    abort_reason = data.get("abort_reason")
+    if abort_reason is not None and not isinstance(abort_reason, str):
+        raise ToolError("bad_manifest", "invalid code manifest abort_reason")
     return data
 
 
@@ -361,8 +413,10 @@ def _collect_online(
     collect_to: datetime.datetime,
     collector: CodeCollector,
     counting: Counting,
-) -> tuple[dict[str, list[dict]], dict[str, str], str | None]:
+    max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
+) -> tuple[dict[str, list[dict]], dict[str, int], dict[str, str], str | None]:
     candidates: dict[str, list[dict]] = {}
+    candidates_skipped: dict[str, int] = {repo: 0 for repo in repos}
     repo_reasons: dict[str, str] = {}
     abort_reason: str | None = None
     for idx, repo in enumerate(repos):
@@ -372,17 +426,20 @@ def _collect_online(
                 repo_reasons[repo] = err
                 candidates[repo] = []
                 continue
-            chosen, all_expired = choose_code_artifacts(repo, items, collect_from, collect_to)
+            chosen, all_expired, skipped = choose_code_artifacts(
+                repo, items, collect_from, collect_to, max_candidates_per_week=max_candidates_per_week
+            )
             if all_expired:
                 repo_reasons[repo] = "expired"
             candidates[repo] = chosen
+            candidates_skipped[repo] = skipped
         except (RateLimitStop, QuotaStop) as e:
             abort_reason = "rate_limited" if isinstance(e, RateLimitStop) else "quota_unknown"
             for rem in repos[idx:]:
                 repo_reasons[rem] = abort_reason
                 candidates.setdefault(rem, [])
             break
-    return candidates, repo_reasons, abort_reason
+    return candidates, candidates_skipped, repo_reasons, abort_reason
 
 
 def _materialize_candidates(
@@ -395,6 +452,8 @@ def _materialize_candidates(
 ) -> tuple[list[dict], list[dict], str | None]:
     manifest_entries: list[dict] = []
     failed: list[dict] = []
+    if abort_reason is not None:
+        return manifest_entries, failed, abort_reason
     for repo in repos:
         for item in candidates.get(repo, []):
             try:
@@ -481,13 +540,15 @@ def _prepare_collection(
     min_remaining: int,
     time_func,
     sleeper,
-) -> tuple[Counting | None, CodeCollector, dict, dict, str | None]:
+    max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
+) -> tuple[Counting | None, CodeCollector, dict, dict[str, int], dict, str | None]:
     if offline:
         mdata = _load_offline_manifest(manifest_path)
         return (
             None,
             CodeCollector(work_dir, None, offline=True, cached_commits=mdata.get("commits")),
             mdata["candidates"],
+            {repo: 0 for repo in repos},
             dict(mdata.get("repo_reasons") or {}),
             mdata.get("abort_reason"),
         )
@@ -506,8 +567,10 @@ def _prepare_collection(
     )
     counting = Counting(pacer)
     collector = CodeCollector(work_dir, counting, offline=False)
-    candidates, repo_reasons, abort_reason = _collect_online(repos, collect_from, collect_to, collector, counting)
-    return counting, collector, candidates, repo_reasons, abort_reason
+    candidates, candidates_skipped, repo_reasons, abort_reason = _collect_online(
+        repos, collect_from, collect_to, collector, counting, max_candidates_per_week=max_candidates_per_week
+    )
+    return counting, collector, candidates, candidates_skipped, repo_reasons, abort_reason
 
 
 def run_collect_code(
@@ -519,6 +582,7 @@ def run_collect_code(
     task_table_path: str | None = None,
     collect_only: bool = False,
     offline: bool = False,
+    max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
     min_interval: float = DEFAULT_MIN_INTERVAL,
     min_remaining: int = DEFAULT_MIN_REMAINING,
     runner=None,
@@ -527,6 +591,7 @@ def run_collect_code(
     time_func=None,
 ) -> int:
     """Run `mcq-weekly collect-code` end-to-end. Returns 0 (ok), 2 (tool error), or 3 (incomplete)."""
+    _validate_max_candidates_per_week(max_candidates_per_week)
     window = parse_iso_week(week)
     repos = load_repos(repos_path)
     work_dir = private_location(work, "--work")
@@ -541,9 +606,10 @@ def run_collect_code(
         ensure_private_dir(work_dir / sub)
     manifest_path = work_dir / "manifests" / f"code-{manifest_key(collect_from, collect_to, repos)}.json"
 
-    counting, collector, candidates, repo_reasons, abort_reason = _prepare_collection(
+    counting, collector, candidates, candidates_skipped, repo_reasons, abort_reason = _prepare_collection(
         offline, manifest_path, work_dir, repos, collect_from, collect_to,
         runner, bytes_runner, min_interval, min_remaining, time_func, sleeper,
+        max_candidates_per_week=max_candidates_per_week,
     )
 
     run_dir = next_run_dir(work_dir / "runs")
@@ -580,6 +646,7 @@ def run_collect_code(
         "downloads": collector.downloads,
         "cache_hits": collector.cache_hits,
         "commit_api_calls": collector.commit_api_calls,
+        "candidates_skipped": candidates_skipped,
         "repo_reasons": repo_reasons,
         "failed": failed,
         "abort_reason": abort_reason,
