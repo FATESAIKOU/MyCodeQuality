@@ -223,8 +223,7 @@ class CodeCollector:
             shutil.rmtree(tmp, ignore_errors=True)
             raise ArtifactFail("download", "write_failed") from None
 
-    def _fetch_commit_date(self, repo: str, rev: str) -> str:
-        key = f"{repo_slug(repo)}__{rev}"
+    def _cached_commit_date(self, key: str, cpath: Path) -> str | None:
         if key in self.commits:
             try:
                 norm = _normalize_commit_date(self.commits[key])
@@ -234,7 +233,6 @@ class CodeCollector:
                 self.commits.pop(key, None)
                 if self.offline:
                     raise
-        cpath = self.commits_dir / f"{key}.json"
         if cpath.is_symlink():
             raise ToolError("unsafe_path", "commit cache contains a symlink")
         if cpath.exists():
@@ -247,6 +245,14 @@ class CodeCollector:
                 cpath.unlink(missing_ok=True)
                 if self.offline:
                     raise
+        return None
+
+    def _fetch_commit_date(self, repo: str, rev: str) -> str:
+        key = f"{repo_slug(repo)}__{rev}"
+        cpath = self.commits_dir / f"{key}.json"
+        cached = self._cached_commit_date(key, cpath)
+        if cached is not None:
+            return cached
         if self.offline or self.counting is None:
             raise ArtifactFail("commit_date", "offline_missing")
         try:
@@ -315,6 +321,17 @@ def _copy_artifact_to_run(src_dir: Path, dst_dir: Path, file_names: list[str]) -
         raise ArtifactFail("copy", "write_failed") from None
 
 
+def _validate_manifest_candidates(candidates: object) -> None:
+    if not isinstance(candidates, dict):
+        raise ToolError("bad_manifest", "invalid code manifest")
+    for items in candidates.values():
+        if not isinstance(items, list):
+            raise ToolError("bad_manifest", "invalid code manifest candidates")
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("day"), str):
+                raise ToolError("bad_manifest", "invalid code manifest candidate item")
+
+
 def _load_offline_manifest(manifest_path: Path) -> dict:
     if manifest_path.is_symlink():
         raise ToolError("unsafe_path", "manifest is a symlink")
@@ -329,19 +346,12 @@ def _load_offline_manifest(manifest_path: Path) -> dict:
         or data.get("kind") != MANIFEST_KIND
         or type(data.get("schema_version")) is not int
         or data["schema_version"] != 1
-        or not isinstance(data.get("candidates"), dict)
     ):
         raise ToolError("bad_manifest", "invalid code manifest")
-    for items in data["candidates"].values():
-        if not isinstance(items, list):
-            raise ToolError("bad_manifest", "invalid code manifest candidates")
-        for item in items:
-            if not isinstance(item, dict) or not isinstance(item.get("day"), str):
-                raise ToolError("bad_manifest", "invalid code manifest candidate item")
+    _validate_manifest_candidates(data.get("candidates"))
     commits = data.get("commits")
-    if commits is not None:
-        if not isinstance(commits, dict) or any(not isinstance(v, str) for v in commits.values()):
-            raise ToolError("bad_manifest", "invalid code manifest commits")
+    if commits is not None and (not isinstance(commits, dict) or any(not isinstance(v, str) for v in commits.values())):
+        raise ToolError("bad_manifest", "invalid code manifest commits")
     return data
 
 
@@ -458,6 +468,48 @@ def _publish_run_and_manifest(
         replace_atomically(work_dir / "out.json", render({"current": f"runs/{run_dir.name}"}))
 
 
+def _prepare_collection(
+    offline: bool,
+    manifest_path: Path,
+    work_dir: Path,
+    repos: list[str],
+    collect_from: datetime.datetime,
+    collect_to: datetime.datetime,
+    runner,
+    bytes_runner,
+    min_interval: float,
+    min_remaining: int,
+    time_func,
+    sleeper,
+) -> tuple[Counting | None, CodeCollector, dict, dict, str | None]:
+    if offline:
+        mdata = _load_offline_manifest(manifest_path)
+        return (
+            None,
+            CodeCollector(work_dir, None, offline=True, cached_commits=mdata.get("commits")),
+            mdata["candidates"],
+            dict(mdata.get("repo_reasons") or {}),
+            mdata.get("abort_reason"),
+        )
+    t_fn = time_func if time_func is not None else time.time
+    s_fn = sleeper if sleeper is not None else time.sleep
+    text_r = runner if runner is not None else default_runner
+    bin_r = bytes_runner if bytes_runner is not None else getattr(runner, "run_bytes", default_bytes_runner)
+    pacer = Pacer(
+        text_r,
+        bin_r,
+        min_interval=min_interval,
+        min_remaining=min_remaining,
+        stop_on_rate_limit=True,
+        time_func=t_fn,
+        sleeper=s_fn,
+    )
+    counting = Counting(pacer)
+    collector = CodeCollector(work_dir, counting, offline=False)
+    candidates, repo_reasons, abort_reason = _collect_online(repos, collect_from, collect_to, collector, counting)
+    return counting, collector, candidates, repo_reasons, abort_reason
+
+
 def run_collect_code(
     repos_path: str,
     week: str,
@@ -489,31 +541,10 @@ def run_collect_code(
         ensure_private_dir(work_dir / sub)
     manifest_path = work_dir / "manifests" / f"code-{manifest_key(collect_from, collect_to, repos)}.json"
 
-    if offline:
-        mdata = _load_offline_manifest(manifest_path)
-        candidates = mdata["candidates"]
-        repo_reasons = dict(mdata.get("repo_reasons") or {})
-        abort_reason = mdata.get("abort_reason")
-        counting = None
-        pacer = None
-        collector = CodeCollector(work_dir, None, offline=True, cached_commits=mdata.get("commits"))
-    else:
-        t_fn = time_func if time_func is not None else time.time
-        s_fn = sleeper if sleeper is not None else time.sleep
-        text_r = runner if runner is not None else default_runner
-        bin_r = bytes_runner if bytes_runner is not None else getattr(runner, "run_bytes", default_bytes_runner)
-        pacer = Pacer(
-            text_r,
-            bin_r,
-            min_interval=min_interval,
-            min_remaining=min_remaining,
-            stop_on_rate_limit=True,
-            time_func=t_fn,
-            sleeper=s_fn,
-        )
-        counting = Counting(pacer)
-        collector = CodeCollector(work_dir, counting, offline=False)
-        candidates, repo_reasons, abort_reason = _collect_online(repos, collect_from, collect_to, collector, counting)
+    counting, collector, candidates, repo_reasons, abort_reason = _prepare_collection(
+        offline, manifest_path, work_dir, repos, collect_from, collect_to,
+        runner, bytes_runner, min_interval, min_remaining, time_func, sleeper,
+    )
 
     run_dir = next_run_dir(work_dir / "runs")
     run_artifacts_dir = run_dir / "artifacts"
