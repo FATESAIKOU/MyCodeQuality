@@ -42,7 +42,7 @@ mcq-weekly collect-code \
 | `--work` | 是 | — | 私有工作目錄，沿用 `safety.private_location` 檢查（必須位於任何 git 工作樹之外，否則 exit 2 `private_in_repo`）。 |
 | `--prev` | 否 | `None` | 前一 ISO 週的 `mcq-arch-weekly` JSON 檔。處理方式見 §1.2。 |
 | `--task-table` | 否 | `None` | 同週 `mcq-weekly-table` JSON（`schema_version` 1 或 2）。傳入時透傳給 `arch_weekly.render_md(..., task_table=...)`，於同一份 `arch-weekly.md` 並列輸出任務品質週表與架構分數週報（不修改 `table.json`）。 |
-| `--collect-only` | 否 | `False` | 僅完成收集、驗證與組裝 `artifacts.json`（不執行 `arch-weekly` 出表），供除錯或外部手動呼叫 `mcq-report arch-weekly --artifacts ...` 時使用。 |
+| `--collect-only` | 否 | `False` | 僅完成收集、驗證與組裝 `artifacts.json`（不執行 `arch-weekly` 出表，且不切換 `out.json`），供除錯或外部手動呼叫 `mcq-report arch-weekly --artifacts ...` 時使用；exit code 仍依收集／驗證結果決定（全部成功 exit 0、部分失敗／全過期／rate limit exit 3、參數或快取／離線錯誤 exit 2）。 |
 | `--offline` | 否 | `False` | 零 `gh` 呼叫：僅讀 `<work>/manifests/code-<key>.json`、已快取的 `<work>/artifacts/<id>/` 與已快取的 commit 日期。 |
 | `--min-interval` | 否 | `3` | 沿用 `cli.add_pacing`（`min_interval_value`，有限非負數），每次 `gh` 呼叫（`gh api rate_limit` 除外）間隔秒數。 |
 | `--min-remaining` | 否 | `2500` | 沿用 `cli.add_pacing`（`min_remaining_value`，非負整數），core remaining 低於此值時暫停至 reset（最多 3 次）。 |
@@ -54,7 +54,7 @@ mcq-weekly collect-code \
   - 此時 `collect-code` **只需收集目標週 `--week`** 的 code artifacts，不需額外下載前一週 artifact。
 - **若省略 `--prev`**：
   - 考量中央排程在 GitHub Actions 上通常使用全新的 `$RUNNER_TEMP` 作為 `--work`，若只從 `--work` 找上次 run，在無持久化快取的 CI 環境下 `delta_vs_prev_week` 會永遠退化為 `missing_prev_week`。
-  - 因此決定：**未傳 `--prev` 時，`collect-code` 將收集窗口自動擴展為 `[prev_week.from, curr_week.to)`（涵蓋前一週與本週兩個 ISO 週）**，把兩週候選一併寫入本次 `artifacts.json` 並交由 `arch_weekly.build_arch_weekly(..., prev_report=None)` 依設計 109 §10.2 自動解析 `prev_iso_week`。（由於 `gh api repos/{repo}/actions/artifacts` 本就會回傳 repo 近 90 天的完整 artifact 清單，擴展收集窗口**不會增加任何列表 API 呼叫**，僅在冷快取下多下載各 repo 前一週最多 1 份 artifact。）
+  - 因此決定：**未傳 `--prev` 時，`collect-code` 將收集窗口自動擴展為 `[prev_week.from, curr_week.to)`（涵蓋前一週與本週兩個 ISO 週）**，把兩週候選一併寫入本次 `artifacts.json` 並交由 `arch_weekly.build_arch_weekly(..., prev_report=None)` 依設計 109 §10.2 自動解析 `prev_iso_week`。（由於 `gh api repos/{repo}/actions/artifacts` 依 repo 保留設定回傳 artifact 列表且列表未經截斷檢查，擴展收集窗口**不會增加任何列表 API 呼叫**，僅在冷快取下多下載各 repo 前一週經 `artifact_name` 去重後的未過期候選。）
   - 若於同一持久化 `--work` 重複執行，`<work>/artifacts/<id>/` 快取會直接命中，前一週下載為 0 次。
 
 ### 1.3 `--work` 目錄結構與輸出佈局
@@ -67,18 +67,18 @@ mcq-weekly collect-code \
     index.json
     qmetrics-repo.json
   commits/<repo_slug>__<rev>.json  # committed_at 快取（見 §3.3）
-  manifests/code-<key>.json        # 離線清單（key 由 week + prev 策略 + repos 計算）
+  manifests/code-<key>.json        # 離線清單（沿用 manifest_key(lo, hi, repos)；傳 --prev 與否收集窗口 [lo, hi) 不同，故 key 自動分開）
   runs/<NNN>/
     artifacts/                     # 供 mcq-report arch-weekly --artifacts 使用的完整輸入目錄
       artifacts.json               # kind: "mcq-code-artifacts", schema_version: 1
-      <id>/ -> 複製或硬連結至 ../../artifacts/<id>/ 內已驗證檔案（禁止 symlink）
+      <id>/ -> 複製自 ../../artifacts/<id>/ 內已驗證檔案（定案使用複製而非硬連結，避免與快取共用 inode；禁止 symlink）
     arch-weekly.json               # mcq-arch-weekly v1（--collect-only 時省略）
     arch-weekly.md                 # Markdown 週報（--collect-only 時省略）
     run.json                       # 診斷統計（gh_calls, gh_api_calls, downloads, cache_hits, failed, exit_code...）
-  out.json                         # {"current": "runs/<NNN>"}，原子切換（--collect-only 時不切換或寫入 artifacts_dir 指標）
+  out.json                         # {"current": "runs/<NNN>"}，原子切換（--collect-only 時不建立亦不切換）
 ```
 
-> **注意**：`mcqreport.arch_weekly._check_safe_rel_path` 嚴格禁止 `path` 穿越任何 symlink，因此 `runs/<NNN>/artifacts/<id>/` 不可使用 symlink；實作上可於 `runs/<NNN>/artifacts/<id>/` 寫入已驗證的檔案副本（`index.json` 與 `qmetrics-repo.json` 通常僅數 KB，且權限設為 `0600`），確保 `runs/<NNN>/artifacts/` 為完全獨立、可單獨交付給 `mcq-report arch-weekly --artifacts` 的標準目錄。
+> **注意**：`mcqreport.arch_weekly._check_safe_rel_path` 嚴格禁止 `path` 穿越任何 symlink，因此 `runs/<NNN>/artifacts/<id>/` 不可使用 symlink；實作上於 `runs/<NNN>/artifacts/<id>/` 寫入已驗證的檔案副本（`index.json` 與 `qmetrics-repo.json` 通常僅數 KB，且權限設為 `0600`），確保 `runs/<NNN>/artifacts/` 為完全獨立、可單獨交付給 `mcq-report arch-weekly --artifacts` 的標準目錄。
 
 ---
 
@@ -112,9 +112,9 @@ mcq-weekly collect-code \
 - **名稱只用來篩，不作為信任依據**（對齊 `docs/periodic.md` §4）：
   - 格式：`mcq-code--<owner>.<repo>--<target>--<YYYYMMDD>--<rev 7>`（`src/mcqreport/names.py` `code_name`）。
   - 預篩正規式：`rf"mcq-code--{re.escape(repo_slug(repo))}--([A-Za-z0-9._-]+)--([0-9]{{8}})--([0-9a-f]{{7}})"`，且 `<target>` 不可為 `.` 或 `..`（對齊 `check_target`），`<YYYYMMDD>` 須為合法日期且落入收集日界 `[collect_from.date(), collect_to.date())`。
-- **保留窗內全部未過期候選**：
-  - 與 `collect` 每張單只挑一份不同，`collect-code` **對同 repo 同週保留所有未過期（`expired == False`）且名稱符合的候選**，全部下載、驗證並寫入 `artifacts.json`。
-  - **理由**：(1) 同一 repo 可能有多個 `target` 或同日多次 commit；(2) 同 repo 同週多筆的正式取捨規則 `(committed_at DESC, artifact_created_at DESC, artifact_name ASC, path ASC)` 已定義於設計 109 §6.1 / §10.3.3 並實作於 `arch_weekly.select_repo_artifact`，`collect-code` 應保留全部候選讓 `arch-weekly` 單一權威執行選取，避免兩處重複實作或與 `committed_at` 排序衝突。
+- **先依 `artifact_name` 去重，再保留窗內全部未過期候選**：
+  - 下載前先依 `artifact_name` 去重（同名多筆時取 `created_at` 最新者），再對去重後所有未過期（`expired == False`）且名稱符合的候選進行下載、驗證並寫入 `artifacts.json`。
+  - **理由**：(1) workflow re-run 會以同一 `(repo, target, date, rev7)` 名稱重新上傳新 `id` 的 artifact，且 `arch_weekly.select_repo_artifact` 排序鍵為 `(committed_at DESC, artifact_created_at DESC, artifact_name ASC, path ASC)`（同名同 `rev` 具相同 `committed_at`），故下載前依 `artifact_name` 取 `created_at` 最新者與 `select_repo_artifact` 排序相容，並可避免重複下載與重複查詢 `commits/{rev}`；(2) 同一 repo 可能有多個 `target` 或同日多次 commit，`collect-code` 應保留去重後的全部候選讓 `arch-weekly` 單一權威執行選取，避免兩處重複實作或與 `committed_at` 排序衝突。
   - 若某 repo 在窗內有符合名稱的 artifact 但**全部已過期**，於 `run.json` 記錄為 `expired`（`arch-weekly` 端則呈現 `missing_artifact`）。
 
 ### 3.2 驗證規則（只信 `index.json`）
@@ -166,9 +166,12 @@ mcq-weekly collect-code \
 | 全部 repo 成功取得（含 `arch-weekly` 判定為 `not_applicable` 或 `no_modules` 的合法量測結果） | 寫入 `runs/<NNN>/`（`artifacts/artifacts.json`、`arch-weekly.json`、`arch-weekly.md`、`run.json`），原子切換 `out.json` | `0` (`EXIT_OK`) |
 | 單一 repo `list_artifacts` 失敗（非 rate-limit，如 403 權限不足／網路錯） | 該 repo 記入 `run.json` `repo_reasons`，`artifacts.json` 無該 repo 項目（`arch-weekly` 標為 `missing_artifact`），其餘 repo 照跑並照常發佈 | `3` (`EXIT_INCOMPLETE`) |
 | 單一 artifact 下載／zip／驗證／`commit_date` 失敗 | 該 artifact 記入 `run.json` `failed`（`stage`, `code`），不寫入 `artifacts.json`，其餘照跑並照常發佈 | `3` (`EXIT_INCOMPLETE`) |
+| 某 repo 在收集窗內有符合名稱的 artifact 但全部已過期（`expired`） | 該 repo 記入 `run.json` `repo_reasons` 為 `expired`，`artifacts.json` 無該 repo 項目（`arch-weekly` 標為 `missing_artifact`），其餘 repo 照跑並照常發佈 | `3` (`EXIT_INCOMPLETE`) |
 | 任一 repo 在 `arch-weekly` 結果為 `missing_artifact`、`invalid_artifact` 或 `src_failures` | 週報照常發佈 | `3` (`EXIT_INCOMPLETE`) |
 | Rate limit（429、含 rate limit 的 403、GraphQL `RATE_LIMITED`）或 `QuotaStop` | `Pacer` 立即中止、不重試；未完成 repo 記 `rate_limited` / `quota_unknown`；已收集結果照常發佈並寫入已完成的 manifest | `3` (`EXIT_INCOMPLETE`) |
 | 參數錯誤（`--week`、`--repos`、`--min-interval`、`--min-remaining`）、`--work` 位於 git 工作樹內、快取含 symlink、`--offline` 缺 manifest 或 manifest 損壞、`arch-weekly`／寫檔失敗 | 寫 stderr 單行 `mcq-weekly: error <code>: <msg>`；不動既有的 `out.json` 與 manifest | `2` (`EXIT_TOOL_ERROR`) |
+
+> **Exit 3 判斷規則（定案）**：`collect-code` 一律以**逐 repo `status`** 與收集階段狀態判斷 exit code，**不讀 `arch-weekly` 的 `summary.incomplete`**（因 `summary.incomplete` 會將 `not_applicable` 與 `no_modules` 計入）。只要任一 repo 發生 `list_failed`、`rate_limited`、`quota_unknown`、artifact 下載／zip／驗證／`commit_date` 失敗、全過期 `expired`，或 `arch-weekly` 逐 repo 結果為 `missing_artifact`、`invalid_artifact`、`src_failures`，即回傳 `3`；若僅有 `not_applicable` 或 `no_modules` 則維持 `0`。
 
 ### 4.2 隱私與安全
 
@@ -184,7 +187,7 @@ mcq-weekly collect-code \
 | 編號 | 契約內容（皆須有對應自動化測試） |
 |---|---|
 | **C-1** | `--week YYYY-Www`、`--repos`、`--min-interval`、`--min-remaining` 與 `--work` 隱私檢查在任何 `gh` 呼叫前驗證；非法輸入一律 exit 2 且 stderr 單行 `mcq-weekly: error <code>: <msg>`。 |
-| **C-2** | 每個 repo 一次分頁 `list_artifacts`；名稱只用於預篩 `mcq-code--<slug>--<target>--<YYYYMMDD>--<rev7>`，保留收集窗內所有未過期候選；全過期 repo 記錄 `expired`。 |
+| **C-2** | 每個 repo 一次分頁 `list_artifacts`；名稱只用於預篩 `mcq-code--<slug>--<target>--<YYYYMMDD>--<rev7>`，先依 `artifact_name` 去重（同名取 `created_at` 最新者）再保留收集窗內所有未過期候選；全過期 repo 記錄 `expired`。 |
 | **C-3** | Zip 安全解壓（拒絕 `..`、絕對路徑、反斜線、子目錄、symlink、重複檔名、超過 32 MiB zip／16 MiB 單檔／32 MiB 總量），先寫 `.tmp` 再原子更名，快取目錄 `0700`／檔案 `0600`、拒絕快取 symlink（exit 2）。 |
 | **C-4** | 只信 `index.json`（`kind == "mcq-report-index"`、`schema_version == 1`、`report == "code"`、`repo` 吻合、`rev`／`target` 合法、`files[]` 含 `qmetrics-repo.json` 且 `sha256` 吻合、無未列管檔）；單一 artifact 或 repo 失敗不使整體失敗（exit 3）。 |
 | **C-5** | `committed_at` 由 `gh api repos/{repo}/commits/{rev}` 取得 `commit.committer.date` 並轉為嚴格 UTC `YYYY-MM-DDTHH:MM:SSZ`（與名稱日期一致且可快取），產出符合設計 109 §10.3.2 的 `artifacts.json`（安全相對路徑）。 |
@@ -219,13 +222,15 @@ mcq-weekly collect-code \
 2. **執行 `collect-code`**：
    ```bash
    mcq-weekly collect-code --repos /path/to/repos.json --week <YYYY-Www> \
-     --work /tmp/mcq-arch-work --min-interval 3 --min-remaining 2500
+     --work "$RUNNER_TEMP/mcq-arch-work" --min-interval 3 --min-remaining 2500
    ```
-3. **API 用量估計（10 repo）**：
+   （本機驗收時 `--work` 請指定工作樹外的私有目錄，勿使用 `/tmp`。）
+3. **API 用量估計（10 repo；以去重後每週候選數 $N$ 為假設）**：
+   - **估計假設**：設每個 repo 每週經 `artifact_name` 去重後的未過期候選數平均為 $N$（常態每週排程 1 個 `target`、1 次 commit 時 $N \approx 1$；若當週有多個 `target` 或多次 push，下載與 `commits/{rev}` 呼叫數隨 $N$ 線性倍增）。
    - `list_artifacts`：10 repo × 1 次分頁列表 ≈ 10 次 REST。
-   - 下載 zip（未傳 `--prev`、冷快取，本週＋前週各約 1 份）：10～20 次 REST。
-   - `commits/{rev}`（冷快取）：10～20 次 REST。
-   - **合計（冷快取）**：約 **30～50 次 REST**（於 `--min-interval 3` 下約 1.5～2.5 分鐘）；**暖快取重跑**：約 10 次 REST（約 30 秒）。遠低於 `--min-remaining 2500` 門檻。
+   - 下載 zip（未傳 `--prev`、冷快取，本週＋前週各 $N$ 份）：約 $20N$ 次 REST（$N = 1$ 時約 10～20 次）。
+   - `commits/{rev}`（冷快取，依去重後候選之不重複 `rev` 計）：約 $20N$ 次 REST（$N = 1$ 時約 10～20 次）。
+   - **合計（冷快取）**：約 $10 + 40N$ 次 REST（$N = 1$ 時約 **30～50 次 REST**，於 `--min-interval 3` 下約 1.5～2.5 分鐘）；**暖快取重跑**：約 10 次 REST（約 30 秒）。遠低於 `--min-remaining 2500` 門檻。
 4. **與 12-11 週五 `collect`（任務週報）的關係**：
    - 兩者可共用同一份 `repos.json`，但建議使用各自獨立的 `--work`（或同 `--work` 下 `collect-code` 使用 `code-<key>.json` manifest 與 `arch-weekly.json` 輸出，避免覆蓋 `collect` 的 `table.json`）。
    - 先跑 `mcq-weekly collect` 產出任務週表 `table.json`，再於 `collect-code` 傳入 `--task-table <task-work>/runs/<NNN>/table.json`，即可在驗收當日同時產出並列版 `arch-weekly.md`。
@@ -247,9 +252,11 @@ mcq-weekly collect-code \
     --min-remaining 2500
   ```
   （若與 MCC `mcq-weekly-table` 同 workflow 串接，可接續於 task table 步驟之後並加上 `--task-table "$TASK_TABLE_JSON"`。）
-- **所需權限（最小權限原則）**：
-  - 讀取各目標 repo 的 workflow artifacts 與 commit date：僅需 **`actions: read`** 與 **`contents: read`**。
+- **跨 repo 讀取身分與最小權限**：
+  - 中央排程預設的 `GITHUB_TOKEN` 僅能存取中央排程所在 repo，**不足以**跨 repo 讀取各目標 repo 的 workflow artifacts 與 commit 資訊（會回傳 403 `list_failed`）。
+  - 需使用具跨 repo 授權的讀取身分（**GitHub App** 或 **fine-grained PAT**），對各目標 repo 僅授予 **`actions: read`** 與 **`contents: read`** 權限。
   - **不需要** `issues: write`、`pull-requests: write` 或 `contents: write`（符合設計 109 §6.2 不自動開單原則）。
+  - 實際的跨 repo 讀取身分配置與授權細節依 [docs/weekly-driver.md](../weekly-driver.md)（運作上的限制：「跨 repo 讀取身分由營運面決定」）辦理，本文件不寫入任何帳號名稱或金鑰內容。
 - **與 MCC `mcq-weekly-table` workflow 並列方式**：
   - `mcq-weekly-table` 負責呼叫 `mcq-weekly collect` 產出任務品質週表；
   - 架構週報可作為同一個中央週表 workflow 內的獨立 job（`needs` task table job 或獨立並行），或為獨立 workflow，最終將 `arch-weekly.json` 與 `arch-weekly.md` 作為私有 artifact / 週報輸出，兩者在 JSON schema 層維持零耦合。
@@ -268,6 +275,3 @@ mcq-weekly collect-code \
 3. **跨 repo `collect-code` 與 `collect` 共用 `--work` 的目錄隔離（§6.3）**：
    - **選項 A（建議）**：營運排程上為 `collect` 與 `collect-code` 各自指定獨立的 `--work`（例如 `$RUNNER_TEMP/mcq-task-work` 與 `$RUNNER_TEMP/mcq-arch-work`），確保 `runs/<NNN>/` 與 `out.json` 語意單純、互不覆蓋。
    - **選項 B**：允許共用同一個 `--work`，`collect-code` 改用獨立的 `arch-out.json` 與 `arch-runs/<NNN>/`。
-4. **Exit code `3` 觸發條件（§4.1）**：
-   - **選項 A（建議）**：`list_failed`、`rate_limited`、`quota_unknown`、artifact 下載／驗證失敗、或 `arch-weekly` 有 `missing_artifact`／`invalid_artifact`／`src_failures` 時 exit `3`；僅 `not_applicable` 或 `no_modules` 不視為收集不完整（維持 exit `0`）。
-   - **選項 B**：只要 `arch-weekly` 的 `summary.incomplete == true`（含 `not_applicable` 與 `no_modules`）一律 exit `3`。
