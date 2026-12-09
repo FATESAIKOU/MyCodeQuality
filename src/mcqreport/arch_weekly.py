@@ -5,9 +5,10 @@ Stdlib only. Does not import qmetrics, taskquality, or mcqweekly, and does not r
 
 import datetime
 import hashlib
+import math
 import os
 import re
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 from mcqreport import __version__
 from mcqreport.common import ToolError, parse_utc, read_json_bytes, read_json_file
@@ -33,12 +34,43 @@ COMPONENT_KEYS = ("cohesion", "cycle", "coupling", "complexity")
 
 
 def _round2(value) -> float:
-    d = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    # A large but finite float (e.g. 1e308) needs more digits than the default
+    # context precision, and quantize would raise InvalidOperation.
+    with localcontext() as ctx:
+        ctx.prec = 400
+        d = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return float(d)
 
 
 def _is_num(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _is_int_or_none(value) -> bool:
+    return value is None or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _is_valid_worst_module(module) -> bool:
+    if not isinstance(module, dict):
+        return False
+    path = module.get("path")
+    if not isinstance(path, str) or not path:
+        return False
+    if not _is_num(module.get("score")):
+        return False
+    reasons = module.get("reasons")
+    if not isinstance(reasons, list) or not all(isinstance(r, str) for r in reasons):
+        return False
+    return all(_is_int_or_none(module.get(k)) for k in ("lcom4_max", "fan_out", "complex_functions"))
+
+
+def _validate_worst_modules(worst_modules: list) -> bool:
+    """qmetrics repo --json worst_modules[] must be renderable without crashing --md."""
+    return all(_is_valid_worst_module(module) for module in worst_modules)
 
 
 def parse_iso_week(week_str) -> dict:
@@ -255,6 +287,8 @@ def _extract_ok_fields(arch_score: dict) -> tuple[dict | None, str | None]:
         return None, "invalid score"
     if not isinstance(components, dict) or not isinstance(weights, dict) or not isinstance(worst_modules, list):
         return None, "invalid arch_score structure"
+    if not _validate_worst_modules(worst_modules):
+        return None, "invalid worst_modules structure"
     norm_comp = {}
     norm_weights = {}
     for k in COMPONENT_KEYS:
@@ -340,7 +374,7 @@ def compute_delta(curr_row: dict, prev_row: dict | None) -> tuple[float | None, 
         return prev_score, None, "not_comparable", reasons
 
     diff = Decimal(str(curr_row["score"])) - Decimal(str(prev_score))
-    return prev_score, float(diff.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)), "comparable", []
+    return prev_score, _round2(diff), "comparable", []
 
 
 def _build_repo_row(repo: str, entry: dict | None) -> dict:
@@ -391,7 +425,7 @@ def _build_summary(rows: list[dict]) -> dict:
         mean_s = min_s = max_s = None
     else:
         total_dec = sum(Decimal(str(s)) for s in ok_scores)
-        mean_s = float((total_dec / Decimal(scored)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        mean_s = _round2(total_dec / Decimal(scored))
         min_s = min(ok_scores)
         max_s = max(ok_scores)
     return {
@@ -464,6 +498,13 @@ def load_prev_report(path: str, expected_prev_week: str) -> dict:
         raise ToolError("bad_prev_report", f"prev report iso_week must be {expected_prev_week!r}")
     if not isinstance(data.get("repos"), list):
         raise ToolError("bad_prev_report", "prev report missing repos list")
+    for row in data["repos"]:
+        if not isinstance(row, dict):
+            raise ToolError("bad_prev_report", "prev report repos entries must be objects")
+        try:
+            split_repo(row.get("repo"))
+        except ToolError as e:
+            raise ToolError("bad_prev_report", e.message) from None
     return data
 
 
@@ -496,22 +537,68 @@ def _status_note(row: dict) -> str:
     return f"not_comparable ({', '.join(row['delta_reason'])})"
 
 
+def _render_task_table_section(task_table: dict | None, win: dict) -> list[str]:
+    if task_table is None:
+        return []
+    lines = [render_task_table_md(task_table).rstrip("\n"), ""]
+    t_win = task_table.get("window", {})
+    if t_win.get("from") != win["from"] or t_win.get("to") != win["to"]:
+        lines.append(
+            f"> **Warning**: task-table window ({t_win.get('from')} .. {t_win.get('to')}) "
+            f"differs from arch-weekly window ({win['from']} .. {win['to']})."
+        )
+        lines.append("")
+    return lines
+
+
+def _repo_table_row(row: dict) -> str:
+    comp = row["components"] or {}
+    prov = row["provenance"]
+    ref_cell = f"{prov['formula_version']} / {prov['qmetrics_ref'][:7]}" if prov else DASH
+    cells = [
+        row["repo"],
+        _fmt_score(row["score"]),
+        _fmt_delta(row["delta_vs_prev_week"]),
+        _status_note(row),
+        _fmt_score(comp.get("cohesion")),
+        _fmt_score(comp.get("cycle")),
+        _fmt_score(comp.get("coupling")),
+        _fmt_score(comp.get("complexity")),
+        ref_cell,
+    ]
+    return "| " + " | ".join(cells) + " |"
+
+
+def _render_worst_module_lines(modules: list) -> list[str]:
+    if not modules:
+        return ["無低於 100 分之模組"]
+    lines = []
+    for m in modules:
+        reasons = ", ".join(m.get("reasons", []))
+        lines.append(
+            f"- `{m.get('path')}`: score={_fmt_score(m.get('score'))} "
+            f"(lcom4_max={m.get('lcom4_max')}, fan_out={m.get('fan_out')}, "
+            f"complex_functions={m.get('complex_functions')}; reasons: {reasons})"
+        )
+    return lines
+
+
+def _render_worst_modules_section(report: dict) -> list[str]:
+    lines = ["", "## Worst Modules", ""]
+    for row in report["repos"]:
+        if row["status"] != "ok":
+            continue
+        lines.append(f"### {row['repo']}")
+        lines.extend(_render_worst_module_lines(row["worst_modules"]))
+        lines.append("")
+    return lines
+
+
 def render_md(report: dict, task_table: dict | None = None) -> str:
     """Render mcq-arch-weekly as Markdown, optionally juxtaposed with task-table."""
-    lines: list[str] = []
     win = report["window"]
-    if task_table is not None:
-        lines.append(render_task_table_md(task_table).rstrip("\n"))
-        lines.append("")
-        t_win = task_table.get("window", {})
-        if t_win.get("from") != win["from"] or t_win.get("to") != win["to"]:
-            lines.append(
-                f"> **Warning**: task-table window ({t_win.get('from')} .. {t_win.get('to')}) "
-                f"differs from arch-weekly window ({win['from']} .. {win['to']})."
-            )
-            lines.append("")
-
     s = report["summary"]
+    lines = _render_task_table_section(task_table, win)
     lines.append(f"# Architecture Score Weekly ({win['iso_week']})")
     lines.append("")
     lines.append(f"- Window: `{win['from']}` .. `{win['to']}`")
@@ -522,40 +609,6 @@ def render_md(report: dict, task_table: dict | None = None) -> str:
     lines.append("")
     lines.append("| Repo | 分數 | 週變化 | 狀態／說明 | 內聚 | 無循環 | 扇出 | 複雜度 | formula / qmetrics_ref |")
     lines.append("|---|---|---|---|---|---|---|---|---|")
-    for r in report["repos"]:
-        comp = r["components"] or {}
-        prov = r["provenance"]
-        ref_cell = f"{prov['formula_version']} / {prov['qmetrics_ref'][:7]}" if prov else DASH
-        cells = [
-            r["repo"],
-            _fmt_score(r["score"]),
-            _fmt_delta(r["delta_vs_prev_week"]),
-            _status_note(r),
-            _fmt_score(comp.get("cohesion")),
-            _fmt_score(comp.get("cycle")),
-            _fmt_score(comp.get("coupling")),
-            _fmt_score(comp.get("complexity")),
-            ref_cell,
-        ]
-        lines.append("| " + " | ".join(cells) + " |")
-
-    lines.append("")
-    lines.append("## Worst Modules")
-    lines.append("")
-    for r in report["repos"]:
-        if r["status"] != "ok":
-            continue
-        lines.append(f"### {r['repo']}")
-        if not r["worst_modules"]:
-            lines.append("無低於 100 分之模組")
-        else:
-            for m in r["worst_modules"]:
-                reasons = ", ".join(m.get("reasons", []))
-                lines.append(
-                    f"- `{m.get('path')}`: score={_fmt_score(m.get('score'))} "
-                    f"(lcom4_max={m.get('lcom4_max')}, fan_out={m.get('fan_out')}, "
-                    f"complex_functions={m.get('complex_functions')}; reasons: {reasons})"
-                )
-        lines.append("")
-
+    lines.extend(_repo_table_row(row) for row in report["repos"])
+    lines.extend(_render_worst_modules_section(report))
     return "\n".join(lines).rstrip("\n") + "\n"

@@ -645,7 +645,7 @@ mcq-report arch-weekly \
 
 #### 10.7.1 測試計畫（`tests/test_arch_weekly.py`，Synthetic Fixtures）
 1. **前後週變化可見測試**：兩週 synthetic fixture（含分數上升／下降與 `worst_modules` 項目增減），驗證 `delta_vs_prev_week` 與 Markdown 呈現皆可見。
-2. **Delta 守衛三態測試**：覆蓋 `comparable`、`missing_prev_week`、`not_comparable`（分別測試 `qmetrics_ref` 不同、`python_version` 不同、`formula_version` 不同、非 40 碼 SHA、任一側 `score=null`、`prev_row.provenance=null`，以及本週 `score=null` 且前週為 `missing_artifact` 時優先判定 `not_comparable` 並列 `curr_score_null`）。
+2. **Delta 守衛三態測試**：覆蓋 `comparable`、`missing_prev_week`、`not_comparable`（分別測試 `qmetrics_ref` 不同、`python_version` 不同、`formula_version` 不同、非 40 碼 SHA、任一側 `score=null`、`prev_row.provenance=null`，以及本週 `score=null` 且前週為 `missing_artifact` 時優先判定 `not_comparable`，`delta_reason` 依 §10.4.1 守衛第 1 點並列 `curr_score_null` 與 `prev_score_null`（前週 `missing_artifact` 列之 `provenance` 為 `null`））。
 3. **五種 `null_reason` 全覆蓋**：`not_applicable`、`src_failures`、`no_modules`、`missing_artifact`、`invalid_artifact`（含 `sha256` 竄改），並驗證非 `ok` 列之 `weights` 為 `null`、`worst_modules` 為 `[]`、`provenance` 規則一致，且當全部 repo 皆 `null`（`scored_repos == 0`）時 `mean_score`／`min_score`／`max_score` 為 `null`、`null_by_reason` 五鍵含 0、`incomplete` 為 `true`。
 4. **同週多筆選取與跨週邊界**：3 筆同週候選驗證三鍵排序；測試週一 `00:00:00Z` 與上週日 `23:59:59Z` 邊界歸屬。
 5. **壞輸入與容錯**：單 repo 損壞維持 exit 0；全域壞參數／壞 manifest（含窗外 entry `path` 含 `..`、`repo` 格式不合法，以及 `artifacts.json` 與 `index.json` 的 `repo` 不一致）／錯週 `--prev` 皆 exit 2 且 stderr 單行錯誤碼；驗證不在 `--repos` 清單內之 entry 不讀取其 `index.json`；驗證 `--week` 至少 3 個非法樣本（如 `2026-W53`、`2026-49`、`2026-W00`）皆 exit 2 且 stderr 單行 `bad_week`。

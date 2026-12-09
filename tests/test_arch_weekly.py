@@ -521,3 +521,234 @@ def test_delta_guards_comparable_count_and_prev_score_null(tmp_path: Path):
     )
     assert d_status2 == "not_comparable"
     assert d_reasons2 == ["curr_score_null", "prev_score_null"]
+
+
+# 高-1 / 高-2: non-finite numbers and malformed worst_modules -> invalid_artifact, exit 0, --md must not crash
+def test_non_finite_and_bad_worst_modules_are_invalid(tmp_path: Path):
+    repos = [
+        "acme/nan_score",
+        "acme/inf_score",
+        "acme/nan_component",
+        "acme/bad_worst_type",
+        "acme/bad_worst_reasons",
+        "acme/good",
+    ]
+    repos_p = _write_repos(tmp_path / "repos.json", repos)
+    art_dir = tmp_path / "arts"
+    nan = float("nan")
+    inf = float("inf")
+    nan_comp_qm = _make_qmetrics(score=80.0)
+    nan_comp_qm["arch_score"]["components"]["cohesion"] = nan
+    entries = [
+        _make_artifact(art_dir, "nan_score", "acme/nan_score", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n1", _make_qmetrics(score=nan, raw_score=nan)),
+        _make_artifact(art_dir, "inf_score", "acme/inf_score", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n2", _make_qmetrics(score=inf, raw_score=inf)),
+        _make_artifact(art_dir, "nan_comp", "acme/nan_component", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n3", nan_comp_qm),
+        _make_artifact(art_dir, "bad_type", "acme/bad_worst_type", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n4", _make_qmetrics(score=80.0, worst_modules=[1])),
+        _make_artifact(
+            art_dir,
+            "bad_reasons",
+            "acme/bad_worst_reasons",
+            "2026-12-01T10:00:00Z",
+            "2026-12-01T10:05:00Z",
+            "n5",
+            _make_qmetrics(
+                score=80.0,
+                worst_modules=[{"path": "a.py", "score": 60.0, "reasons": [3], "lcom4_max": 1, "fan_out": 1, "complex_functions": 0}],
+            ),
+        ),
+        _make_artifact(art_dir, "good", "acme/good", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n6", _make_qmetrics(score=80.0)),
+    ]
+    _write_manifest(art_dir, entries)
+    out_p, md_p = tmp_path / "out.json", tmp_path / "out.md"
+    rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p), "--md", str(md_p)])
+    assert rc == 0, err
+    doc = json.loads(out_p.read_text(encoding="utf-8"))
+    by_repo = {r["repo"]: r for r in doc["repos"]}
+    for name in ("nan_score", "inf_score", "nan_component", "bad_worst_type", "bad_worst_reasons"):
+        assert by_repo[f"acme/{name}"]["status"] == "invalid_artifact"
+        assert by_repo[f"acme/{name}"]["null_reason"] == "invalid_artifact"
+        assert by_repo[f"acme/{name}"]["score"] is None
+        assert by_repo[f"acme/{name}"]["worst_modules"] == []
+    assert by_repo["acme/good"]["status"] == "ok"
+    assert by_repo["acme/good"]["score"] == 80.0
+    assert md_p.read_text(encoding="utf-8").count("invalid_artifact") >= 5
+
+
+# 中-3: out-of-window / not-in-repos entries are never read for index.json
+def test_out_of_window_entry_index_not_read(tmp_path: Path):
+    repos_p = _write_repos(tmp_path / "repos.json", ["acme/a"])
+    art_dir = tmp_path / "arts"
+    good = _make_artifact(art_dir, "in", "acme/a", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n-in", _make_qmetrics(score=81.0))
+    # Out of window, index.json repo disagrees with the manifest entry: reading it would be bad_manifest.
+    stale = _make_artifact(
+        art_dir, "stale", "other/ignored", "2025-01-01T10:00:00Z", "2025-01-01T10:05:00Z", "n-stale", _make_qmetrics(score=10.0), index_repo="different/repo"
+    )
+    # Out of window, no directory/index.json at all.
+    missing = {
+        "repo": "other/ignored2",
+        "artifact_name": "n-missing",
+        "committed_at": "2025-01-02T10:00:00Z",
+        "artifact_created_at": "2025-01-02T10:05:00Z",
+        "path": "nowhere",
+    }
+    _write_manifest(art_dir, [good, stale, missing])
+    out_p = tmp_path / "out.json"
+    rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p)])
+    assert rc == 0, err
+    doc = json.loads(out_p.read_text(encoding="utf-8"))
+    assert [r["repo"] for r in doc["repos"]] == ["acme/a"]
+    assert doc["repos"][0]["status"] == "ok"
+    assert doc["repos"][0]["score"] == 81.0
+
+
+# 中-4: previous week invalid_artifact (provenance=null) -> not_comparable + prev_score_null, exit 0
+def test_prev_invalid_artifact_is_not_comparable(tmp_path: Path):
+    repos_p = _write_repos(tmp_path / "repos.json", ["acme/c"])
+    art_dir = tmp_path / "arts"
+    w48 = _make_artifact(art_dir, "w48", "acme/c", "2026-11-25T10:00:00Z", "2026-11-25T10:05:00Z", "p", _make_qmetrics(score=70.0))
+    (art_dir / "w48" / "qmetrics-repo.json").write_text('{"tampered": true}\n', encoding="utf-8")
+    w49 = _make_artifact(art_dir, "w49", "acme/c", "2026-12-02T10:00:00Z", "2026-12-02T10:05:00Z", "c", _make_qmetrics(score=80.0))
+    _write_manifest(art_dir, [w48, w49])
+    out_p = tmp_path / "out.json"
+    rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p)])
+    assert rc == 0, err
+    row = json.loads(out_p.read_text(encoding="utf-8"))["repos"][0]
+    assert row["delta_status"] == "not_comparable"
+    assert row["delta_reason"] == ["prev_score_null"]
+    assert row["delta_vs_prev_week"] is None
+    assert row["prev_week_score"] is None
+
+
+# 中-5: --prev with malformed rows -> exit 2 bad_prev_report, one line, no traceback
+def test_prev_report_bad_rows_exit_2(tmp_path: Path):
+    repos_p = _write_repos(tmp_path / "repos.json", ["acme/a"])
+    art_dir = _write_manifest(tmp_path / "arts", [])
+    out_p = tmp_path / "out.json"
+    base = {
+        "kind": "mcq-arch-weekly",
+        "schema_version": 1,
+        "window": {"iso_week": "2026-W48", "from": "2026-11-23T00:00:00Z", "to": "2026-11-30T00:00:00Z"},
+        "repos": [],
+    }
+    for rows in ([1], [{"score": 1.0}], [{"repo": "not-a-repo"}]):
+        prev_p = tmp_path / "prev.json"
+        doc = dict(base)
+        doc["repos"] = rows
+        _write_json(prev_p, doc)
+        rc, _, err = _run_cli(
+            ["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p), "--prev", str(prev_p)]
+        )
+        assert rc == 2, (rows, err)
+        lines = err.strip().splitlines()
+        assert len(lines) == 1
+        assert "bad_prev_report" in lines[0]
+        assert "Traceback" not in err
+
+
+# 中-6a: three-key ordering (only artifact_created_at differs) and right-open window edge
+def test_c3_three_key_order_and_window_right_edge(tmp_path: Path):
+    repos_p = _write_repos(tmp_path / "repos.json", ["acme/a"])
+    art_dir = tmp_path / "arts"
+    entries = [
+        _make_artifact(art_dir, "c_early", "acme/a", "2026-12-02T12:00:00Z", "2026-12-02T13:00:00Z", "same-name", _make_qmetrics(score=60.0)),
+        _make_artifact(art_dir, "c_mid", "acme/a", "2026-12-02T12:00:00Z", "2026-12-02T14:00:00Z", "same-name", _make_qmetrics(score=70.0)),
+        _make_artifact(art_dir, "c_late", "acme/a", "2026-12-02T12:00:00Z", "2026-12-02T15:00:00Z", "same-name", _make_qmetrics(score=80.0)),
+        # Next Monday 00:00:00Z is the right-open edge and must be excluded.
+        _make_artifact(art_dir, "next_week", "acme/a", "2026-12-07T00:00:00Z", "2026-12-07T00:05:00Z", "next", _make_qmetrics(score=99.0)),
+    ]
+    _write_manifest(art_dir, entries)
+    out_p = tmp_path / "out.json"
+    rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p)])
+    assert rc == 0, err
+    row = json.loads(out_p.read_text(encoding="utf-8"))["repos"][0]
+    assert row["score"] == 80.0
+    assert row["provenance"]["artifact_name"] == "same-name"
+
+
+# 中-6b: repo matching is case-insensitive
+def test_repo_matching_is_case_insensitive(tmp_path: Path):
+    repos_p = _write_repos(tmp_path / "repos.json", ["Acme/A"])
+    art_dir = tmp_path / "arts"
+    e = _make_artifact(art_dir, "c", "ACME/a", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n", _make_qmetrics(score=83.0))
+    _write_manifest(art_dir, [e])
+    out_p = tmp_path / "out.json"
+    rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p)])
+    assert rc == 0, err
+    row = json.loads(out_p.read_text(encoding="utf-8"))["repos"][0]
+    assert row["repo"] == "Acme/A"
+    assert row["status"] == "ok"
+    assert row["score"] == 83.0
+
+
+# 中-6c: no_modules / not_applicable / src_failures keep full provenance; invalid/missing do not
+def test_non_ok_rows_keep_full_provenance(tmp_path: Path):
+    repos = ["acme/no_mod", "acme/na", "acme/src_fail", "acme/inv", "acme/miss"]
+    repos_p = _write_repos(tmp_path / "repos.json", repos)
+    art_dir = tmp_path / "arts"
+    e1 = _make_artifact(art_dir, "r1", "acme/no_mod", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n1", _make_qmetrics(score=None))
+    e2 = _make_artifact(art_dir, "r2", "acme/na", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n2", _make_qmetrics(score=None, applicable=False))
+    e3 = _make_artifact(
+        art_dir, "r3", "acme/src_fail", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n3", _make_qmetrics(score=None, parse_failures=[{"scope": "src", "path": "a.py"}])
+    )
+    e4 = _make_artifact(art_dir, "r4", "acme/inv", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n4", _make_qmetrics(score=80.0))
+    (art_dir / "r4" / "qmetrics-repo.json").unlink()
+    _write_manifest(art_dir, [e1, e2, e3, e4])
+    out_p = tmp_path / "out.json"
+    rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p)])
+    assert rc == 0, err
+    by_repo = {r["repo"]: r for r in json.loads(out_p.read_text(encoding="utf-8"))["repos"]}
+    for repo, name in (("acme/no_mod", "n1"), ("acme/na", "n2"), ("acme/src_fail", "n3")):
+        assert by_repo[repo]["provenance"] == {
+            "qmetrics_ref": SHA40_A,
+            "python_version": "3.12",
+            "formula_version": "arch-score-v1",
+            "rev": REV40,
+            "committed_at": "2026-12-01T10:00:00Z",
+            "artifact_name": name,
+        }
+    assert by_repo["acme/inv"]["provenance"] is None
+    assert by_repo["acme/miss"]["provenance"] is None
+
+
+# 中-6d / 低-7: summary min/max/mean on distinct scores, mean denominator is scored_repos, one null -> incomplete
+def test_summary_min_max_mean_and_incomplete_boundary(tmp_path: Path):
+    repos = ["acme/s70", "acme/s80", "acme/s90", "acme/null1"]
+    repos_p = _write_repos(tmp_path / "repos.json", repos)
+    art_dir = tmp_path / "arts"
+    entries = [
+        _make_artifact(art_dir, "a70", "acme/s70", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n70", _make_qmetrics(score=70.0)),
+        _make_artifact(art_dir, "a80", "acme/s80", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n80", _make_qmetrics(score=80.0)),
+        _make_artifact(art_dir, "a90", "acme/s90", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "n90", _make_qmetrics(score=90.0)),
+        _make_artifact(art_dir, "anull", "acme/null1", "2026-12-01T10:00:00Z", "2026-12-01T10:05:00Z", "nnull", _make_qmetrics(score=None)),
+    ]
+    _write_manifest(art_dir, entries)
+    out_p = tmp_path / "out.json"
+    rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p)])
+    assert rc == 0, err
+    s = json.loads(out_p.read_text(encoding="utf-8"))["summary"]
+    assert s["total_repos"] == 4
+    assert s["scored_repos"] == 3
+    assert s["null_repos"] == 1
+    assert s["mean_score"] == 80.0
+    assert s["min_score"] == 70.0
+    assert s["max_score"] == 90.0
+    assert s["incomplete"] is True
+
+
+# 中-6e: a non-ok current row keeps the previous week's score
+def test_curr_null_keeps_prev_week_score(tmp_path: Path):
+    repos_p = _write_repos(tmp_path / "repos.json", ["acme/c"])
+    art_dir = tmp_path / "arts"
+    entries = [
+        _make_artifact(art_dir, "w48", "acme/c", "2026-11-25T10:00:00Z", "2026-11-25T10:05:00Z", "p", _make_qmetrics(score=75.0)),
+        _make_artifact(art_dir, "w49", "acme/c", "2026-12-02T10:00:00Z", "2026-12-02T10:05:00Z", "c", _make_qmetrics(score=None)),
+    ]
+    _write_manifest(art_dir, entries)
+    out_p = tmp_path / "out.json"
+    rc, _, err = _run_cli(["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p)])
+    assert rc == 0, err
+    row = json.loads(out_p.read_text(encoding="utf-8"))["repos"][0]
+    assert row["status"] == "no_modules"
+    assert row["prev_week_score"] == 75.0
+    assert row["delta_status"] == "not_comparable"
+    assert "curr_score_null" in row["delta_reason"]
