@@ -480,7 +480,7 @@ mcq-report arch-weekly \
 #### 10.3.3 窗口歸屬與同 repo 同週多筆選取（§6.1 第 3 點）
 1. **Manifest 全檢範圍**：讀取 `artifacts.json` 時，先對**所有** entry 進行格式（欄位存在與型別、`repo` 為合法 `OWNER/REPO`、`committed_at`/`artifact_created_at` 嚴格 UTC 格式）與 `path` 安全性檢查（拒絕絕對路徑、`..` 與 symlink）；任一 entry 違規即 exit 2 `bad_manifest`。以 `entry["repo"]`（大小寫無關）與 `committed_at` 篩選：窗外或不在 `--repos` 清單內的 entry **只做到此層檢查**，不讀取也不驗證其 `index.json` 與 `qmetrics-repo.json` 的 `sha256`。
 2. **窗口歸屬**：以 `committed_at`（對齊 `docs/periodic.md` §4，code artifact 日期取 committer date）判斷是否落入目標 ISO 週 `[from, to)`。
-3. **排序取一**：對落入目標窗口且 `entry["repo"]` 在 `--repos` 清單內的候選，依 §6.1 第 3 點排序為每個 `(repo, week)` 取第一筆代表：
+3. **排序取一**：對落入目標窗口且 `entry["repo"]` 在 `--repos` 清單內的候選（大小寫無關），依 §6.1 第 3 點排序為每個 `(repo, week)` 取第一筆代表：
    `(committed_at DESC, artifact_created_at DESC, artifact_name ASC)`
 4. **先選後驗與 `index.json` 交叉核對**：選出代表後，讀取 `<path>/index.json` 確認 `kind == "mcq-report-index"`、`schema_version == 1`、`report == "code"`，並確認 `index.json` 的 `repo` 與 `entry["repo"]` 一致（大小寫無關；若不一致則 exit 2 `bad_manifest`）；接著驗證 `index.json` 的 `files[]` 中 `qmetrics-repo.json` 之 `sha256` 與內容。若代表之 `index.json`（除 `repo` 不一致外）或 `qmetrics-repo.json` 缺漏／損壞，該 repo 直接記為 `invalid_artifact`（`score = null`），**不靜默退回較舊 commit**。
 
@@ -581,9 +581,9 @@ mcq-report arch-weekly \
     3. 兩週的 `qmetrics_ref` 皆為完整 40 碼小寫 hex SHA（§3.4）。
   - 計算使用 `Decimal(str(curr_score)) - Decimal(str(prev_score))` 並以 `ROUND_HALF_UP` 進位至小數 2 位，再轉 `float(...)`（避免浮點尾差）。
   - **守衛優先序**：
-    1. 先檢查本週 `score`：若本週 `score` 為 `null`（即 `status != "ok"`），一律判定 `delta_vs_prev_week = null`、`delta_status = "not_comparable"`、`delta_reason` 包含 `"curr_score_null"`（若前週存在且 `prev_row.score == null` 或 `prev_row.provenance == null`，亦同時包含 `"prev_score_null"`），不再判定為 `missing_prev_week`。
+    1. 先檢查本週 `score`：若本週 `score` 為 `null`（即 `status != "ok"`），一律判定 `delta_vs_prev_week = null`、`delta_status = "not_comparable"`、`delta_reason` 包含 `"curr_score_null"`；前週 `missing_artifact` 一律視為「無前週紀錄」（不論來源是 `--prev` 或 `--artifacts` 自動解析，故不列 `prev_score_null`），其餘前週若存在且 `prev_row.score == null` 或 `prev_row.provenance == null`，亦同時包含 `"prev_score_null"`，不再判定為 `missing_prev_week`。
     2. 本週 `score` 非 `null` 時，若無緊鄰前一 ISO 週紀錄（無 `--prev` 且 `--artifacts` 無前週該 repo 紀錄，或前週該 repo 為 `missing_artifact`）→ `delta_vs_prev_week = null`、`delta_status = "missing_prev_week"`、`delta_reason = []`。
-    3. 當 `prev_row` 存在但 `prev_row.provenance` 為 `null`（即前週為 `invalid_artifact`；若為 `missing_artifact` 則依第 2 點走 `missing_prev_week`）→ 不對 `prev_row.provenance` 取欄位，直接判定 `delta_vs_prev_week = null`、`delta_status = "not_comparable"`、`delta_reason = ["prev_score_null"]`。
+    3. 當 `prev_row` 存在但 `prev_row.provenance` 為 `null`（即前週為 `invalid_artifact`；前週 `missing_artifact` 一律視為無前週紀錄：本週 `null` 時依第 1 點不列 `prev_score_null`，本週非 `null` 時依第 2 點走 `missing_prev_week`）→ 不對 `prev_row.provenance` 取欄位，直接判定 `delta_vs_prev_week = null`、`delta_status = "not_comparable"`、`delta_reason = ["prev_score_null"]`。
     4. 其餘不可比情況（`prev_row.score` 為 `null`、三元組不同、或非 40 碼 SHA）→ `delta_vs_prev_week = null`、`delta_status = "not_comparable"`，並於 `delta_reason` 列出具體原因（如 `qmetrics_ref_differs`、`python_version_differs`、`formula_version_differs`、`non_40char_qmetrics_ref`、`prev_score_null`）。
 - **`summary` 欄位定義**：
   - `total_repos`：`repos[]` 總筆數（等於 `--repos` 清單去重後數量）。
@@ -625,7 +625,7 @@ mcq-report arch-weekly \
 #### 10.5.2 錯誤處理與 Exit Code 約定
 - **`EXIT_OK = 0`**：週報成功產出。**個別 repo 無法算分**（`missing_artifact`、`not_applicable`、`src_failures`、`no_modules`、`invalid_artifact`）皆記於 `repos[]` 與 `summary.null_by_reason`，**不使整體失敗**（對齊 §6.1 第 1 點）。
 - **`EXIT_TOOL_ERROR = 2`**（stderr 單行 `mcq-report: error <code>: <msg>`）：僅於全域輸入無法產出合法週報時觸發：
-  - `bad_arguments` / `bad_week`（無效 `--week`）、`bad_repos`（清單格式或重複錯）、`bad_artifacts_dir` / `missing_manifest` / `bad_manifest`（缺 `artifacts.json`、格式錯、路徑含 `..` 或 symlink）、`bad_prev_report`（`--prev` 非 `mcq-arch-weekly` v1 或非緊鄰前週）、`bad_task_table`（`--task-table` 非 `mcq-weekly-table` v1/v2）、`unreadable` / `bad_json`。
+  - `bad_arguments` / `bad_week`（無效 `--week`）、`bad_repos`（清單格式或重複錯）、`bad_artifacts_dir` / `missing_manifest` / `bad_manifest`（缺 `artifacts.json`、格式錯、路徑含 `..` 或 symlink、`index.json` 的 `repo` 與 `entry["repo"]` 不一致）、`bad_prev_report`（`--prev` 非 `mcq-arch-weekly` v1 或非緊鄰前週）、`bad_task_table`（`--task-table` 非 `mcq-weekly-table` v1/v2）、`unreadable` / `bad_json`。
 
 ### 10.6 契約編號（C-1 – C-9）
 
@@ -645,7 +645,7 @@ mcq-report arch-weekly \
 
 #### 10.7.1 測試計畫（`tests/test_arch_weekly.py`，Synthetic Fixtures）
 1. **前後週變化可見測試**：兩週 synthetic fixture（含分數上升／下降與 `worst_modules` 項目增減），驗證 `delta_vs_prev_week` 與 Markdown 呈現皆可見。
-2. **Delta 守衛三態測試**：覆蓋 `comparable`、`missing_prev_week`、`not_comparable`（分別測試 `qmetrics_ref` 不同、`python_version` 不同、`formula_version` 不同、非 40 碼 SHA、任一側 `score=null`、`prev_row.provenance=null`，以及本週 `score=null` 且前週為 `missing_artifact` 時優先判定 `not_comparable` 並列 `curr_score_null`）。
+2. **Delta 守衛三態測試**：覆蓋 `comparable`、`missing_prev_week`、`not_comparable`（分別測試 `qmetrics_ref` 不同、`python_version` 不同、`formula_version` 不同、非 40 碼 SHA、任一側 `score=null`、`prev_row.provenance=null`，以及本週 `score=null` 且前週為 `missing_artifact` 時優先判定 `not_comparable`；前週 `missing_artifact` 一律視為無前週紀錄，不論來源是 `--prev` 或 `--artifacts` 自動解析，故 `delta_reason` 為 `["curr_score_null"]`，不列 `prev_score_null`；前週有列但 `score`／`provenance` 為 `null`（`invalid_artifact`、`no_modules` 等）才列 `prev_score_null`）。
 3. **五種 `null_reason` 全覆蓋**：`not_applicable`、`src_failures`、`no_modules`、`missing_artifact`、`invalid_artifact`（含 `sha256` 竄改），並驗證非 `ok` 列之 `weights` 為 `null`、`worst_modules` 為 `[]`、`provenance` 規則一致，且當全部 repo 皆 `null`（`scored_repos == 0`）時 `mean_score`／`min_score`／`max_score` 為 `null`、`null_by_reason` 五鍵含 0、`incomplete` 為 `true`。
 4. **同週多筆選取與跨週邊界**：3 筆同週候選驗證三鍵排序；測試週一 `00:00:00Z` 與上週日 `23:59:59Z` 邊界歸屬。
 5. **壞輸入與容錯**：單 repo 損壞維持 exit 0；全域壞參數／壞 manifest（含窗外 entry `path` 含 `..`、`repo` 格式不合法，以及 `artifacts.json` 與 `index.json` 的 `repo` 不一致）／錯週 `--prev` 皆 exit 2 且 stderr 單行錯誤碼；驗證不在 `--repos` 清單內之 entry 不讀取其 `index.json`；驗證 `--week` 至少 3 個非法樣本（如 `2026-W53`、`2026-49`、`2026-W00`）皆 exit 2 且 stderr 單行 `bad_week`。
