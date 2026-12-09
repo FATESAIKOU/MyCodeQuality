@@ -128,38 +128,36 @@ def _verify_index_header(idx: dict, repo: str) -> tuple[str, list]:
     return rev, files
 
 
+def _verify_file_entry(path: Path, entry: object, seen_names: set[str], seen_kinds: set[str]) -> bool:
+    if not isinstance(entry, dict):
+        raise ArtifactFail("verify", "bad_files")
+    name, kind, sha = entry.get("name"), entry.get("kind"), entry.get("sha256")
+    if not isinstance(name, str) or not SAFE_FILE_RE.fullmatch(name) or name == "index.json" or name in seen_names:
+        raise ArtifactFail("verify", "bad_files")
+    if not isinstance(kind, str) or not kind or kind in seen_kinds:
+        raise ArtifactFail("verify", "bad_files")
+    if not isinstance(sha, str) or len(sha) != 64:
+        raise ArtifactFail("verify", "bad_files")
+    seen_names.add(name)
+    seen_kinds.add(kind)
+    is_qmetrics = name == "qmetrics-repo.json"
+    if is_qmetrics and (kind != "qmetrics-repo" or type(entry.get("schema_version")) is not int or entry["schema_version"] != 1):
+        raise ArtifactFail("verify", "bad_qmetrics_entry")
+    fpath = path / name
+    if fpath.is_symlink() or not fpath.is_file():
+        raise ArtifactFail("verify", "missing_file")
+    if hashlib.sha256(fpath.read_bytes()).hexdigest() != sha:
+        raise ArtifactFail("verify", "sha_mismatch")
+    return is_qmetrics
+
+
 def _verify_files_table(path: Path, files: list) -> list[str]:
     seen_names: set[str] = set()
     seen_kinds: set[str] = set()
     has_qmetrics = False
     for entry in files:
-        if not isinstance(entry, dict):
-            raise ArtifactFail("verify", "bad_files")
-        name = entry.get("name")
-        kind = entry.get("kind")
-        sha = entry.get("sha256")
-        if (
-            not isinstance(name, str)
-            or not SAFE_FILE_RE.fullmatch(name)
-            or name == "index.json"
-            or name in seen_names
-        ):
-            raise ArtifactFail("verify", "bad_files")
-        if not isinstance(kind, str) or not kind or kind in seen_kinds:
-            raise ArtifactFail("verify", "bad_files")
-        if not isinstance(sha, str) or len(sha) != 64:
-            raise ArtifactFail("verify", "bad_files")
-        seen_names.add(name)
-        seen_kinds.add(kind)
-        if name == "qmetrics-repo.json":
-            if kind != "qmetrics-repo" or type(entry.get("schema_version")) is not int or entry["schema_version"] != 1:
-                raise ArtifactFail("verify", "bad_qmetrics_entry")
+        if _verify_file_entry(path, entry, seen_names, seen_kinds):
             has_qmetrics = True
-        fpath = path / name
-        if fpath.is_symlink() or not fpath.is_file():
-            raise ArtifactFail("verify", "missing_file")
-        if hashlib.sha256(fpath.read_bytes()).hexdigest() != sha:
-            raise ArtifactFail("verify", "sha_mismatch")
     if not has_qmetrics:
         raise ArtifactFail("verify", "missing_qmetrics")
     actual = {e.name for e in os.scandir(path)}
@@ -182,11 +180,11 @@ def _normalize_commit_date(raw: str) -> str:
         raise ArtifactFail("commit_date", "bad_commit_date")
     try:
         dt = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
+        if dt.tzinfo is None:
+            raise ArtifactFail("commit_date", "bad_commit_date")
+        return dt.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError):
         raise ArtifactFail("commit_date", "bad_commit_date") from None
-    if dt.tzinfo is None:
-        raise ArtifactFail("commit_date", "bad_commit_date")
-    return dt.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class CodeCollector:
@@ -206,7 +204,12 @@ class CodeCollector:
     def _download_and_extract(self, repo: str, aid: int, cache_dir: Path) -> None:
         if self.offline or self.counting is None:
             raise ArtifactFail("download", "offline_missing")
-        data, _stderr, code = self.counting.run_bytes(["gh", "api", f"repos/{repo}/actions/artifacts/{aid}/zip"])
+        try:
+            data, _stderr, code = self.counting.run_bytes(["gh", "api", f"repos/{repo}/actions/artifacts/{aid}/zip"])
+        except RateLimitStop:
+            raise
+        except (*TOOL_ERRORS, OSError):
+            raise ArtifactFail("download", "gh_failed") from None
         if code != 0:
             raise ArtifactFail("download", "gh_failed")
         self.downloads += 1
@@ -223,15 +226,27 @@ class CodeCollector:
     def _fetch_commit_date(self, repo: str, rev: str) -> str:
         key = f"{repo_slug(repo)}__{rev}"
         if key in self.commits:
-            return self.commits[key]
+            try:
+                norm = _normalize_commit_date(self.commits[key])
+                self.commits[key] = norm
+                return norm
+            except ArtifactFail:
+                self.commits.pop(key, None)
+                if self.offline:
+                    raise
         cpath = self.commits_dir / f"{key}.json"
         if cpath.is_symlink():
             raise ToolError("unsafe_path", "commit cache contains a symlink")
         if cpath.exists():
-            data = _read_regular_json(cpath, "bad_commit_cache")
-            if isinstance(data.get("committed_at"), str):
-                self.commits[key] = data["committed_at"]
-                return data["committed_at"]
+            try:
+                data = _read_regular_json(cpath, "bad_commit_cache")
+                norm = _normalize_commit_date(data.get("committed_at", ""))
+                self.commits[key] = norm
+                return norm
+            except ArtifactFail:
+                cpath.unlink(missing_ok=True)
+                if self.offline:
+                    raise
         if self.offline or self.counting is None:
             raise ArtifactFail("commit_date", "offline_missing")
         try:
@@ -282,18 +297,22 @@ class CodeCollector:
 
 
 def _copy_artifact_to_run(src_dir: Path, dst_dir: Path, file_names: list[str]) -> None:
-    os.mkdir(dst_dir, 0o700)
-    os.chmod(dst_dir, 0o700)
-    for name in file_names:
-        src = src_dir / name
-        dst = dst_dir / name
-        fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(src.read_bytes())
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.chmod(dst, 0o600)
-    fsync_dir(dst_dir)
+    try:
+        os.mkdir(dst_dir, 0o700)
+        os.chmod(dst_dir, 0o700)
+        for name in file_names:
+            src = src_dir / name
+            dst = dst_dir / name
+            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(src.read_bytes())
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(dst, 0o600)
+        fsync_dir(dst_dir)
+    except OSError:
+        shutil.rmtree(dst_dir, ignore_errors=True)
+        raise ArtifactFail("copy", "write_failed") from None
 
 
 def _load_offline_manifest(manifest_path: Path) -> dict:
@@ -313,6 +332,16 @@ def _load_offline_manifest(manifest_path: Path) -> dict:
         or not isinstance(data.get("candidates"), dict)
     ):
         raise ToolError("bad_manifest", "invalid code manifest")
+    for items in data["candidates"].values():
+        if not isinstance(items, list):
+            raise ToolError("bad_manifest", "invalid code manifest candidates")
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("day"), str):
+                raise ToolError("bad_manifest", "invalid code manifest candidate item")
+    commits = data.get("commits")
+    if commits is not None:
+        if not isinstance(commits, dict) or any(not isinstance(v, str) for v in commits.values()):
+            raise ToolError("bad_manifest", "invalid code manifest commits")
     return data
 
 
@@ -394,6 +423,41 @@ def _compute_exit_code(
     return EXIT_OK
 
 
+def _publish_run_and_manifest(
+    work_dir: Path,
+    run_dir: Path,
+    manifest_path: Path,
+    window: dict,
+    repos: list[str],
+    candidates: dict,
+    repo_reasons: dict,
+    abort_reason: str | None,
+    collector: CodeCollector,
+    offline: bool,
+    collect_only: bool,
+) -> None:
+    if not offline:
+        staged = manifest_path.with_name(f".{manifest_path.name}.tmp.{os.getpid()}")
+        replace_atomically(
+            staged,
+            render(
+                {
+                    "kind": MANIFEST_KIND,
+                    "schema_version": 1,
+                    "week": window["iso_week"],
+                    "repos": repos,
+                    "candidates": candidates,
+                    "repo_reasons": repo_reasons,
+                    "abort_reason": abort_reason,
+                    "commits": collector.commits,
+                }
+            ),
+        )
+        _install_manifest(staged, manifest_path)
+    if not collect_only:
+        replace_atomically(work_dir / "out.json", render({"current": f"runs/{run_dir.name}"}))
+
+
 def run_collect_code(
     repos_path: str,
     week: str,
@@ -438,7 +502,15 @@ def run_collect_code(
         s_fn = sleeper if sleeper is not None else time.sleep
         text_r = runner if runner is not None else default_runner
         bin_r = bytes_runner if bytes_runner is not None else getattr(runner, "run_bytes", default_bytes_runner)
-        pacer = Pacer(text_r, bin_r, min_interval=min_interval, min_remaining=min_remaining, time_func=t_fn, sleeper=s_fn)
+        pacer = Pacer(
+            text_r,
+            bin_r,
+            min_interval=min_interval,
+            min_remaining=min_remaining,
+            stop_on_rate_limit=True,
+            time_func=t_fn,
+            sleeper=s_fn,
+        )
         counting = Counting(pacer)
         collector = CodeCollector(work_dir, counting, offline=False)
         candidates, repo_reasons, abort_reason = _collect_online(repos, collect_from, collect_to, collector, counting)
@@ -483,27 +555,7 @@ def run_collect_code(
         "exit_code": exit_code,
     }
     replace_atomically(run_dir / "run.json", render(run_meta))
-
-    if not collect_only:
-        replace_atomically(work_dir / "out.json", render({"current": f"runs/{run_dir.name}"}))
-
-    if not offline:
-        staged = manifest_path.with_name(f".{manifest_path.name}.tmp.{os.getpid()}")
-        replace_atomically(
-            staged,
-            render(
-                {
-                    "kind": MANIFEST_KIND,
-                    "schema_version": 1,
-                    "week": window["iso_week"],
-                    "repos": repos,
-                    "candidates": candidates,
-                    "repo_reasons": repo_reasons,
-                    "abort_reason": abort_reason,
-                    "commits": collector.commits,
-                }
-            ),
-        )
-        _install_manifest(staged, manifest_path)
-
+    _publish_run_and_manifest(
+        work_dir, run_dir, manifest_path, window, repos, candidates, repo_reasons, abort_reason, collector, offline, collect_only
+    )
     return exit_code

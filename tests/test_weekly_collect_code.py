@@ -141,7 +141,7 @@ class FakeGh:
         if argv == ["gh", "api", "rate_limit"]:
             return json.dumps({"resources": {"core": {"remaining": self.remaining, "reset": 100}}}), "", 0
         if self.rate_limit_at is not None and len(self.calls) >= self.rate_limit_at:
-            return "", "HTTP 429 API rate limit exceeded", 1
+            return "", "gh: API rate limit exceeded (HTTP 429)", 1
         if len(argv) >= 4 and argv[2] == "--paginate" and argv[3].startswith("repos/"):
             repo = argv[3].split("/")[1] + "/" + argv[3].split("/")[2]
             if repo in self.list_fail_repos:
@@ -399,5 +399,288 @@ def test_c8_rate_limit_aborts_and_publishes_partial(tmp_path):
     gh = FakeGh(arts, zips, commits, rate_limit_at=2)  # rate limit on R1 list_artifacts
     assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], gh) == 3
     run_meta = json.loads((work / "runs" / "001" / "run.json").read_text())
-    assert run_meta["abort_reason"] == "rate_limited" or run_meta["repo_reasons"]
+    assert run_meta["abort_reason"] == "rate_limited"
+    assert run_meta["repo_reasons"].get(R2) == "rate_limited"
     assert (work / "out.json").exists()
+
+
+# --- H2, H3, H4: Isolation of OverflowError, RecursionError, and Corrupt Commit Cache ---------------
+
+def test_h2_commit_date_overflow_isolated(tmp_path):
+    for bad_date in ("9999-12-31T23:00:00-05:00", "0001-01-01T00:00:00+01:00"):
+        sub = tmp_path / f"w_{bad_date[:4]}"
+        sub.mkdir()
+        repos_file, work, arts, zips, commits = _setup_two_repo_env(sub, include_prev=False)
+        commits[(R1, REV1)] = bad_date
+        gh = FakeGh(arts, zips, commits)
+        assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh) == 3
+        run_meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+        assert len(run_meta["failed"]) == 1
+        assert run_meta["failed"][0]["stage"] == "commit_date"
+        assert run_meta["failed"][0]["code"] == "bad_commit_date"
+
+
+def test_h3_deep_nested_json_list_isolated(tmp_path):
+    import pytest
+    from mcqweekly._artifacts import parse_artifact_pages
+    from mcqweekly.pacing import ToolError
+    with pytest.raises(ToolError) as exc_info:
+        parse_artifact_pages("[" * 200000)
+    assert exc_info.value.code == "bad_json"
+
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    class DeepJsonGh(FakeGh):
+        def __call__(self, argv):
+            if len(argv) >= 4 and argv[2] == "--paginate" and f"repos/{R1}/" in argv[3]:
+                self.calls.append(list(argv))
+                return "[" * 200000, "", 0
+            return super().__call__(argv)
+    gh = DeepJsonGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh) == 3
+    run_meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert run_meta["repo_reasons"][R1] == "list_failed"
+
+
+def test_h4_corrupt_commit_cache_self_heals_online_and_isolates_offline(tmp_path):
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    gh = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], gh) == 0
+
+    cfile = next((work / "commits").glob("*.json"))
+    # 1) Invalid committed_at (no tz) -> deleted & refetched online
+    cfile.write_text(json.dumps({"repo": R1, "rev": REV1, "committed_at": "2026-11-18T18:00:00"}), encoding="utf-8")
+    gh2 = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], gh2) == 0
+    assert json.loads(cfile.read_text())["committed_at"] == COMMIT_CURR
+
+    # 2) Non-JSON commit cache -> deleted & refetched online
+    cfile.write_text("{not-json", encoding="utf-8")
+    gh3 = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], gh3) == 0
+    assert json.loads(cfile.read_text())["committed_at"] == COMMIT_CURR
+
+    # 3) Offline manifest with bad committed_at -> isolated to that artifact (exit 3), not overall exit 2
+    mpath = next((work / "manifests").glob("code-*.json"))
+    mdata = json.loads(mpath.read_text())
+    first_key = next(iter(mdata["commits"]))
+    mdata["commits"][first_key] = "not-a-date"
+    mpath.write_text(json.dumps(mdata), encoding="utf-8")
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--offline", "--min-interval", "0"], FakeGh()) == 3
+
+
+# --- Medium & Low: Contract & Isolation Tests -------------------------------------------------------
+
+def test_c2_window_boundary_exact(tmp_path):
+    repos_file, work, _arts, _zips, _commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    # WEEK = 2026-W47 -> collect_from=2026-11-09, collect_to=2026-11-23
+    z_in1 = make_code_zip(R1, REV1)
+    z_in2 = make_code_zip(R1, REV2)
+    arts = {
+        R1: [
+            {"id": 1, "name": f"mcq-code--acme.alpha--src--20261108--{REV1[:7]}", "created_at": "2026-11-08T10:00:00Z", "expired": False},
+            {"id": 2, "name": f"mcq-code--acme.alpha--src--20261109--{REV1[:7]}", "created_at": "2026-11-09T10:00:00Z", "expired": False},
+            {"id": 3, "name": f"mcq-code--acme.alpha--src--20261122--{REV2[:7]}", "created_at": "2026-11-22T10:00:00Z", "expired": False},
+            {"id": 4, "name": f"mcq-code--acme.alpha--src--20261123--{REV2[:7]}", "created_at": "2026-11-23T10:00:00Z", "expired": False},
+        ],
+        R2: [],
+    }
+    commits = {(R1, REV1): "2026-11-09T10:00:00Z", (R1, REV2): "2026-11-22T10:00:00Z"}
+    gh = FakeGh(arts, {2: z_in1, 3: z_in2}, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh) == 0
+    loaded = json.loads((work / "runs" / "001" / "artifacts" / "artifacts.json").read_text())["artifacts"]
+    days = sorted(a["committed_at"][:10] for a in loaded)
+    assert days == ["2026-11-09", "2026-11-22"]
+
+
+def test_c3_single_file_size_limit_and_duplicate_code(tmp_path):
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    # 1) Single file > 16 MiB (compressed so zip raw size is small)
+    big_bytes = b"{" + b" " * (16 * 1024 * 1024 + 10) + b"}"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("index.json", b"{}")
+        zf.writestr("qmetrics-repo.json", big_bytes)
+    zips[101] = buf.getvalue()
+    gh = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh) == 3
+    run_meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert run_meta["failed"][0]["code"] == "zip_too_large"
+
+    # 2) Duplicate entry in zip -> code == "duplicate_entry"
+    work2 = tmp_path / "w_dup"
+    zips[101] = make_code_zip(R1, REV1, duplicate_entry=True)
+    gh2 = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work2), "--collect-only", "--min-interval", "0"], gh2) == 3
+    run_meta2 = json.loads((work2 / "runs" / "001" / "run.json").read_text())
+    assert run_meta2["failed"][0]["code"] == "zip_duplicate"
+
+
+def test_c4_index_field_validation_and_sha_mismatch(tmp_path):
+    cases = [
+        ("bad_report", {"report": "task"}),
+        ("repo_mismatch", {"repo": "other/repo"}),
+        ("bad_rev", {"rev": "not-a-sha"}),
+        ("extra_files", {"extra_file": "extra.txt"}),
+        ("sha_mismatch", {"tamper_sha": True}),
+    ]
+    for idx, (expected_code, kwargs) in enumerate(cases):
+        sub = tmp_path / f"case_{idx}"
+        sub.mkdir()
+        repos_file, work, arts, zips, commits = _setup_two_repo_env(sub, include_prev=False)
+        zips[101] = make_code_zip(kwargs.pop("repo", R1), kwargs.pop("rev", REV1), **kwargs)
+        gh = FakeGh(arts, zips, commits)
+        assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh) == 3
+        run_meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+        assert run_meta["failed"][0]["stage"] == "verify"
+        assert run_meta["failed"][0]["code"] == expected_code
+
+
+def test_c5_committed_at_day_mismatch_rejected(tmp_path):
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    commits[(R1, REV1)] = "2026-11-17T10:00:00Z"  # artifact name day is 20261118
+    gh = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh) == 3
+    run_meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert run_meta["failed"][0]["stage"] == "verify"
+    assert run_meta["failed"][0]["code"] == "committed_at_mismatch"
+
+
+def test_c6_prev_vs_no_prev_windows_and_delta_status(tmp_path):
+    # 1) Without --prev and only curr week -> missing_prev_week
+    sub2 = tmp_path / "no_prev_1w"
+    sub2.mkdir()
+    repos_file2, work2, arts2, zips2, commits2 = _setup_two_repo_env(sub2, include_prev=False)
+    gh2 = FakeGh(arts2, zips2, commits2)
+    assert _run_cli(["collect-code", "--repos", str(repos_file2), "--week", WEEK, "--work", str(work2), "--min-interval", "0"], gh2) == 0
+    rep2 = json.loads((work2 / "runs" / "001" / "arch-weekly.json").read_text())
+    assert all(r["delta_status"] == "missing_prev_week" for r in rep2["repos"])
+
+    # 3) With --prev -> comparable even with 1-week collection
+    prev_path = tmp_path / "prev.json"
+    prev_rep = json.loads(json.dumps(rep2))
+    prev_rep["iso_week"] = "2026-W46"
+    if isinstance(prev_rep.get("window"), dict):
+        prev_rep["window"]["iso_week"] = "2026-W46"
+    prev_path.write_text(json.dumps(prev_rep), encoding="utf-8")
+    sub3 = tmp_path / "with_prev"
+    sub3.mkdir()
+    repos_file3, work3, arts3, zips3, commits3 = _setup_two_repo_env(sub3, include_prev=False)
+    gh3 = FakeGh(arts3, zips3, commits3)
+    assert _run_cli(["collect-code", "--repos", str(repos_file3), "--week", WEEK, "--work", str(work3), "--prev", str(prev_path), "--min-interval", "0"], gh3) == 0
+    rep3 = json.loads((work3 / "runs" / "001" / "arch-weekly.json").read_text())
+    assert all(r["delta_status"] != "missing_prev_week" for r in rep3["repos"])
+
+
+def test_c6_task_table_integration(tmp_path):
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    task_table = tmp_path / "task.json"
+    task_table.write_text(
+        json.dumps({
+            "kind": "mcq-weekly-table",
+            "schema_version": 2,
+            "iso_week": WEEK,
+            "window": {"from": "2026-11-16", "to": "2026-11-23"},
+            "summary": {
+                "tickets": {"total": 1, "completed": 1},
+                "usage_by_role_model": {},
+                "review_rounds_dist": {"median": 1, "p90": 1, "sample_sufficient": True},
+                "review_first_pass": {"num": 1, "den": 1, "sample_sufficient": True},
+                "ci_first_green": {"num": 1, "den": 1, "sample_sufficient": True},
+                "unreviewed_merged_prs": 0,
+                "prs_without_ci": 0,
+                "first_review_head_stale_prs": 0,
+                "fix_prs_within_7d": {"fixed": 0, "total": 0},
+                "ci_runner_seconds": 10,
+                "ci_jobs_incomplete": 0,
+                "ci_runner_seconds_null_rows": 0,
+                "ci_billable_minutes": 1,
+            },
+            "rows": [],
+        }),
+        encoding="utf-8",
+    )
+    gh = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--task-table", str(task_table), "--min-interval", "0"], gh) == 0
+    assert (work / "runs" / "001" / "arch-weekly.md").exists()
+
+
+def test_c6_publish_order_manifest_failure_preserves_out_json(tmp_path, monkeypatch):
+    import pytest
+    from mcqweekly import collect_code
+    from mcqweekly.pacing import ToolError
+
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    gh = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], gh) == 0
+    assert json.loads((work / "out.json").read_text())["current"] == "runs/001"
+
+    def fail_install(_staged, _dst):
+        raise ToolError("write_failed", "injected manifest install failure")
+
+    monkeypatch.setattr(collect_code, "_install_manifest", fail_install)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], FakeGh(arts, zips, commits)) == 2
+    assert json.loads((work / "out.json").read_text())["current"] == "runs/001"
+
+
+def test_c7_offline_corrupt_manifest_bad_manifest_exit_2(tmp_path):
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], FakeGh(arts, zips, commits)) == 0
+    mpath = next((work / "manifests").glob("code-*.json"))
+    orig = json.loads(mpath.read_text())
+    for mutator in [
+        lambda d: d["candidates"].__setitem__(R1, "not-a-list"),
+        lambda d: d["candidates"][R1][0].pop("day"),
+        lambda d: d.__setitem__("commits", [1, 2]),
+    ]:
+        bad = json.loads(json.dumps(orig))
+        mutator(bad)
+        mpath.write_text(json.dumps(bad), encoding="utf-8")
+        assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--offline"], FakeGh()) == 2
+
+
+def test_exit_codes_no_modules_0_src_failures_3_list_failed_3(tmp_path):
+    # 1) no_modules -> exit 0
+    sub1 = tmp_path / "no_mod"
+    sub1.mkdir()
+    repos_file, work1, arts, zips, commits = _setup_two_repo_env(sub1, include_prev=False)
+    zips[101] = make_code_zip(R1, REV1, status="no_modules")
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work1), "--min-interval", "0"], FakeGh(arts, zips, commits)) == 0
+
+    # 2) list_failed -> exit 3
+    sub3 = tmp_path / "list_fail"
+    sub3.mkdir()
+    repos_file3, work3, arts3, zips3, commits3 = _setup_two_repo_env(sub3, include_prev=False)
+    assert _run_cli(["collect-code", "--repos", str(repos_file3), "--week", WEEK, "--work", str(work3), "--min-interval", "0"], FakeGh(arts3, zips3, commits3, list_fail_repos={R1})) == 3
+
+
+def test_l2_l3_download_oserror_and_copy_oserror_isolated(tmp_path, monkeypatch):
+    from mcqweekly import collect_code
+
+    # L2: run_bytes raises OSError -> isolated to artifact
+    sub1 = tmp_path / "l2"
+    sub1.mkdir()
+    repos_file, work1, arts, zips, commits = _setup_two_repo_env(sub1, include_prev=False)
+    class OsErrGh(FakeGh):
+        def run_bytes(self, argv):
+            if f"repos/{R1}/" in argv[2]:
+                raise OSError("disk/net error")
+            return super().run_bytes(argv)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work1), "--collect-only", "--min-interval", "0"], OsErrGh(arts, zips, commits)) == 3
+    meta1 = json.loads((work1 / "runs" / "001" / "run.json").read_text())
+    assert meta1["failed"][0]["stage"] == "download"
+    assert meta1["failed"][0]["code"] == "gh_failed"
+
+    # L3: _copy_artifact_to_run raises OSError -> isolated to artifact
+    sub2 = tmp_path / "l3"
+    sub2.mkdir()
+    repos_file2, work2, arts2, zips2, commits2 = _setup_two_repo_env(sub2, include_prev=False)
+    orig_mkdir = collect_code.os.mkdir
+    def fail_mkdir(path, mode=0o777):
+        if Path(path).name == "101" and "artifacts" in str(path):
+            raise OSError("ENOSPC")
+        return orig_mkdir(path, mode)
+    monkeypatch.setattr(collect_code.os, "mkdir", fail_mkdir)
+    assert _run_cli(["collect-code", "--repos", str(repos_file2), "--week", WEEK, "--work", str(work2), "--collect-only", "--min-interval", "0"], FakeGh(arts2, zips2, commits2)) == 3
+    meta2 = json.loads((work2 / "runs" / "001" / "run.json").read_text())
+    assert meta2["failed"][0]["stage"] == "copy"
+    assert meta2["failed"][0]["code"] == "write_failed"
