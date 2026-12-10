@@ -9,19 +9,16 @@ Stdlib only. No clock except through the injected time_func and sleeper. Never r
 
 import datetime
 import hashlib
-import io
 import json
 import os
 import re
 import shutil
 import time
-import zipfile
-import zlib
 from pathlib import Path
 
 from mcqreport.common import ToolError, parse_utc, read_json_bytes, read_json_file
 from mcqreport.names import repo_slug
-from taskquality.fetch import default_runner, invoke_runner
+from taskquality.fetch import default_runner
 from taskquality.formats import CONFIG_SCHEMA_VERSIONS, parse_pr_id, validate_config, validate_snapshot
 from taskquality.score import score_ticket
 from mcqweekly import __version__ as TOOL_VERSION
@@ -42,7 +39,7 @@ from mcqweekly._artifacts import (
 )
 from mcqweekly._table import load_table_api
 from mcqweekly.errors import TOOL_ERRORS
-from mcqweekly.fsio import ensure_private_dir, fsync_dir, render, replace_atomically
+from mcqweekly.fsio import ensure_private_dir, render, replace_atomically
 from mcqweekly.pacing import Pacer, QuotaStop, RateLimitStop, default_bytes_runner
 from mcqweekly.repos import is_v1, load_repos
 from mcqweekly.run import publish

@@ -1,5 +1,13 @@
-"""Ensure mcqweekly._artifacts and mcqweekly.collect re-exports refer to the exact same objects."""
+"""Ensure mcqweekly._artifacts and mcqweekly.collect re-exports refer to the exact same objects,
+and verify _artifacts.extract_zip and _install_manifest invariants."""
 
+import io
+import os
+import zipfile
+
+import pytest
+
+from mcqreport.common import ToolError
 from mcqweekly import _artifacts, collect
 
 MOVED_NAMES = (
@@ -22,3 +30,100 @@ MOVED_NAMES = (
 def test_collect_reexports_match_artifacts_module():
     for name in MOVED_NAMES:
         assert getattr(collect, name) is getattr(_artifacts, name), name
+
+
+def _make_zip_bytes(entries: list[tuple[str, bytes]]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, data in entries:
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_extract_zip_rejects_duplicate_names(tmp_path):
+    data = _make_zip_bytes([("a.json", b"{}"), ("a.json", b"{}")])
+    target = tmp_path / "out"
+    with pytest.raises(_artifacts.ArtifactFail) as exc:
+        _artifacts.extract_zip(data, target)
+    assert exc.value.code == "zip_duplicate"
+    assert not target.exists()
+
+
+def test_extract_zip_file_size_precheck(tmp_path, monkeypatch):
+    monkeypatch.setattr(_artifacts, "MAX_MEMBER_BYTES", 10)
+    monkeypatch.setattr(_artifacts, "_read_member", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("precheck bypassed")))
+    data = _make_zip_bytes([("a.json", b"x" * 11)])
+    target = tmp_path / "out"
+    with pytest.raises(_artifacts.ArtifactFail) as exc:
+        _artifacts.extract_zip(data, target)
+    assert exc.value.code == "zip_too_large"
+    assert not target.exists()
+
+
+def test_read_member_streaming_limit(monkeypatch):
+    monkeypatch.setattr(_artifacts, "MAX_MEMBER_BYTES", 5)
+    data = _make_zip_bytes([("a.json", b"012345")])
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        info = zf.infolist()[0]
+        with pytest.raises(_artifacts.ArtifactFail) as exc:
+            _artifacts._read_member(zf, info)
+    assert exc.value.code == "zip_too_large"
+
+
+def test_extract_zip_total_size_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(_artifacts, "MAX_MEMBER_BYTES", 10)
+    monkeypatch.setattr(_artifacts, "MAX_TOTAL_BYTES", 15)
+    monkeypatch.setattr(_artifacts, "_read_member", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("total precheck bypassed")))
+    data = _make_zip_bytes([("a.json", b"x" * 8), ("b.json", b"y" * 8)])
+    target = tmp_path / "out"
+    with pytest.raises(_artifacts.ArtifactFail) as exc:
+        _artifacts.extract_zip(data, target)
+    assert exc.value.code == "zip_too_large"
+    assert not target.exists()
+
+
+def test_extract_zip_cleans_target_on_write_failure(tmp_path, monkeypatch):
+    data = _make_zip_bytes([("a.json", b"{}")])
+    target = tmp_path / "out"
+
+    def boom(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "fsync", boom)
+    with pytest.raises(_artifacts.ArtifactFail) as exc:
+        _artifacts.extract_zip(data, target)
+    assert exc.value.code == "bad_zip"
+    assert not target.exists()
+
+
+def test_extract_zip_cleans_target_on_stream_limit_artifact_fail(tmp_path, monkeypatch):
+    data = _make_zip_bytes([("a.json", b"x" * 20)])
+    target = tmp_path / "out"
+    orig_read_member = _artifacts._read_member
+
+    def limit_after_mkdir(zf, info):
+        assert target.is_dir()
+        monkeypatch.setattr(_artifacts, "MAX_MEMBER_BYTES", 5)
+        return orig_read_member(zf, info)
+
+    monkeypatch.setattr(_artifacts, "_read_member", limit_after_mkdir)
+    with pytest.raises(_artifacts.ArtifactFail) as exc:
+        _artifacts.extract_zip(data, target)
+    assert exc.value.code == "zip_too_large"
+    assert not target.exists()
+
+
+def test_install_manifest_oserror_preserves_old_and_maps_code(tmp_path, monkeypatch):
+    manifest = tmp_path / "manifest.json"
+    staged = tmp_path / "manifest.json.tmp"
+    manifest.write_text('{"old": 1}', encoding="utf-8")
+    staged.write_text('{"new": 2}', encoding="utf-8")
+
+    def fail_replace(_src, _dst):
+        raise OSError(13, "Permission denied")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    with pytest.raises(ToolError) as exc:
+        _artifacts._install_manifest(staged, manifest)
+    assert exc.value.code == "write_failed"
+    assert manifest.read_text(encoding="utf-8") == '{"old": 1}'
