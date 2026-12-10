@@ -96,6 +96,23 @@ def test_extract_zip_cleans_target_on_write_failure(tmp_path, monkeypatch):
     assert not target.exists()
 
 
+def test_extract_zip_cleans_target_on_stream_limit_artifact_fail(tmp_path, monkeypatch):
+    data = _make_zip_bytes([("a.json", b"x" * 20)])
+    target = tmp_path / "out"
+    orig_read_member = _artifacts._read_member
+
+    def limit_after_mkdir(zf, info):
+        assert target.is_dir()
+        monkeypatch.setattr(_artifacts, "MAX_MEMBER_BYTES", 5)
+        return orig_read_member(zf, info)
+
+    monkeypatch.setattr(_artifacts, "_read_member", limit_after_mkdir)
+    with pytest.raises(_artifacts.ArtifactFail) as exc:
+        _artifacts.extract_zip(data, target)
+    assert exc.value.code == "zip_too_large"
+    assert not target.exists()
+
+
 def test_install_manifest_oserror_preserves_old_and_maps_code(tmp_path, monkeypatch):
     manifest = tmp_path / "manifest.json"
     staged = tmp_path / "manifest.json.tmp"

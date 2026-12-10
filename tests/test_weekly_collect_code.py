@@ -72,6 +72,9 @@ def _qmetrics_payload(repo: str, rev: str, score: float = 88.5, status: str = "o
             "worst_modules": [],
         },
     }
+    if status == "src_failures":
+        base["src_failures"] = 1
+        base["parse_failures"] = [{"scope": "src", "file": "src/bad.py", "error": "SyntaxError"}]
     return base
 
 
@@ -1069,32 +1072,12 @@ def test_src_failures_alone_triggers_exit_3_while_no_modules_and_not_applicable_
         sub = tmp_path / status
         sub.mkdir()
         repos_file, work, arts, zips, commits = _setup_two_repo_env(sub, include_prev=False)
-        if status == "src_failures":
-            repo_payload = json.dumps({
-                "kind": "qmetrics-repo",
-                "schema_version": 2,
-                "repo": R1,
-                "rev": REV1,
-                "status": "src_failures",
-                "modules": [],
-                "findings": [],
-                "summary": {"arch_score": None, "modules_total": 0, "modules_ok": 0, "files_total": 0, "files_failed": 1},
-            }).encode("utf-8")
-            with zipfile.ZipFile(io.BytesIO(zips[101]), "r") as zf_in:
-                old_idx = json.loads(zf_in.read("index.json"))
-            for f in old_idx["files"]:
-                if f["name"] == "qmetrics-repo.json":
-                    f["sha256"] = hashlib.sha256(repo_payload).hexdigest()
-                    f["bytes"] = len(repo_payload)
-            zbuf = io.BytesIO()
-            with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf_out:
-                zf_out.writestr("index.json", json.dumps(old_idx).encode("utf-8"))
-                zf_out.writestr("qmetrics-repo.json", repo_payload)
-            zips[101] = zbuf.getvalue()
-        else:
-            zips[101] = make_code_zip(R1, REV1, status=status)
+        zips[101] = make_code_zip(R1, REV1, status=status)
         rc = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], FakeGh(arts, zips, commits))
         assert rc == expected_rc, status
+        report = json.loads((work / "runs" / "001" / "arch-weekly.json").read_text())
+        r1_row = next(row for row in report["repos"] if row["repo"] == R1)
+        assert r1_row["status"] == status
 
 
 def test_collect_code_extract_zip_file_size_precheck(tmp_path, monkeypatch):
