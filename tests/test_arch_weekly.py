@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from mcqreport.arch_weekly import (
+    COMPONENT_KEYS,
     _prev_row_is_absent,
     _prev_rows_by_repo,
     _valid_task_table_shape,
@@ -831,6 +832,123 @@ def test_prev_report_bad_score_and_provenance_rows_exit_2(tmp_path: Path):
         assert len(lines) == 1, (bad, err)
         assert "bad_prev_report" in lines[0], (bad, err)
         assert "Traceback" not in err
+
+
+# #125 (d): --prev score/raw_score/components/weights must be finite and in range.
+BAD_PREV_NUMBERS = (-0.01, 100.01, 1e308, float("nan"), float("inf"), True)
+BAD_WEIGHT_NUMBERS = (-0.01, 1.01, 100.01, 1e308, float("nan"), float("inf"), True)
+
+
+def _prev_doc(rows: list[dict]) -> dict:
+    return {
+        "kind": "mcq-arch-weekly",
+        "schema_version": 1,
+        "window": {"iso_week": "2026-W48", "from": "2026-11-23T00:00:00Z", "to": "2026-11-30T00:00:00Z"},
+        "repos": rows,
+    }
+
+
+def _prev_row(**overrides) -> dict:
+    row = {
+        "repo": "acme/a",
+        "status": "ok",
+        "score": 80.0,
+        "raw_score": 80.0,
+        "components": {"cohesion": 80.0, "cycle": 100.0, "coupling": 62.5, "complexity": 65.0},
+        "weights": {"cohesion": 0.4, "cycle": 0.2, "coupling": 0.2, "complexity": 0.2},
+        "provenance": None,
+    }
+    row.update(overrides)
+    return row
+
+
+def _run_prev_rows(tmp_path: Path, rows: list[dict]) -> tuple[int, str, str]:
+    repos_p = _write_repos(tmp_path / "repos.json", ["acme/a"])
+    art_dir = _write_manifest(tmp_path / "arts", [])
+    prev_p = tmp_path / "prev.json"
+    _write_json(prev_p, _prev_doc(rows))
+    out_p = tmp_path / "out.json"
+    return _run_cli(
+        ["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p), "--prev", str(prev_p)]
+    )
+
+
+def _assert_prev_rejected(tmp_path: Path, rows: list[dict], case) -> None:
+    rc, _, err = _run_prev_rows(tmp_path, rows)
+    assert rc == 2, (case, err)
+    lines = err.strip().splitlines()
+    assert len(lines) == 1, (case, err)
+    assert "bad_prev_report" in lines[0], (case, err)
+    assert "Traceback" not in err, (case, err)
+
+
+def test_prev_report_score_and_raw_score_range_exit_2(tmp_path: Path):
+    for field in ("score", "raw_score"):
+        for bad in BAD_PREV_NUMBERS:
+            _assert_prev_rejected(tmp_path, [_prev_row(**{field: bad})], (field, bad))
+
+
+def test_prev_report_component_values_range_exit_2(tmp_path: Path):
+    for key in COMPONENT_KEYS:
+        for bad in BAD_PREV_NUMBERS:
+            comp = dict(_prev_row()["components"], **{key: bad})
+            _assert_prev_rejected(tmp_path, [_prev_row(components=comp)], (key, bad))
+
+
+def test_prev_report_weight_values_range_exit_2(tmp_path: Path):
+    for key in COMPONENT_KEYS:
+        for bad in BAD_WEIGHT_NUMBERS:
+            weights = dict(_prev_row()["weights"], **{key: bad})
+            _assert_prev_rejected(tmp_path, [_prev_row(weights=weights)], (key, bad))
+
+
+def test_prev_report_component_and_weight_shapes_exit_2(tmp_path: Path):
+    cases = [
+        {"components": []},
+        {"components": "nope"},
+        {"components": {"cohesion": 80.0}},
+        {"weights": []},
+        {"weights": 1.0},
+        {"weights": {"cohesion": 0.4}},
+    ]
+    for overrides in cases:
+        _assert_prev_rejected(tmp_path, [_prev_row(**overrides)], overrides)
+
+
+def test_prev_report_valid_boundaries_and_null_pass(tmp_path: Path):
+    boundary_rows = [
+        _prev_row(score=0.0, raw_score=0.0, components={k: 0.0 for k in COMPONENT_KEYS}, weights={k: 0.0 for k in COMPONENT_KEYS}),
+        _prev_row(score=100.0, raw_score=100.0, components={k: 100.0 for k in COMPONENT_KEYS}, weights={k: 1.0 for k in COMPONENT_KEYS}),
+        _prev_row(status="missing_artifact", score=None, raw_score=None, components=None, weights=None),
+        _prev_row(status="invalid_artifact", score=None, raw_score=None, components=None, weights=None),
+    ]
+    for row in boundary_rows:
+        rc, _, err = _run_prev_rows(tmp_path, [row])
+        assert rc == 0, (row, err)
+
+
+# Real shape: an arch-weekly report produced by the tool itself is accepted as --prev.
+def test_prev_report_accepts_tool_generated_report(tmp_path: Path):
+    repos_p = _write_repos(tmp_path / "repos.json", ["acme/a"])
+    art_dir = tmp_path / "arts"
+    w48 = _make_artifact(art_dir, "w48", "acme/a", "2026-11-25T10:00:00Z", "2026-11-25T10:05:00Z", "p", _make_qmetrics(score=70.0))
+    w49 = _make_artifact(art_dir, "w49", "acme/a", "2026-12-02T10:00:00Z", "2026-12-02T10:05:00Z", "c", _make_qmetrics(score=80.0))
+    _write_manifest(art_dir, [w48, w49])
+    prev_p = tmp_path / "arch-weekly-w48.json"
+    rc, _, err = _run_cli(
+        ["arch-weekly", "--repos", str(repos_p), "--week", "2026-W48", "--artifacts", str(art_dir), "--out", str(prev_p)]
+    )
+    assert rc == 0, err
+    assert json.loads(prev_p.read_text(encoding="utf-8"))["repos"][0]["status"] == "ok"
+
+    out_p = tmp_path / "out.json"
+    rc, _, err = _run_cli(
+        ["arch-weekly", "--repos", str(repos_p), "--week", "2026-W49", "--artifacts", str(art_dir), "--out", str(out_p), "--prev", str(prev_p)]
+    )
+    assert rc == 0, err
+    row = json.loads(out_p.read_text(encoding="utf-8"))["repos"][0]
+    assert row["prev_week_score"] == 70.0
+    assert row["delta_status"] == "comparable"
 
 
 # F3: --task-table with the right kind/schema but a bad shape -> bad_task_table, one line, exit 2

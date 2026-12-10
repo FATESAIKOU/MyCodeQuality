@@ -63,10 +63,6 @@ def _finite_float(value):
     return number if math.isfinite(number) else None
 
 
-def _is_num(value) -> bool:
-    return _finite_float(value) is not None
-
-
 def _is_int_or_none(value) -> bool:
     return value is None or (isinstance(value, int) and not isinstance(value, bool))
 
@@ -569,6 +565,24 @@ def _valid_prev_provenance(prov) -> bool:
     return all(prov.get(k) is None or isinstance(prov.get(k), str) for k in _PREV_PROV_STR_KEYS)
 
 
+def _valid_prev_scalar(value, low: float, high: float) -> bool:
+    """None (a non-ok prev row) or a finite number inside [low, high]."""
+    return value is None or _in_range(value, low, high)
+
+
+def _valid_prev_map(values, low: float, high: float) -> bool:
+    """None (a non-ok prev row) or a dict whose component/weight values are all in [low, high].
+
+    Same shape rule as `_extract_ok_fields` for the current week: every COMPONENT_KEYS
+    entry must be present and finite.
+    """
+    if values is None:
+        return True
+    if not isinstance(values, dict):
+        return False
+    return all(_in_range(values.get(k), low, high) for k in COMPONENT_KEYS)
+
+
 def _valid_prev_row(row) -> bool:
     if not isinstance(row, dict):
         return False
@@ -578,8 +592,13 @@ def _valid_prev_row(row) -> bool:
         return False
     if not isinstance(row.get("status"), str):
         return False
-    score = row.get("score")
-    if score is not None and not _is_num(score):
+    if not _valid_prev_scalar(row.get("score"), SCORE_MIN, SCORE_MAX):
+        return False
+    if not _valid_prev_scalar(row.get("raw_score"), SCORE_MIN, SCORE_MAX):
+        return False
+    if not _valid_prev_map(row.get("components"), SCORE_MIN, SCORE_MAX):
+        return False
+    if not _valid_prev_map(row.get("weights"), WEIGHT_MIN, WEIGHT_MAX):
         return False
     return _valid_prev_provenance(row.get("provenance"))
 
@@ -604,7 +623,7 @@ def load_prev_report(path: str, expected_prev_week: str) -> dict:
         if not _valid_prev_row(row):
             raise ToolError(
                 "bad_prev_report",
-                "prev report rows need a valid repo, a string status, a finite score or null, and an object provenance or null",
+                "prev report rows need a valid repo, a string status, finite score/raw_score/components/weights in range or null, and an object provenance or null",
             )
     return data
 
