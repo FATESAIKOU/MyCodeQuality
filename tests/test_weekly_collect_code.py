@@ -1062,3 +1062,66 @@ def test_offline_bad_cache_not_unlinked(tmp_path):
     rc = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--offline", "--collect-only", "--min-interval", "0"], FakeGh({}, {}, {}))
     assert rc == 3
     assert cached_json.is_file()
+
+
+def test_src_failures_alone_triggers_exit_3_while_no_modules_and_not_applicable_stay_0(tmp_path):
+    for status, expected_rc in (("src_failures", 3), ("no_modules", 0), ("not_applicable", 0)):
+        sub = tmp_path / status
+        sub.mkdir()
+        repos_file, work, arts, zips, commits = _setup_two_repo_env(sub, include_prev=False)
+        if status == "src_failures":
+            repo_payload = json.dumps({
+                "kind": "qmetrics-repo",
+                "schema_version": 2,
+                "repo": R1,
+                "rev": REV1,
+                "status": "src_failures",
+                "modules": [],
+                "findings": [],
+                "summary": {"arch_score": None, "modules_total": 0, "modules_ok": 0, "files_total": 0, "files_failed": 1},
+            }).encode("utf-8")
+            with zipfile.ZipFile(io.BytesIO(zips[101]), "r") as zf_in:
+                old_idx = json.loads(zf_in.read("index.json"))
+            for f in old_idx["files"]:
+                if f["name"] == "qmetrics-repo.json":
+                    f["sha256"] = hashlib.sha256(repo_payload).hexdigest()
+                    f["bytes"] = len(repo_payload)
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf_out:
+                zf_out.writestr("index.json", json.dumps(old_idx).encode("utf-8"))
+                zf_out.writestr("qmetrics-repo.json", repo_payload)
+            zips[101] = zbuf.getvalue()
+        else:
+            zips[101] = make_code_zip(R1, REV1, status=status)
+        rc = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], FakeGh(arts, zips, commits))
+        assert rc == expected_rc, status
+
+
+def test_collect_code_extract_zip_file_size_precheck(tmp_path, monkeypatch):
+    from mcqweekly import _artifacts
+    monkeypatch.setattr(_artifacts, "MAX_MEMBER_BYTES", 50)
+    monkeypatch.setattr(_artifacts, "_read_member", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("precheck bypassed")))
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    rc = _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], FakeGh(arts, zips, commits))
+    assert rc == 3
+    run_meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert run_meta["failed"][0]["code"] == "zip_too_large"
+
+
+def test_corrupt_commit_cache_unlinked_and_rewritten(tmp_path, monkeypatch):
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], FakeGh(arts, zips, commits)) == 0
+    cfile = next((work / "commits").glob("*.json"))
+    cfile.write_text("{not-json", encoding="utf-8")
+
+    unlinked = []
+    orig_unlink = Path.unlink
+
+    def spy_unlink(self, missing_ok=False):
+        unlinked.append(self)
+        return orig_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", spy_unlink)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], FakeGh(arts, zips, commits)) == 0
+    assert cfile in unlinked
+    assert json.loads(cfile.read_text())["committed_at"] == COMMIT_CURR
