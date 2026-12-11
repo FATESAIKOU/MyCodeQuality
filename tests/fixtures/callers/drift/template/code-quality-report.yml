@@ -1,0 +1,17 @@
+name: code-quality-report
+on:
+  workflow_call:
+    inputs:
+      qmetrics-ref:
+        required: true
+        type: string
+      runs-on:
+        required: false
+        type: string
+        default: ubuntu-latest
+permissions: {}
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo code
