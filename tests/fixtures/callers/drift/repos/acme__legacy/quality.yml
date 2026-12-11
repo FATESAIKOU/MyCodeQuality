@@ -1,0 +1,7 @@
+name: quality
+on: issues
+jobs:
+  quality:
+    uses: acme/quality-tool/.github/workflows/quality.yml@1111111111111111111111111111111111111111
+    with:
+      qmetrics-ref: "1111111111111111111111111111111111111111"

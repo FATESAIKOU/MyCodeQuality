@@ -1,0 +1,108 @@
+"""#139 C-30: mcqreport's import boundary, checked by AST over every module in src/mcqreport/.
+
+Unlike the single-file scans elsewhere, this walks the whole package. mcqreport must not import mcqweekly,
+qmetrics or taskquality, nor any third-party package. The modules added in #139 (PR-2a) also take a stdlib
+whitelist and may not read the clock or the environment.
+"""
+
+import ast
+import sys
+from pathlib import Path
+
+import pytest
+
+SRC = Path(__file__).resolve().parent.parent / "src" / "mcqreport"
+FORBIDDEN_ROOTS = {"mcqweekly", "qmetrics", "taskquality"}
+NEW_MODULES = ("wfparse", "drift_policy", "drift_rules", "drift", "private_path")
+NEW_STDLIB_WHITELIST = {
+    "__future__", "argparse", "collections", "dataclasses", "hashlib", "json", "os", "pathlib", "re", "stat",
+    "typing",
+}
+FORBIDDEN_CALLS = {
+    ("datetime", "now"), ("datetime", "utcnow"), ("datetime", "today"), ("date", "today"),
+    ("time", "time"), ("time", "monotonic"), ("time", "sleep"),
+    ("os", "environ"), ("os", "getenv"),
+}
+
+
+def _imports(tree: ast.AST) -> list[str]:
+    """Top-level module names of every import in the tree. Relative imports stay inside the package."""
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.extend(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.append(node.module.split(".")[0])
+    return names
+
+
+def _base_name(node: ast.AST):
+    """The name just left of the last attribute: `datetime` in datetime.now and in datetime.datetime.now."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
+def _forbidden_attributes(tree: ast.AST) -> list[tuple[str, str]]:
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            pair = (_base_name(node.value), node.attr)
+            if pair in FORBIDDEN_CALLS:
+                found.append(pair)
+    return found
+
+
+def _violations(source: str, *, new_module: bool) -> list[str]:
+    tree = ast.parse(source)
+    problems = []
+    for name in _imports(tree):
+        if name in FORBIDDEN_ROOTS:
+            problems.append(f"imports {name}")
+        elif name == "mcqreport" or name in sys.stdlib_module_names:
+            if new_module and name not in NEW_STDLIB_WHITELIST and name != "mcqreport":
+                problems.append(f"imports {name} (not on the new-module whitelist)")
+        else:
+            problems.append(f"imports non-stdlib {name}")
+    if new_module:
+        problems.extend(f"uses {a}.{b}" for a, b in _forbidden_attributes(tree))
+    return problems
+
+
+def _module_paths():
+    return sorted(SRC.glob("*.py"))
+
+
+@pytest.mark.parametrize("path", _module_paths(), ids=lambda p: p.name)
+def test_c30_package_module_respects_the_import_boundary(path):
+    new = path.stem in NEW_MODULES
+    assert _violations(path.read_text(encoding="utf-8"), new_module=new) == []
+
+
+def test_c30_new_modules_exist():
+    for stem in NEW_MODULES:
+        assert (SRC / f"{stem}.py").is_file(), stem
+
+
+def test_c30_scanner_catches_each_kind_of_violation():
+    assert _violations("import mcqweekly.safety\n", new_module=False) == ["imports mcqweekly"]
+    assert _violations("from qmetrics.core import x\n", new_module=False) == ["imports qmetrics"]
+    assert _violations("import taskquality\n", new_module=True) == ["imports taskquality"]
+    assert _violations("import requests\n", new_module=False) == ["imports non-stdlib requests"]
+    assert _violations("import csv\n", new_module=True) == ["imports csv (not on the new-module whitelist)"]
+    # The clock and environment calls are flagged in addition to the import itself, which is not whitelisted.
+    assert "uses datetime.now" in _violations("import datetime\nx = datetime.now()\n", new_module=True)
+    assert "uses time.time" in _violations("import time\nt = time.time()\n", new_module=True)
+    assert "uses os.environ" in _violations("import os\nv = os.environ\n", new_module=True)
+    assert "uses datetime.now" in _violations("import datetime\nx = datetime.datetime.now()\n", new_module=True)
+
+
+def test_c30_relative_imports_are_not_flagged():
+    assert _violations("from . import drift\nfrom .drift_rules import X\n", new_module=True) == []
+
+
+def test_c30_public_check_covers_the_whole_package():
+    checked = {p.name for p in _module_paths()}
+    assert {"wfparse.py", "drift_policy.py", "drift_rules.py", "drift.py", "private_path.py", "cli.py"} <= checked

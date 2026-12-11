@@ -1,0 +1,20 @@
+name: quality-report
+on:
+    "issues":   # issue trigger
+        types: [opened, edited]
+    schedule:
+      - cron: '41 2 * * *'
+permissions: {}
+jobs:
+    code:
+        uses: acme/quality-tool/.github/workflows/code-quality-report.yml@1111111111111111111111111111111111111111
+        with:
+            qmetrics-ref: "1111111111111111111111111111111111111111"
+    task:
+        if: >-
+            (github.event_name == 'issues' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.issue.author_association))
+            || github.event.schedule == '41 2 * * *'
+            || (github.event_name == 'workflow_dispatch' && inputs.tickets != '')
+        uses: acme/quality-tool/.github/workflows/task-quality-report.yml@1111111111111111111111111111111111111111
+        with:
+            qmetrics-ref: "1111111111111111111111111111111111111111"

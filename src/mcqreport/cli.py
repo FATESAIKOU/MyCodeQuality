@@ -1,4 +1,5 @@
-"""mcq-report CLI: `mcq-report index`, `mcq-report name {code,task}`, `mcq-report select`, `mcq-report table`, `mcq-report compare`.
+"""mcq-report CLI: `mcq-report index`, `mcq-report name {code,task}`, `mcq-report select`, `mcq-report table`, `mcq-report compare`,
+`mcq-report arch-weekly`, `mcq-report drift`.
 
 Stdlib only. Does not import qmetrics or taskquality, and does not read the clock: times come from --now and friends.
 """
@@ -20,10 +21,14 @@ from mcqreport.arch_weekly import (
 )
 from mcqreport.common import ToolError, parse_utc, read_json_file, render_json
 from mcqreport.compare import compare_tables, render_md as render_compare_md
+from mcqreport.drift import build_drift, exit_code as drift_exit_code, render_md as render_drift_md
+from mcqreport.drift_policy import read_policy
 from mcqreport.index import build_index
 from mcqreport.names import code_name, task_name
+from mcqreport.private_path import private_location
 from mcqreport.selection import EVENTS, select_tickets, summary_text
 from mcqreport.table import REPORT_SCHEMA_VERSION, build_table, render_md
+from mcqreport.wfparse import MAX_BYTES as TEMPLATE_MAX_BYTES
 
 EXIT_OK = 0
 EXIT_TOOL_ERROR = 2
@@ -108,6 +113,15 @@ def build_parser() -> argparse.ArgumentParser:
     aw.add_argument("--prev", default=None, help="optional previous ISO week mcq-arch-weekly JSON")
     aw.add_argument("--md", default=None, help="optional Markdown report output path")
     aw.add_argument("--task-table", default=None, help="optional mcq-weekly-table JSON to juxtapose in Markdown")
+
+    # drift
+    dr = sub.add_parser("drift", help="caller workflow drift report from a snapshot directory (offline; never reads the network)")
+    dr.add_argument("--snapshot", required=True, help="snapshot directory written by collect-callers (snapshot.json and files/)")
+    dr.add_argument("--policy", required=True, help="mcq-caller-policy JSON file")
+    dr.add_argument("--out", required=True, help="output path for mcq-caller-drift JSON (must be outside git worktrees)")
+    dr.add_argument("--md", default=None, help="optional Markdown report (must be outside git worktrees)")
+    dr.add_argument("--template", default=None, help="override the template caller (default: the one in the snapshot)")
+    dr.add_argument("--fail-on", default="warn", choices=["warn", "error"], help="severity that counts as drift (exit 4)")
 
     return p
 
@@ -269,6 +283,39 @@ def _run_arch_weekly(args) -> int:
     return EXIT_OK
 
 
+def _read_template(path: str) -> bytes:
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(TEMPLATE_MAX_BYTES + 1)
+    except OSError as e:
+        raise ToolError("unreadable", f"template: {e.strerror}") from None
+    if len(data) > TEMPLATE_MAX_BYTES:
+        raise ToolError("bad_template", "template is larger than the workflow byte limit")
+    return data
+
+
+def _write_text(path: str, text: str) -> None:
+    try:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+    except OSError as e:
+        raise ToolError("write_failed", f"{path}: {e.strerror}") from None
+
+
+def _run_drift(args) -> int:
+    """Both output paths are checked before anything is read or written (design #139 H-C, C-33)."""
+    private_location(args.out, "--out")
+    if args.md is not None:
+        private_location(args.md, "--md")
+    policy, policy_sha = read_policy(args.policy)
+    template = _read_template(args.template) if args.template is not None else None
+    report = build_drift(args.snapshot, policy, policy_sha256=policy_sha, template_bytes=template, fail_on=args.fail_on)
+    _write_text(args.out, render_json(report))
+    if args.md is not None:
+        _write_text(args.md, render_drift_md(report))
+    return drift_exit_code(report)
+
+
 def main(argv=None) -> int:
     parser = build_parser()
     try:
@@ -283,6 +330,8 @@ def main(argv=None) -> int:
             return _run_compare(args)
         if args.cmd == "arch-weekly":
             return _run_arch_weekly(args)
+        if args.cmd == "drift":
+            return _run_drift(args)
         return _run_select(args)
     except ToolError as e:
         sys.stderr.write(f"mcq-report: error {e.code}: {_one_line(e.message)}\n")

@@ -1,0 +1,60 @@
+{
+  "kind": "mcq-caller-policy",
+  "schema_version": 1,
+  "mcq_repo": "acme/quality-tool",
+  "defaults": {
+    "expected_jobs": [
+      "code",
+      "task"
+    ],
+    "pin_groups": [
+      [
+        "code",
+        "task"
+      ]
+    ],
+    "allowed_pins": [],
+    "max_behind": 50,
+    "legacy": "forbid",
+    "gate": {
+      "mode": "required"
+    },
+    "gate_roles_allowed": null,
+    "runs_on": [],
+    "cron_allow": [],
+    "if_digests": [],
+    "waivers": []
+  },
+  "repos": {
+    "acme/allowed-pins": {
+      "allowed_pins": [
+        "2222222222222222222222222222222222222222"
+      ]
+    },
+    "acme/excluded": {
+      "expected_jobs": []
+    },
+    "acme/job-extra": {
+      "expected_jobs": [
+        "task"
+      ]
+    },
+    "acme/stale-ahead": {
+      "pin_groups": []
+    },
+    "acme/stale-behind": {
+      "pin_groups": []
+    },
+    "acme/stale-fork": {
+      "pin_groups": []
+    },
+    "acme/waived": {
+      "waivers": [
+        {
+          "code": "pin_split",
+          "reason": "staggered pins during rollout"
+        }
+      ]
+    }
+  }
+}
