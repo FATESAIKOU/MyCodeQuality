@@ -308,7 +308,7 @@ jobs:
 
 ### 使用方要知道的限制
 
-- **artifact 內容與公開範圍**：task 的 artifact 整個 `mcq-task` 目錄會上傳，其中 `taskquality-snapshot.json` 含 PR 標題、PR 本文與留言第一行。**公開 repo 的 artifact 是公開的**，任何人可下載（直到保留期結束，`retention-days` 上限 90）；私有 repo 的 artifact 只有能讀該 repo 的人能下載。跨 repo 彙總（`mcq-weekly collect`）會以唯讀身分讀走這些 artifact，寫入彙總端的 `--work` 與週表，彙總端要自行確保發佈面不公開。code artifact（qmetrics 輸出）含函式名、路徑與行數，同理。詳見 `docs/taskquality.md` §1。
+- **artifact 內容與公開範圍**：task 的 artifact 整個 `mcq-task` 目錄會上傳，其中 `taskquality-snapshot.json` 含 PR 標題、PR 本文與留言第一行。**公開 repo 的 artifact 視同公開**：任何已登入 GitHub 的使用者都能下載（保留期內；repo 管理者可刪除；公開 repo 的 `retention-days` 上限 90）；私有 repo 的 artifact 只有能讀該 repo 的人能下載。跨 repo 彙總（`mcq-weekly collect`）會以唯讀身分讀走這些 artifact，寫入彙總端的 `--work` 與週表，彙總端要自行確保發佈面不公開。code artifact（qmetrics 輸出）含函式名、路徑與行數，同理。詳見 `docs/taskquality.md` §1。
 - **`no_prs` 的範圍**：task 的 `index.json` 的 `search_repos` 是 `[呼叫端 repo]`。workflow 輸出中的 `no_prs` 只表示「在 `search_repos` 這些 repo 裡沒有找到」，**不能**當成「這張單沒有 PR」。
 - **跨 repo 的單**：PR 在別的 repo 時，workflow 不會把它算進來。需要時由維護者在本機手動跑 `taskquality fetch --search-repo A --search-repo B`。
 - **`taskquality fetch` 的 jobs 呼叫量是條件式上界（不寫建議票數）**：每個 `(repo, run_id, run_attempt)` 在單次 fetch 內恰好一次 jobs 邏輯呼叫；每票含分頁與重試的 jobs HTTP 執行 ≤ `4 × ΣP_i`（`P_i` 為該 attempt 的頁數，由實際 job 數決定）。`12T`（T 為該票去重後的 `(repo, run_id, run_attempt)` 數）只在「每個 run ≤256 jobs」的規劃假設下成立；呼叫量隨 attempt 數與頁數線性。排程量、手動 dispatch 批次與多 repo 同時段的合計由營運面把關（調 `max-tickets`、錯開排程，必要時先量 `gh api rate_limit`），本工具不保證；`score`／`collect`／`table`／`compare` 對 jobs 是 0 次呼叫。
