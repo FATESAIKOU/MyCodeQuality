@@ -4,15 +4,15 @@ Stdlib only. Rules are pure functions of a read-only RepoCtx: they do not touch 
 network. DEFAULT_RULES is a tuple of (code, function) pairs; adding a rule means adding a row, not editing
 the engine (C-29).
 
-PR-2a implements the pin, job, legacy, and file-level codes. The gate, cron, runs-on, permissions and
-with-key codes are listed in KNOWN_CODES and their detail keys are validated, but they have no rule
-yet (PR-2b).
+PR-2a implemented the pin, job, legacy, and file-level codes; PR-2b adds the gate, cron, runs-on, permissions
+and with-key codes. The gate analysis itself lives in drift_gate (section 2.4); this module applies it.
 """
 
 import json
 import re
 from dataclasses import dataclass, field
 
+from mcqreport.drift_gate import ROLES, analyze_gate, normalize_if, schedule_crons, sha256_text
 from mcqreport.names import REPO_RE
 
 INVALID = "<invalid>"
@@ -22,7 +22,6 @@ WARN = "warn"
 INFO = "info"
 SEVERITY_RANK = {ERROR: 0, WARN: 1, INFO: 2}
 
-ROLES = ("OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR")
 KINDS = ("code", "task", "legacy")
 ENTRY_KIND = {"code-quality-report": "code", "task-quality-report": "task", "quality": "legacy"}
 FIELDS = ("on", "schedule", "permissions", "runs_on", "with", "if", "uses", "jobs")
@@ -42,20 +41,23 @@ KNOWN_CODES = (
     "gate_missing", "gate_nonstandard", "issue_trigger_missing", "if_differs", "cron_differs",
     "cron_if_mismatch", "runs_on_differs", "permissions_drift",
 )
-# Codes whose rules are implemented in this PR (PR-2a). The rest are PR-2b.
-PR2A_CODES = (
-    "read_failed", "file_skipped", "no_caller", "unparseable", "unknown_entry", "legacy_entry", "job_shape",
-    "pin_invalid", "pin_split", "pin_not_allowed", "pin_stale",
+GATE_REASONS = (
+    "not_exact", "roles_unparseable", "roles_invalid", "roles_extra", "roles_missing", "unparseable_if",
+    "non_ascii_in_expr", "quote_rewrite_unsafe",
 )
+BROAD_PERMISSIONS = ("write", "read-all", "write-all")
+DEFAULT_RUNNER = "ubuntu-latest"
 
-# Every reason string §3.2 allows in detail.reason, across codes.
-REASONS = frozenset(
-    READ_REASONS + PIN_STALE_REASONS + (
-        "too_large", "uses_not_sha", "qmetrics_missing", "qmetrics_not_sha", "ref_mismatch", "excess",
-        "missing", "toplevel", "no_on_issues", "not_exact", "roles_unparseable", "roles_invalid",
-        "roles_extra", "roles_missing", "unparseable_if", "non_ascii_in_expr", "quote_rewrite_unsafe",
-    )
-)
+# §3.2: the reasons each code may carry in detail.reason. A reason from another code is INVALID (L6).
+REASONS_BY_CODE = {
+    "read_failed": READ_REASONS,
+    "file_skipped": ("too_large",),
+    "gate_nonstandard": GATE_REASONS,
+    "issue_trigger_missing": ("no_on_issues",),
+    "pin_invalid": ("uses_not_sha", "qmetrics_missing", "qmetrics_not_sha", "ref_mismatch"),
+    "pin_stale": PIN_STALE_REASONS,
+    "permissions_drift": ("excess", "missing", "toplevel"),
+}
 
 # ---- §3.2 value patterns ----------------------------------------------------------------------------
 
@@ -120,8 +122,9 @@ def check_int(value):
     return value
 
 
-def check_reason(value):
-    return value if isinstance(value, str) and value in REASONS else INVALID
+def check_reason(code, value):
+    allowed = REASONS_BY_CODE.get(code, ())
+    return value if isinstance(value, str) and value in allowed else INVALID
 
 
 def check_parse_code(value):
@@ -182,6 +185,21 @@ def check_permissions(value):
     return cleaned, bad
 
 
+def _checked_list(value, valid, limit):
+    """The list as-is when every item is valid and the list is within the limit; otherwise INVALID as a whole."""
+    if not isinstance(value, list) or len(value) > limit or not all(valid(item) for item in value):
+        return INVALID
+    return value
+
+
+def check_perm_keys(value):
+    return _checked_list(value, lambda item: _full(PERM_KEY_RE, item), MAX_PERMS)
+
+
+def check_perm_values(value):
+    return _checked_list(value, lambda item: isinstance(item, str) and item in PERM_VALUES, MAX_PERMS)
+
+
 def check_roles(value):
     if not isinstance(value, list) or len(value) > MAX_ROLES:
         return INVALID
@@ -231,8 +249,8 @@ DETAIL_VALIDATORS = {
     "cron": (check_cron, "schedule"),
     "behind_by": (check_int, "jobs"),
     "max_behind": (check_int, "jobs"),
-    "keys": (lambda v: v, "permissions"),
-    "values": (lambda v: v, "permissions"),
+    "keys": (check_perm_keys, "permissions"),
+    "values": (check_perm_values, "permissions"),
 }
 
 # §3.2 "detail 的允許鍵（每代碼）". Keys not listed here are dropped by the engine.
@@ -261,10 +279,19 @@ ALLOWED_DETAIL = {
 
 
 def _validator(code: str, key: str):
-    """job_shape's missing/unexpected are kind lists; gate_nonstandard's missing/extra are role lists."""
-    if code == "job_shape":
-        return check_kinds if key in ("missing", "unexpected") else DETAIL_VALIDATORS[key][0]
+    """Per-code rules: reason depends on the code; job_shape's missing/unexpected are kind lists."""
+    if key == "reason":
+        return lambda value: check_reason(code, value)
+    if code == "job_shape" and key in ("missing", "unexpected"):
+        return check_kinds
     return DETAIL_VALIDATORS[key][0]
+
+
+def _is_invalid(checked) -> bool:
+    """A checked value is invalid when it is INVALID itself or a dict holding one (refs)."""
+    if isinstance(checked, dict):
+        return INVALID in checked or INVALID in checked.values()
+    return checked == INVALID
 
 
 def check_detail(code: str, detail: dict):
@@ -273,12 +300,8 @@ def check_detail(code: str, detail: dict):
     for key in ALLOWED_DETAIL[code]:
         if key not in detail:
             continue
-        value = detail[key]
-        if key in ("keys", "values"):
-            cleaned[key] = value
-            continue
-        checked = _validator(code, key)(value)
-        if checked == INVALID:
+        checked = _validator(code, key)(detail[key])
+        if _is_invalid(checked):
             invalid.append(DETAIL_VALIDATORS[key][1])
         cleaned[key] = checked
     return cleaned, invalid
@@ -300,6 +323,7 @@ class RepoCtx:
     unknown_entries: list = field(default_factory=list)  # {file, entry}
     field_errors: list = field(default_factory=list)   # {file, job|None, field}
     behind: dict = field(default_factory=dict)         # sha -> {status, behind_by}
+    template: dict = field(default_factory=dict)       # engine's TemplateInfo: jobs, crons, has_issues, ...
 
 
 def make_finding(code, severity, file=None, job=None, **detail):
@@ -328,8 +352,13 @@ def rule_file_skipped(ctx):
     ]
 
 
+def _has_unknown_file(ctx) -> bool:
+    """A too-large file cannot be shown to be unrelated to MCQ (§2.1.1), so absence claims are withheld (L2)."""
+    return any(item["role"] == "unknown" for item in ctx.files)
+
+
 def rule_no_caller(ctx):
-    if not ctx.policy["expected_jobs"]:
+    if not ctx.policy["expected_jobs"] or _has_unknown_file(ctx):
         return []
     if any(item["role"] in ("caller", "legacy", "unparseable") for item in ctx.files):
         return []
@@ -367,7 +396,7 @@ def rule_job_shape(ctx):
     missing = [kind for kind in ("code", "task") if kind in expected and kind not in present]
     unexpected = [kind for kind in ("code", "task") if kind in present and kind not in expected]
     out = []
-    if missing:
+    if missing and not _has_unknown_file(ctx):
         out.append(make_finding("job_shape", ERROR, missing=missing))
     if unexpected:
         out.append(make_finding("job_shape", WARN, unexpected=unexpected))
@@ -468,7 +497,181 @@ def rule_pin_stale(ctx):
     return out
 
 
-# Rule table: one row per implemented code. Gate, cron, runs-on, permissions and with-key rows arrive in PR-2b.
+# ---- rules (PR-2b): gate, cron, runs-on, permissions, with-key -----------------------------------------
+
+
+def _gate_severity(ctx, severity: str) -> str:
+    """Gate codes drop to info when the policy says the gate is not required."""
+    return INFO if ctx.policy["gate"]["mode"] == "not_required" else severity
+
+
+def _roles_allowed(ctx) -> frozenset:
+    roles = ctx.policy["gate_roles_allowed"]
+    return frozenset(ROLES if roles is None else roles)
+
+
+def _gate(ctx, job):
+    """The gate analysis of one job's `if`; None when that field is malformed (reported as unparseable)."""
+    if "if" in job["malformed"]:
+        return None
+    return analyze_gate(job["if"], job["has_issues"], _roles_allowed(ctx))
+
+
+def _task_gates(ctx) -> list:
+    """(job, gate) for every task job whose gate could be analysed."""
+    pairs = []
+    for job in ctx.jobs:
+        gate = _gate(ctx, job) if job["kind"] == "task" else None
+        if gate is not None:
+            pairs.append((job, gate))
+    return pairs
+
+
+def _template_task_ok(ctx) -> bool:
+    return ctx.template["task_gate"]["state"] == "ok"
+
+
+def gate_output(ctx, job):
+    """The jobs[].gate object (§4.4) for a task job; None for other kinds and for a malformed `if`."""
+    gate = _gate(ctx, job) if job["kind"] == "task" else None
+    if gate is None:
+        return None
+    n1 = normalize_if(job["if"]).n1 if job["if"] is not None else None
+    matches = n1 is not None and n1 == ctx.template["task_n1"]
+    return {"state": gate["state"], "roles": gate["roles"], "matches_template": matches, "if_sha256": gate["if_sha256"]}
+
+
+def rule_gate_missing(ctx):
+    return [
+        make_finding("gate_missing", _gate_severity(ctx, ERROR), file=job["file"], job=job["job"])
+        for job, gate in _task_gates(ctx) if gate["state"] == "missing"
+    ]
+
+
+def rule_gate_nonstandard(ctx):
+    return [
+        make_finding(
+            "gate_nonstandard", _gate_severity(ctx, ERROR), file=job["file"], job=job["job"], reason=gate["reason"],
+            if_sha256=gate["if_sha256"], roles=gate["roles"], extra=gate["extra"], missing=gate["missing"],
+        )
+        for job, gate in _task_gates(ctx) if gate["state"] == "nonstandard"
+    ]
+
+
+def rule_issue_trigger_missing(ctx):
+    if not _template_task_ok(ctx):
+        return []
+    return [
+        make_finding("issue_trigger_missing", _gate_severity(ctx, ERROR), file=job["file"], job=job["job"],
+                     reason="no_on_issues")
+        for job, gate in _task_gates(ctx) if gate["state"] == "no_issues"
+    ]
+
+
+def rule_if_differs(ctx):
+    if not _template_task_ok(ctx):
+        return []
+    template_sha = sha256_text(ctx.template["task_n1"])
+    return [
+        make_finding("if_differs", INFO, file=job["file"], job=job["job"], if_sha256=gate["if_sha256"],
+                     template_if_sha256=template_sha)
+        for job, gate in _task_gates(ctx)
+        if gate["state"] == "ok" and normalize_if(job["if"]).n1 != ctx.template["task_n1"]
+    ]
+
+
+def rule_cron_differs(ctx):
+    allowed = set(ctx.policy["cron_allow"]) | set(ctx.template["crons"])
+    with_jobs = {job["file"] for job in ctx.jobs}
+    return [
+        make_finding("cron_differs", WARN, file=item["name"], cron=cron)
+        for item in ctx.files if item["role"] == "caller" and item["name"] in with_jobs
+        for cron in item["crons"] if cron not in allowed
+    ]
+
+
+def rule_cron_if_mismatch(ctx):
+    file_crons = {item["name"]: item["crons"] for item in ctx.files}
+    return [
+        make_finding("cron_if_mismatch", ERROR, file=job["file"], job=job["job"], cron=cron)
+        for job in ctx.jobs if "if" not in job["malformed"] and job["if"] is not None
+        for cron in schedule_crons(job["if"]) if cron not in file_crons.get(job["file"], ())
+    ]
+
+
+def _runner_key(value: str) -> str:
+    """Runner labels compare without outer whitespace or quote characters (§3)."""
+    return value.strip().strip("'\"").strip()
+
+
+def rule_runs_on_differs(ctx):
+    allowed = {_runner_key(item) for item in ctx.policy["runs_on"]}
+    out = []
+    for job in ctx.jobs:
+        template_job = ctx.template["jobs"].get(job["kind"])
+        if template_job is None or "runs_on" in job["malformed"]:
+            continue
+        value = DEFAULT_RUNNER if job["runs_on"] is None else job["runs_on"]
+        template_value = DEFAULT_RUNNER if template_job["runs_on"] is None else template_job["runs_on"]
+        key = _runner_key(value)
+        if key != _runner_key(template_value) and key not in allowed:
+            out.append(make_finding("runs_on_differs", WARN, file=job["file"], job=job["job"], runs_on=value,
+                                    template_runs_on=template_value))
+    return out
+
+
+def rule_unknown_with_key(ctx):
+    out = []
+    for job in ctx.jobs:
+        if job["kind"] not in ("code", "task"):
+            continue
+        allowed = ctx.template["reusable_inputs"][job["kind"]]
+        out.extend(
+            make_finding("unknown_with_key", ERROR, file=job["file"], job=job["job"], key=key)
+            for key in job["with_keys"] if key not in allowed
+        )
+    return out
+
+
+def _perm_finding(job, severity, reason, keys, values):
+    return make_finding("permissions_drift", severity, file=job["file"], job=job["job"], reason=reason, keys=keys,
+                        values=values)
+
+
+def _job_permission_findings(job, required: dict) -> list:
+    """excess: a key the template does not grant, or any write-level value; missing: a template read key absent."""
+    granted = job["permissions"]
+    excess = sorted(key for key in granted if key not in required or granted[key] in BROAD_PERMISSIONS)
+    missing = sorted(key for key, value in required.items() if value == "read" and key not in granted)
+    out = []
+    if excess:
+        out.append(_perm_finding(job, ERROR, "excess", excess, [granted[key] for key in excess]))
+    if missing:
+        out.append(_perm_finding(job, ERROR, "missing", missing, [required[key] for key in missing]))
+    return out
+
+
+def _toplevel_finding(item):
+    top = item["permissions_top"]
+    keys = sorted(top) if isinstance(top, dict) else []
+    values = [top[key] for key in keys] if isinstance(top, dict) else [top]
+    return make_finding("permissions_drift", WARN, file=item["name"], reason="toplevel", keys=keys, values=values)
+
+
+def rule_permissions_drift(ctx):
+    out = [
+        _toplevel_finding(item)
+        for item in ctx.files
+        if item["role"] in ("caller", "legacy") and item["permissions_top"] not in (None, {})
+    ]
+    for job in ctx.jobs:
+        template_job = ctx.template["jobs"].get(job["kind"])
+        if template_job is not None and "permissions" not in job["malformed"]:
+            out.extend(_job_permission_findings(job, template_job["permissions"]))
+    return out
+
+
+# Rule table: one row per code (C-29). PR-2a rows come first, PR-2b rows after.
 DEFAULT_RULES = (
     ("read_failed", rule_read_failed),
     ("file_skipped", rule_file_skipped),
@@ -481,4 +684,13 @@ DEFAULT_RULES = (
     ("pin_split", rule_pin_split),
     ("pin_not_allowed", rule_pin_not_allowed),
     ("pin_stale", rule_pin_stale),
+    ("gate_missing", rule_gate_missing),
+    ("gate_nonstandard", rule_gate_nonstandard),
+    ("issue_trigger_missing", rule_issue_trigger_missing),
+    ("if_differs", rule_if_differs),
+    ("cron_differs", rule_cron_differs),
+    ("cron_if_mismatch", rule_cron_if_mismatch),
+    ("runs_on_differs", rule_runs_on_differs),
+    ("unknown_with_key", rule_unknown_with_key),
+    ("permissions_drift", rule_permissions_drift),
 )

@@ -18,7 +18,7 @@ from mcqreport.common import ToolError
 from mcqreport.drift import build_drift, exit_code, extract_jobs, load_snapshot, render_md
 from mcqreport.drift_policy import policy_from_bytes, read_policy, resolve, validate_policy
 from mcqreport.drift_rules import (
-    DEFAULT_RULES, INVALID, KNOWN_CODES, PR2A_CODES, check_detail, check_permissions, check_ref,
+    DEFAULT_RULES, INVALID, KNOWN_CODES, check_detail, check_permissions, check_ref,
     check_runner, make_finding,
 )
 from mcqreport.wfparse import parse_workflow
@@ -731,9 +731,10 @@ def test_c28_permission_scalar_is_unparseable(sample):
 # ---- C-29: rule table ----------------------------------------------------------------------------------
 
 
-def test_c29_rule_table_codes_match_this_pr_scope():
-    assert tuple(code for code, _ in DEFAULT_RULES) == PR2A_CODES
-    assert set(PR2A_CODES) <= set(KNOWN_CODES) and len(KNOWN_CODES) == 20
+def test_c29_rule_table_has_one_row_per_known_code():
+    codes = [code for code, _ in DEFAULT_RULES]
+    assert len(codes) == len(set(codes)) == len(KNOWN_CODES) == 20
+    assert set(codes) == set(KNOWN_CODES)
 
 
 def test_c29_injected_rule_adds_findings_without_engine_change(sample):

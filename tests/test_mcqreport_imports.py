@@ -2,7 +2,8 @@
 
 Unlike the single-file scans elsewhere, this walks the whole package. mcqreport must not import mcqweekly,
 qmetrics or taskquality, nor any third-party package. The modules added in #139 (PR-2a) also take a stdlib
-whitelist and may not read the clock or the environment.
+whitelist and may not read the clock or the environment. `os` in those modules is limited to `os.path` and `os.sep`,
+and the module itself may not be aliased, `from`-imported, or reached through getattr/eval/exec/__import__ (M2).
 """
 
 import ast
@@ -13,7 +14,7 @@ import pytest
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "mcqreport"
 FORBIDDEN_ROOTS = {"mcqweekly", "qmetrics", "taskquality"}
-NEW_MODULES = ("wfparse", "drift_policy", "drift_rules", "drift", "private_path")
+NEW_MODULES = ("wfparse", "drift_policy", "drift_rules", "drift", "drift_gate", "private_path")
 NEW_STDLIB_WHITELIST = {
     "__future__", "argparse", "collections", "dataclasses", "hashlib", "json", "os", "pathlib", "re", "stat",
     "typing",
@@ -23,6 +24,8 @@ FORBIDDEN_CALLS = {
     ("time", "time"), ("time", "monotonic"), ("time", "sleep"),
     ("os", "environ"), ("os", "getenv"),
 }
+OS_ALLOWED_ATTRIBUTES = frozenset({"path", "sep"})
+DYNAMIC_NAMES = frozenset({"getattr", "eval", "exec", "__import__", "globals", "vars"})
 
 
 def _imports(tree: ast.AST) -> list[str]:
@@ -55,6 +58,35 @@ def _forbidden_attributes(tree: ast.AST) -> list[tuple[str, str]]:
     return found
 
 
+def _os_aliases_and_from_imports(tree: ast.AST) -> list[str]:
+    """`import os as x` and `from os import y` (other than os.path) hide what is used; both are refused."""
+    problems = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            problems.extend("aliases os" for alias in node.names if alias.name == "os" and alias.asname)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "os":
+            problems.extend(f"from os import {alias.name}" for alias in node.names if alias.name != "path")
+    return problems
+
+
+def _os_attributes(tree: ast.AST) -> list[str]:
+    """Attributes of the name `os` other than the allowed ones (os.path and os.sep)."""
+    return [
+        f"uses os.{node.attr}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os"
+        and node.attr not in OS_ALLOWED_ATTRIBUTES
+    ]
+
+
+def _dynamic_calls(tree: ast.AST) -> list[str]:
+    return [
+        f"calls {node.func.id}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in DYNAMIC_NAMES
+    ]
+
+
 def _violations(source: str, *, new_module: bool) -> list[str]:
     tree = ast.parse(source)
     problems = []
@@ -68,6 +100,9 @@ def _violations(source: str, *, new_module: bool) -> list[str]:
             problems.append(f"imports non-stdlib {name}")
     if new_module:
         problems.extend(f"uses {a}.{b}" for a, b in _forbidden_attributes(tree))
+        problems.extend(_os_aliases_and_from_imports(tree))
+        problems.extend(_os_attributes(tree))
+        problems.extend(_dynamic_calls(tree))
     return problems
 
 
@@ -97,6 +132,15 @@ def test_c30_scanner_catches_each_kind_of_violation():
     assert "uses time.time" in _violations("import time\nt = time.time()\n", new_module=True)
     assert "uses os.environ" in _violations("import os\nv = os.environ\n", new_module=True)
     assert "uses datetime.now" in _violations("import datetime\nx = datetime.datetime.now()\n", new_module=True)
+    # M2: the environment is reachable without the literal `os.environ` spelling; each of these is refused.
+    assert "from os import environ" in _violations("from os import environ\n", new_module=True)
+    assert "aliases os" in _violations("import os as o\nv = o.environ\n", new_module=True)
+    assert 'calls getattr' in _violations('import os\nv = getattr(os, "environ")\n', new_module=True)
+    assert "uses os.environ" in _violations("import os\nv = os.environ\n", new_module=True)
+    assert "uses os.getcwd" in _violations("import os\nv = os.getcwd()\n", new_module=True)
+    assert _violations("import os\nimport os.path\np = os.path.join('a', 'b')\ns = os.sep\n", new_module=True) == []
+    assert _violations("from os import path\n", new_module=True) == []
+    assert "calls __import__" in _violations('m = __import__("os")\n', new_module=True)
 
 
 def test_c30_relative_imports_are_not_flagged():
@@ -105,4 +149,5 @@ def test_c30_relative_imports_are_not_flagged():
 
 def test_c30_public_check_covers_the_whole_package():
     checked = {p.name for p in _module_paths()}
-    assert {"wfparse.py", "drift_policy.py", "drift_rules.py", "drift.py", "private_path.py", "cli.py"} <= checked
+    assert {"wfparse.py", "drift_policy.py", "drift_rules.py", "drift.py", "drift_gate.py", "private_path.py",
+            "cli.py"} <= checked
