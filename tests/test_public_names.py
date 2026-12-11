@@ -78,7 +78,8 @@ def _tracked_paths(root=ROOT):
 
 
 def _tracked_text_files(root=ROOT):
-    for name in _tracked_paths(root):
+    """(path number, name, text) for each text file; the number is the path's place in ls-files."""
+    for number, name in enumerate(_tracked_paths(root), 1):
         if name == "uv.lock":
             continue
         data = (root / name).read_bytes()
@@ -88,20 +89,28 @@ def _tracked_text_files(root=ROOT):
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             continue
-        yield name, text
+        yield number, name, text
+
+
+def _label(name, number, hashes):
+    """The file name, unless the path itself hits: then "path#N", so the name is never echoed."""
+    if name is not None and _hits(name, hashes):
+        return f"path#{number}"
+    return name
 
 
 def _scan(files, hashes):
     """Return (file, line number) for every line that hits a hash.
 
-    Lines end at "\\n" only, as in git, so the number matches `grep -n`. Other separators such
-    as \\x0c or U+2028 stay inside the line; a name after one of them is still found as its own word.
+    `files` holds (path number, name, text). Lines end at "\\n" only, as in git, so the number
+    matches `grep -n`. Other separators such as \\x0c or U+2028 stay inside the line; a name after
+    one of them is still found as its own word.
     """
     hits = []
-    for name, text in files:
+    for number, name, text in files:
         for lineno, line in enumerate(text.split("\n"), 1):
             if _hits(line, hashes):
-                hits.append((name, lineno))
+                hits.append((_label(name, number, hashes), lineno))
     return hits
 
 
@@ -196,15 +205,18 @@ def _range_hits(root, base, hashes):
         for line in _git(root, "log", "-1", "--format=%B", sha).split("\n"):
             if _hits(line, hashes):
                 hits.append((short, "message", None))
-        for index, path in enumerate(_commit_paths(root, sha), 1):
+        paths = _commit_paths(root, sha)
+        for index, path in enumerate(paths, 1):
             if _hits(path, hashes):
                 hits.append((short, f"path#{index}", None))
+        numbers = {path: index for index, path in enumerate(paths, 1)}
+        # -a (--text) reads files that are binary by attribute (-diff) or hold a NUL byte.
         diff = _git(
-            root, "diff-tree", "--cc", "-p", "-r", "--root", "-U0", "--no-color", "--no-ext-diff", sha
+            root, "diff-tree", "--cc", "-a", "-p", "-r", "--root", "-U0", "--no-color", "--no-ext-diff", sha
         )
         for name, lineno, text in _added_lines(diff):
             if _hits(text, hashes):
-                hits.append((short, name, lineno))
+                hits.append((short, _label(name, numbers.get(name, "?"), hashes), lineno))
     return hits
 
 
@@ -235,10 +247,13 @@ def test_C_P15_hash_list_is_well_formed():
         assert HASH_RE.fullmatch(line), "entry is not a 64-char lowercase sha256"
 
 
-def test_C_P15_public_files_contain_no_listed_names():
-    hashes = _load_hashes(HASH_FILE)
-    hits = _scan(_tracked_text_files(), hashes) + _path_hits(_tracked_paths(), hashes)
+def _check_tree(root, hashes):
+    hits = _scan(_tracked_text_files(root), hashes) + _path_hits(_tracked_paths(root), hashes)
     assert hits == [], f"listed name found at (file, line): {hits}; path#N is the Nth tracked path"
+
+
+def test_C_P15_public_files_contain_no_listed_names():
+    _check_tree(ROOT, _load_hashes(HASH_FILE))
 
 
 @pytest.mark.parametrize(
@@ -299,7 +314,7 @@ def test_C_P15_scan_scope_includes_tests_and_root_files(tmp_path):
 
 
 def test_C_P15_real_scan_list_includes_guard_and_periodic_doc():
-    names = {name for name, _ in _tracked_text_files()}
+    names = {name for _, name, _ in _tracked_text_files()}
     assert "tests/test_public_names.py" in names
     assert "docs/periodic.md" in names
 
@@ -307,8 +322,8 @@ def test_C_P15_real_scan_list_includes_guard_and_periodic_doc():
 def test_C_P15_scanner_ignores_its_own_hash_list_and_test():
     hashes = _load_hashes(HASH_FILE)
     files = [
-        (p.name, p.read_text(encoding="utf-8"))
-        for p in (HASH_FILE, Path(__file__))
+        (number, p.name, p.read_text(encoding="utf-8"))
+        for number, p in enumerate((HASH_FILE, Path(__file__)), 1)
     ]
     assert _scan(files, hashes) == []
 
@@ -486,7 +501,7 @@ def test_C_P15_range_line_separators_do_not_hide_names(tmp_path, no_env_base, se
 @pytest.mark.parametrize("separator", ["\x0c", " "])
 def test_C_P15_scan_line_numbers_follow_newlines_only(separator):
     synthetic = {_sha(name) for name in SYNTHETIC_NAMES}
-    assert _scan([("doc.md", f"ok{separator}AcmePrivate\n")], synthetic) == [("doc.md", 1)]
+    assert _scan([(1, "doc.md", f"ok{separator}AcmePrivate\n")], synthetic) == [("doc.md", 1)]
 
 
 def test_C_P15_range_scans_name_typed_in_conflict_resolution(tmp_path, no_env_base):
@@ -626,3 +641,125 @@ def test_C_P15_added_lines_reads_combined_diff_rows():
         ]
     )
     assert list(_added_lines(diff)) == [("f.txt", 1, "resolved"), ("f.txt", 3, "see AcmePrivate")]
+
+
+def test_C_P15_added_lines_reads_octopus_combined_diff_rows():
+    diff = "\n".join(
+        [
+            "diff --cc f.txt",
+            "index 1111111,2222222,3333333..4444444",
+            "--- a/f.txt",
+            "+++ b/f.txt",
+            "@@@@ -1,1 -1,1 -1,1 +1,3 @@@@",
+            "+++see AcmePrivate",
+            "++ kept",
+            "+ -gone",
+            "+++tail",
+            "",
+        ]
+    )
+    assert list(_added_lines(diff)) == [("f.txt", 1, "see AcmePrivate"), ("f.txt", 3, "tail")]
+
+
+def _octopus(repo, base, message, extra=None):
+    """Octopus merge of two branches off base; `extra` edits the result before the merge commit."""
+    _git(repo, "checkout", "-q", "-b", "trunk", base)
+    for branch in ("one", "two"):
+        _git(repo, "checkout", "-q", "-b", branch, base)
+        _commit(repo, {f"{branch}.txt": f"{branch}\n"}, f"{branch} work")
+    _git(repo, "checkout", "-q", "trunk")
+    if extra is None:
+        _git(repo, *GIT_ID, "merge", "-q", "--no-ff", "-m", message, "one", "two")
+        return _git(repo, "rev-parse", "HEAD").strip()
+    _git(repo, *GIT_ID, "merge", "-q", "--no-ff", "--no-commit", "one", "two")
+    return _commit(repo, extra, message)
+
+
+def test_C_P15_range_reads_octopus_merge_with_name(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"f.txt": "base\n"}, "base")
+    merged = _octopus(repo, base, "octopus with name", {"f.txt": "base\nsee AcmePrivate\n"})
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == [(merged[:7], "f.txt", 2)]
+    with pytest.raises(AssertionError) as exc:
+        _check_range(repo, base, SYNTHETIC_HASHES)
+    _assert_no_name_echoed(exc)
+
+
+def test_C_P15_clean_octopus_merge_is_not_flagged(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"f.txt": "base\n"}, "base")
+    _octopus(repo, base, "clean octopus")
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == []
+
+
+def test_C_P15_range_path_and_content_both_hit_do_not_echo_name(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"a.txt": "clean\n"}, "base")
+    added = _commit(
+        repo, {"a.txt": "clean2\n", "z_AcmePrivate.md": "clean\nsee AcmePrivate\n"}, "path and content hit"
+    )
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == [
+        (added[:7], "path#2", None),
+        (added[:7], "path#2", 2),
+    ]
+    with pytest.raises(AssertionError) as exc:
+        _check_range(repo, base, SYNTHETIC_HASHES)
+    _assert_no_name_echoed(exc)
+
+
+def test_C_P15_tree_path_and_content_both_hit_do_not_echo_name(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(repo, {"a.txt": "clean\n", "z_AcmePrivate.md": "see AcmePrivate\n"}, "path and content hit")
+    assert _scan(_tracked_text_files(repo), SYNTHETIC_HASHES) == [("path#2", 1)]
+    with pytest.raises(AssertionError) as exc:
+        _check_tree(repo, SYNTHETIC_HASHES)
+    _assert_no_name_echoed(exc)
+
+
+def test_C_P15_range_reads_text_despite_diff_attribute(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {".gitattributes": "*.md -diff\n", "a.txt": "clean\n"}, "base with attribute")
+    added = _commit(repo, {"n.md": "AcmePrivate\n"}, "add name")
+    _commit(repo, {"n.md": "clean\n"}, "remove name")
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == [(added[:7], "n.md", 1)]
+
+
+def test_C_P15_clean_text_with_diff_attribute_is_not_flagged(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {".gitattributes": "*.md -diff\n", "a.txt": "clean\n"}, "base with attribute")
+    _commit(repo, {"n.md": "clean\n"}, "clean add")
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == []
+
+
+def test_C_P15_range_reads_file_holding_nul_byte(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"a.txt": "clean\n"}, "base")
+    added = _commit(repo, {"z.bin": "ok\0AcmePrivate\n"}, "name after a NUL byte")
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == [(added[:7], "z.bin", 1)]
+    # The tree layer still skips NUL files, as before.
+    assert _scan(_tracked_text_files(repo), SYNTHETIC_HASHES) == []
+
+
+def test_C_P15_range_reports_odd_path_names_by_number(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"a.txt": "clean\n"}, "base")
+    added = _commit(
+        repo,
+        {"a.txt": "clean2\n", "x\nAcmePrivate.txt": "clean\n", "my AcmePrivate é.md": "clean\n"},
+        "odd path names",
+    )
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == [
+        (added[:7], "path#2", None),
+        (added[:7], "path#3", None),
+    ]
+
+
+def test_C_P15_tree_reports_odd_path_names_by_number(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(
+        repo,
+        {"a.txt": "clean\n", "x\nAcmePrivate.txt": "clean\n", "my AcmePrivate é.md": "clean\n"},
+        "odd path names",
+    )
+    assert _path_hits(_tracked_paths(repo), SYNTHETIC_HASHES) == [("path#2", None), ("path#3", None)]
+    assert _scan(_tracked_text_files(repo), SYNTHETIC_HASHES) == []
