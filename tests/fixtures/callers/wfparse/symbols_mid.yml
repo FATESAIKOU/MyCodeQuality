@@ -1,0 +1,9 @@
+jobs:
+  task:
+    if: ${{ !cancelled() }}
+    name: build & test
+    cron_like: 17 3 * * 1
+    cond: a && b
+    neq: x != 'a*b'
+    ref: 'a # b'
+    wrapped: ${{ success() && github.event_name != 'push' }}

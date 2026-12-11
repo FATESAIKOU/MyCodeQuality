@@ -1,0 +1,15 @@
+plain: hello world
+single: 'it''s quoted'
+double: "tab\there, quote \" and backslash \\ and A"
+empty:
+tilde: ~
+nul: null
+capital: Null
+upper: NULL
+numbers: 3.10
+flag: yes
+onword: on
+colon_url: https://example.invalid/a:b
+hash_inside: a#b
+quoted_hash: 'x # y'
+dq_hash: "p # q"

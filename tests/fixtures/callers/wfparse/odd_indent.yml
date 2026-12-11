@@ -1,0 +1,12 @@
+"on":
+    push:
+        branches:
+            - main    # trailing comment
+    # a comment line between keys
+    issues:
+        types: [opened]
+jobs:
+    task:
+        if: >-
+            ${{ github.event_name == 'issues' }}
+        runs-on: 'ubuntu-latest'
