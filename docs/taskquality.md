@@ -13,6 +13,8 @@
 
 快照（Snapshot）由取得層（`fetch`）抓取 GitHub 資料後產出，作為 `score` 的主要輸入。快照檔不含抓取時刻、帳號；但含 PR 標題／本文／留言第一行，私有 repo 的快照不要 commit 到公開 repo。
 
+**快照如何離開 runner（artifact 公開範圍）**：`task-quality-report.yml` 會把整個 `mcq-task` 目錄（含 `taskquality-snapshot.json`，即上面的 PR 標題、PR 本文、留言第一行）上傳成 GitHub Actions artifact。**公開 repo 上，這個 artifact 視同公開**：任何已登入 GitHub 的使用者都能下載（保留期內；repo 管理者可刪除）。私有 repo 的 artifact 只有能讀該 repo 的人能下載；但跨 repo 彙總（`mcq-weekly collect`）會以唯讀身分把這些 artifact 讀走，寫入彙總端的 `--work` 目錄與週表，所以彙總端要自行確保發佈面不公開。code artifact（qmetrics 輸出）含函式名、路徑與行數，同理。
+
 ```json
 {
   "kind": "taskquality-snapshot",

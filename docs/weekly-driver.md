@@ -34,6 +34,21 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 - **母體（開缺漏檢查時）**：與 `select` 同一份資格（COMPLETED、層級 c／d、closedAt 在窗內）。有 artifact 但不在母體的單不下載、不進表，計入頂層 `notes`（`N tickets with artifacts were outside the c/d population and skipped`）。issue list 失敗或被截斷（1000 筆）的 repo，母體不明，該 repo 的 artifact 一律不採用（repo 記 `list_failed` 或 `truncated`）。`--no-missing-check` 無法判層級：全收，`notes` 加 `level filter not applied (--no-missing-check)`。`--offline` 套用 manifest 內的母體（見「離線」），只有 manifest 沒有母體資訊時才全收並加 `level filter not applied (--offline)`。
 - **離線**：`--offline` 零 gh 呼叫，只讀 `<work>/manifests/<key>.json` 與 `<work>/artifacts/`。manifest 是上次線上執行時，成功列出的 artifact 清單（key 由窗與 repos 算出）；沒有 manifest → exit 2 `no_manifest`；某 repo 沒有記錄 → 該 repo `list_failed`。列表成功的 repo 才更新（下載階段才中斷時，該 repo 的完整清單仍會寫入）。母體查詢（issue list）被 rate limit 擋下的 repo 不寫入清單（沒有母體資訊）：離線記 `list_failed`，但同窗較早一次線上執行留下的記錄保留。manifest 在**發佈成功之後**才換成新的：發佈失敗（exit 2）時 manifest 與 `out.json` 都與執行前位元組相同。**離線重算套用線上執行時的母體**：每個 repo 的 `population`（小寫 repo 名為鍵；`status` 為 `ok` 時含 `closed`＝母體單號與 `closed_at`、`skipped_outside`＝母體外 artifact 數；否則為 `list_failed`／`truncated`）與線上相同處理，`notes` 也相同；離線重算的 `skipped_outside` 與 manifest 不符 → exit 2 `bad_manifest`。manifest 沒有母體資訊（舊版，或線上用 `--no-missing-check`）→ 全收，`notes` 加 `level filter not applied (--offline)`。
 
+### 各子命令所需最小權限（唯讀）
+
+以下是每個子命令實際呼叫的 gh／GitHub API（已逐一 grep 核對 `src/mcqweekly/` 與 `src/taskquality/fetch.py`），權限以 GitHub Actions 權限名表示，皆為 read：
+
+| 子命令 | 呼叫的 gh／GitHub API | 所需權限 |
+|---|---|---|
+| `collect`（線上） | `gh api --paginate repos/{repo}/actions/artifacts?per_page=100`（列 artifact）；`gh api repos/{repo}/actions/artifacts/{id}/zip`（下載）；母體檢查（未加 `--no-missing-check`、非 `--offline` 時）經 `load_population` 呼叫 `gh issue list -R {repo} --state closed …` | actions:read、issues:read |
+| `collect-code` | `gh api --paginate repos/{repo}/actions/artifacts?per_page=100`（列）；`gh api repos/{repo}/actions/artifacts/{id}/zip`（下載）；`gh api repos/{repo}/commits/{rev}`（解 commit 日期，快取未命中時） | actions:read、contents:read |
+| `select` | `gh issue list -R {repo} --state closed --search … --json …`（只有這一種呼叫，不列 artifact） | issues:read |
+| `run`（備援） | `gh api graphql`（issue 的 labeled／unlabeled 事件與 connected／cross-referenced 時間線）；`gh api /repos/{r}/pulls/{n}`、`…/pulls/{n}/reviews`、`…/pulls/{n}/commits`、`…/issues/{n}/comments`；`gh api --paginate /repos/{r}/actions/runs?event=pull_request`、`…/actions/runs/{id}/attempts/{k}`、`…/attempts/{k}/jobs` | issues:read、pull-requests:read、actions:read |
+
+- `gh api rate_limit` 是額度查詢（`pacing.py`），各子命令都會用到，不需要任何額外權限。
+- `run` 的 `fetch` 沒有直接呼叫 `contents` 端點，所以表中沒有 contents:read；`collect-code` 才需要（`commits/{rev}`）。
+- 以上皆只讀，MCQ 不寫入或觸發任何東西。跨 repo 讀取身分（GitHub App 或 PAT）由營運面決定；token 只應出現在需要它的步驟的環境變數裡，不寫進檔案或 log。
+
 ### 額度與預算
 
 - 所有 gh 呼叫（`gh api rate_limit` 除外）之間至少相隔 `--min-interval` 秒（預設 3，約 ≤20 次／分）。間隔以單調時鐘（`time.monotonic`）計，系統時間被調整不會縮短或拉長間隔；額度的 reset 是 epoch 秒，睡眠時間仍以牆鐘計算。
