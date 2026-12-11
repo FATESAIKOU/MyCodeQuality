@@ -401,8 +401,9 @@ mcq-report arch-weekly \
 
 守門分兩層，都在 `pytest` 裡跑：
 
-- **最終樹全檔掃描**：`git ls-files` 的所有文字檔，逐行比對 `tests/private_name_hashes.txt` 的雜湊。
-- **PR 範圍增量掃描**：`base..HEAD` 內**每個 commit** 的訊息與它新增的行（不讀移除的行，也不掃全史）。這一層抓的是「在 PR 裡加了又移除」的名稱：最終樹掃不到，但仍在歷史裡。
+- **最終樹全檔掃描**：`git ls-files` 的所有文字檔逐行、所有路徑，比對 `tests/private_name_hashes.txt` 的雜湊。
+- **PR 範圍增量掃描**：`base..HEAD` 內**每個 commit** 的訊息、它動到的路徑與它新增的行（不讀移除的行，也不掃全史）。這一層抓的是「在 PR 裡加了又移除」的名稱：最終樹掃不到，但仍在歷史裡。merge commit 以 combined diff 掃，只計與所有父都不同的新增行，所以衝突解決時手寫的內容也會被掃到。
+- **push 到 main**：增量層的範圍是空的（合併前的 PR 已經掃過）；最終樹層仍掃全檔。
 
 範圍的 base 依序取：環境變數 `PUBLIC_NAMES_BASE`；`origin/main` 與 `HEAD` 的 merge-base；`HEAD` 是 merge commit 時的第一親 `HEAD^1`。都取不到時該測試 skip，訊息會說明要 `fetch-depth: 0`。
 

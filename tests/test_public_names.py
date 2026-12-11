@@ -2,16 +2,19 @@
 
 The guard compares sha256 hashes of candidate words against tests/private_name_hashes.txt.
 It is meant to stop accidental leaks, not to keep the list secret.
-Two layers: every tracked file at HEAD, and every commit in the PR range (base..HEAD)
-for its message and added lines. The range layer catches a name that was added and later
-removed, which is still in history.
-Failures report file and line (or commit) only, never the matched word.
+Two layers: every tracked file at HEAD (contents and paths), and every commit in the PR range
+(base..HEAD) for its message, its paths and its added lines. The range layer catches a name
+that was added and later removed, which is still in history. A merge is read as a combined
+diff, so a name typed in a conflict resolution is caught too.
+Failures report file and line (or commit) only, never the matched word or the path text;
+a path is reported as "path#N", the Nth path in that listing.
 """
 
 import hashlib
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -26,7 +29,8 @@ SEGMENT_RE = re.compile(r"[A-Za-z0-9]+")
 COMPOUND_RE = re.compile(r"[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)+")
 CAMEL_RE = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+")
 HASH_RE = re.compile(r"[0-9a-f]{64}")
-HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)")
+# One "@" more than the number of parents: "@@" for a plain diff, "@@@" for a two-parent merge.
+HUNK_RE = re.compile(r"^(@{2,}) (?:-\d+(?:,\d+)? )+\+(\d+)")
 
 
 def _sha(word):
@@ -64,14 +68,18 @@ def _load_hashes(path):
     return hashes
 
 
-def _tracked_text_files(root=ROOT):
+def _tracked_paths(root=ROOT):
     out = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z"],
         capture_output=True,
         check=True,
     ).stdout.decode("utf-8")
-    for name in out.split("\0"):
-        if not name or name == "uv.lock":
+    return [name for name in out.split("\0") if name]
+
+
+def _tracked_text_files(root=ROOT):
+    for name in _tracked_paths(root):
+        if name == "uv.lock":
             continue
         data = (root / name).read_bytes()
         if b"\0" in data:
@@ -84,18 +92,31 @@ def _tracked_text_files(root=ROOT):
 
 
 def _scan(files, hashes):
-    """Return (file, line number) for every line that hits a hash."""
+    """Return (file, line number) for every line that hits a hash.
+
+    Lines end at "\\n" only, as in git, so the number matches `grep -n`. Other separators such
+    as \\x0c or U+2028 stay inside the line; a name after one of them is still found as its own word.
+    """
     hits = []
     for name, text in files:
-        for lineno, line in enumerate(text.splitlines(), 1):
+        for lineno, line in enumerate(text.split("\n"), 1):
             if _hits(line, hashes):
                 hits.append((name, lineno))
     return hits
 
 
+def _path_hits(paths, hashes):
+    """Return ("path#N", None) for each path that hits a hash; N counts from 1."""
+    return [
+        (f"path#{index}", None)
+        for index, path in enumerate(paths, 1)
+        if _hits(path, hashes)
+    ]
+
+
 def _git(root, *args):
     result = subprocess.run(
-        ["git", "-C", str(root), *args],
+        ["git", "-C", str(root), "-c", "core.quotepath=off", *args],
         capture_output=True,
         check=True,
     )
@@ -129,36 +150,57 @@ def _range_base(root=ROOT):
 
 
 def _added_lines(diff):
-    """(file, line number, text) for each added line in `git diff-tree -p -U0` output."""
-    name, lineno, in_hunk = None, 0, False
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            name, in_hunk = None, False
+    """(file, line number, text) for each line the diff adds to the result.
+
+    Input is `diff-tree -p -U0`, or a combined diff for a merge. A row has one column per parent:
+    "+" means new against that parent, "-" means removed from it. A row counts only when it is new
+    against every parent (all "+"), so a line that merely comes from one parent is not reported.
+    Lines are split on "\\n" only; \\r, \\x0c and U+2028 stay inside the line.
+    """
+    name, lineno, in_hunk, parents = None, 0, False, 1
+    for line in diff.split("\n"):
+        if line.startswith(("diff --git ", "diff --cc ")):
+            name, in_hunk, parents = None, False, 1
         elif line.startswith("@@"):
             match = HUNK_RE.match(line)
             in_hunk = True
-            lineno = int(match.group(1)) if match else 0
+            parents = len(match.group(1)) - 1 if match else 1
+            lineno = int(match.group(2)) if match else 0
         elif not in_hunk:
             if line.startswith("+++ b/"):
-                name = line[6:]
-        elif line.startswith("+"):
-            yield name, lineno, line[1:]
+                name = line[6:].rstrip("\t")
+        elif line and not line.startswith("\\"):
+            marker = line[:parents]
+            if "-" in marker:
+                continue
+            if marker == "+" * parents:
+                yield name, lineno, line[parents:]
             lineno += 1
+
+
+def _commit_paths(root, sha):
+    """Paths the commit touches (against every parent, for a merge), NUL-separated."""
+    out = _git(root, "diff-tree", "--cc", "-r", "--root", "--no-commit-id", "--name-only", "-z", sha)
+    return [name for name in out.split("\0") if name]
 
 
 def _range_hits(root, base, hashes):
     """(short commit, file, line) for each hit in base..HEAD.
 
-    Reads each commit's message and the lines it adds. Removed lines and older history are not read.
+    Reads each commit's message, the paths it touches, and the lines it adds. A merge is read as a
+    combined diff. Removed lines and older history are not read.
     """
     hits = []
     for sha in _git(root, "rev-list", "--reverse", f"{base}..HEAD").split():
         short = sha[:7]
-        for line in _git(root, "log", "-1", "--format=%B", sha).splitlines():
+        for line in _git(root, "log", "-1", "--format=%B", sha).split("\n"):
             if _hits(line, hashes):
                 hits.append((short, "message", None))
+        for index, path in enumerate(_commit_paths(root, sha), 1):
+            if _hits(path, hashes):
+                hits.append((short, f"path#{index}", None))
         diff = _git(
-            root, "diff-tree", "-p", "-r", "--root", "-U0", "--no-color", "--no-ext-diff", sha
+            root, "diff-tree", "--cc", "-p", "-r", "--root", "-U0", "--no-color", "--no-ext-diff", sha
         )
         for name, lineno, text in _added_lines(diff):
             if _hits(text, hashes):
@@ -168,7 +210,18 @@ def _range_hits(root, base, hashes):
 
 def _check_range(root, base, hashes):
     hits = _range_hits(root, base, hashes)
-    assert hits == [], f"listed name found in PR range at (commit, file, line): {hits}"
+    assert hits == [], (
+        f"listed name found in PR range at (commit, file, line): {hits}; "
+        "path#N is the Nth path of that commit"
+    )
+
+
+def _run_range_check(root, base):
+    if base is None:
+        pytest.skip(
+            "range unavailable (shallow checkout); CI needs fetch-depth: 0, or set PUBLIC_NAMES_BASE"
+        )
+    _check_range(root, base, _load_hashes(HASH_FILE))
 
 
 def test_C_P15_hash_list_is_well_formed():
@@ -184,8 +237,8 @@ def test_C_P15_hash_list_is_well_formed():
 
 def test_C_P15_public_files_contain_no_listed_names():
     hashes = _load_hashes(HASH_FILE)
-    hits = _scan(_tracked_text_files(), hashes)
-    assert hits == [], f"listed name found at (file, line): {hits}"
+    hits = _scan(_tracked_text_files(), hashes) + _path_hits(_tracked_paths(), hashes)
+    assert hits == [], f"listed name found at (file, line): {hits}; path#N is the Nth tracked path"
 
 
 @pytest.mark.parametrize(
@@ -290,12 +343,7 @@ def test_C_P15_issue_111_hashes_present_and_guard_hits(monkeypatch):
 
 
 def test_C_P15_pr_range_has_no_listed_names():
-    base = _range_base()
-    if base is None:
-        pytest.skip(
-            "range unavailable (shallow checkout); CI needs fetch-depth: 0, or set PUBLIC_NAMES_BASE"
-        )
-    _check_range(ROOT, base, _load_hashes(HASH_FILE))
+    _run_range_check(ROOT, _range_base())
 
 
 # Synthetic git repos for the range scan. Commit identity is passed per call, no global config.
@@ -310,6 +358,13 @@ SYNTHETIC_HASHES = {_sha(name) for name in SYNTHETIC_NAMES}
 @pytest.fixture
 def no_env_base(monkeypatch):
     monkeypatch.delenv("PUBLIC_NAMES_BASE", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_git_env(monkeypatch):
+    """Drop GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE and the rest, so `git -C <repo>` reads only that repo."""
+    for name in [key for key in os.environ if key.startswith("GIT_")]:
+        monkeypatch.delenv(name, raising=False)
 
 
 def _repo(path):
@@ -414,3 +469,160 @@ def test_C_P15_range_base_is_none_when_unavailable(tmp_path, no_env_base):
     _commit(repo, {"a.txt": "one\n"}, "first")
     _commit(repo, {"b.txt": "two\n"}, "second")
     assert _range_base(repo) is None
+
+
+def test_C_P15_git_env_is_cleared_for_synthetic_repos():
+    assert not [key for key in os.environ if key.startswith("GIT_")]
+
+
+@pytest.mark.parametrize("separator", ["\r", "\x0c", "\u2028", " ", "\x85"])
+def test_C_P15_range_line_separators_do_not_hide_names(tmp_path, no_env_base, separator):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"a.txt": "clean\n"}, "base")
+    added = _commit(repo, {"notes.md": f"ok{separator}AcmePrivate\n"}, "separator before name")
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == [(added[:7], "notes.md", 1)]
+
+
+@pytest.mark.parametrize("separator", ["\x0c", " "])
+def test_C_P15_scan_line_numbers_follow_newlines_only(separator):
+    synthetic = {_sha(name) for name in SYNTHETIC_NAMES}
+    assert _scan([("doc.md", f"ok{separator}AcmePrivate\n")], synthetic) == [("doc.md", 1)]
+
+
+def test_C_P15_range_scans_name_typed_in_conflict_resolution(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"f.txt": "base\n"}, "base")
+    _git(repo, "checkout", "-q", "-b", "side")
+    _commit(repo, {"f.txt": "side\n"}, "side work")
+    _git(repo, "checkout", "-q", base)
+    _commit(repo, {"f.txt": "main\n"}, "main work")
+    conflict = subprocess.run(
+        ["git", "-C", str(repo), *GIT_ID, "merge", "-q", "--no-edit", "side"],
+        capture_output=True,
+    )
+    assert conflict.returncode != 0
+    merged = _commit(repo, {"f.txt": "resolved\nsee AcmePrivate\n"}, "merge with name in resolution")
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == [(merged[:7], "f.txt", 2)]
+    with pytest.raises(AssertionError) as exc:
+        _check_range(repo, base, SYNTHETIC_HASHES)
+    _assert_no_name_echoed(exc)
+
+
+def test_C_P15_clean_merge_is_not_flagged(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"a.txt": "clean\n"}, "base")
+    _git(repo, "checkout", "-q", "-b", "side")
+    _commit(repo, {"b.txt": "side\n"}, "side work")
+    _git(repo, "checkout", "-q", base)
+    _commit(repo, {"c.txt": "main\n"}, "main work")
+    _git(repo, *GIT_ID, "merge", "-q", "--no-ff", "-m", "clean merge", "side")
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == []
+
+
+def test_C_P15_merge_does_not_flag_lines_from_a_parent(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"f.txt": "AcmePrivate\n"}, "name already in base")
+    _git(repo, "checkout", "-q", "-b", "side")
+    _commit(repo, {"f.txt": "side\n"}, "side drops the line")
+    _git(repo, "checkout", "-q", base)
+    _commit(repo, {"f.txt": "AcmePrivate\nmain\n"}, "main keeps it")
+    conflict = subprocess.run(
+        ["git", "-C", str(repo), *GIT_ID, "merge", "-q", "--no-edit", "side"],
+        capture_output=True,
+    )
+    assert conflict.returncode != 0
+    _commit(repo, {"f.txt": "AcmePrivate\nmain\nside\n"}, "resolve without new names")
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == []
+
+
+def test_C_P15_range_catches_name_in_path_without_echo(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"a.txt": "clean\n"}, "base")
+    added = _commit(repo, {"AcmePrivate.txt": "clean\n"}, "clean file with listed name in path")
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == [(added[:7], "path#1", None)]
+    with pytest.raises(AssertionError) as exc:
+        _check_range(repo, base, SYNTHETIC_HASHES)
+    _assert_no_name_echoed(exc)
+
+
+def test_C_P15_tree_path_names_are_caught(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(repo, {"AcmePrivate.md": "clean\n", "ok.md": "clean\n"}, "tracked paths")
+    assert _path_hits(_tracked_paths(repo), SYNTHETIC_HASHES) == [("path#1", None)]
+    assert _scan(_tracked_text_files(repo), SYNTHETIC_HASHES) == []
+
+
+def test_C_P15_range_reports_path_with_space_as_is(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"a.txt": "clean\n"}, "base")
+    added = _commit(repo, {"my notes.md": "see AcmePrivate\n"}, "name in spaced path")
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == [(added[:7], "my notes.md", 1)]
+
+
+def test_C_P15_range_reports_non_ascii_path(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"a.txt": "clean\n"}, "base")
+    added = _commit(repo, {"é.md": "see AcmePrivate\n"}, "name in non-ascii path")
+    assert _range_hits(repo, base, SYNTHETIC_HASHES) == [(added[:7], "é.md", 1)]
+
+
+def test_C_P15_range_base_uses_fork_point_when_main_advanced(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    fork = _commit(repo, {"a.txt": "one\n"}, "fork point")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _commit(repo, {"f.txt": "feature\n"}, "feature work")
+    _git(repo, "checkout", "-q", fork)
+    main_tip = _commit(repo, {"m.txt": "main\n"}, "main advances")
+    _git(repo, "update-ref", "refs/remotes/origin/main", main_tip)
+    _git(repo, "checkout", "-q", "feature")
+    assert _range_base(repo) == fork
+    assert _range_base(repo) != main_tip
+
+
+def test_C_P15_range_check_skips_when_base_unavailable(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    _commit(repo, {"a.txt": "clean\n"}, "only commit")
+    with pytest.raises(pytest.skip.Exception):
+        _run_range_check(repo, None)
+    monkeypatch.setattr(sys.modules[__name__], "_range_base", lambda root=ROOT: None)
+    with pytest.raises(pytest.skip.Exception):
+        test_C_P15_pr_range_has_no_listed_names()
+
+
+def test_C_P15_range_catches_name_in_merge_path(tmp_path, no_env_base):
+    repo = _repo(tmp_path)
+    base = _commit(repo, {"a.txt": "clean\n"}, "base")
+    _git(repo, "checkout", "-q", "-b", "side")
+    _commit(repo, {"AcmePrivate.md": "side\n"}, "side adds file")
+    _git(repo, "checkout", "-q", base)
+    _commit(repo, {"AcmePrivate.md": "main\n"}, "main adds same file")
+    conflict = subprocess.run(
+        ["git", "-C", str(repo), *GIT_ID, "merge", "-q", "--no-edit", "side"],
+        capture_output=True,
+    )
+    assert conflict.returncode != 0
+    merged = _commit(repo, {"AcmePrivate.md": "resolved\n"}, "merge with name only in path")
+    hits = _range_hits(repo, base, SYNTHETIC_HASHES)
+    assert (merged[:7], "path#1", None) in hits
+    with pytest.raises(AssertionError) as exc:
+        _check_range(repo, base, SYNTHETIC_HASHES)
+    _assert_no_name_echoed(exc)
+
+
+def test_C_P15_added_lines_reads_combined_diff_rows():
+    diff = "\n".join(
+        [
+            "diff --cc f.txt",
+            "index ba2906d,2299c37..0ca6d99",
+            "--- a/f.txt",
+            "+++ b/f.txt",
+            "@@@ -1,1 -1,1 +1,3 @@@",
+            "- main",
+            " -side",
+            "++resolved",
+            " +kept",
+            "++see AcmePrivate",
+            "",
+        ]
+    )
+    assert list(_added_lines(diff)) == [("f.txt", 1, "resolved"), ("f.txt", 3, "see AcmePrivate")]
