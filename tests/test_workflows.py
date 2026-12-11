@@ -4,6 +4,7 @@ YAML is parsed with PyYAML, so structure is checked on the parsed document, not 
 PyYAML reads the bare key `on` as the boolean True (YAML 1.1), so the trigger block is looked up as True.
 """
 
+import json
 import re
 from pathlib import Path
 
@@ -346,3 +347,41 @@ def test_runs_on_input_is_only_used_in_runs_on_fields(wf):
     assert hits
     for where, s in hits:
         assert len(where) == 3 and where[0] == "jobs" and where[2] == "runs-on", (where, s)
+
+
+# --- #138 author gate: the MCQ template and the periodic.md example must agree --------
+
+TEMPLATE = WORKFLOWS / "quality-report.yml"
+PERIODIC = ROOT / "docs" / "periodic.md"
+GATE_ROLES = ["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"]
+GATE_TEXT = "contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\",\"CONTRIBUTOR\"]'), github.event.issue.author_association)"
+AUTHOR_GATE_RE = re.compile(r"contains\(fromJSON\('(\[[^']*\])'\), ([A-Za-z0-9_.]+)\)")
+
+
+def author_gate(expr):
+    """(roles, association expression) of the author gate in one `if:` string; None when there is no gate."""
+    match = AUTHOR_GATE_RE.search(expr)
+    if match is None:
+        return None
+    return json.loads(match.group(1)), match.group(2)
+
+
+def periodic_example():
+    """The synthetic caller workflow in docs/periodic.md (the first yaml block after its heading)."""
+    section = PERIODIC.read_text(encoding="utf-8").split("### 呼叫端範例（合成）", 1)[1]
+    return yaml.safe_load(re.search(r"```yaml\n(.*?)```", section, re.S).group(1))
+
+
+def test_i138_template_task_if_gates_issue_authors_with_four_roles():
+    expr = load(TEMPLATE)["jobs"]["task"]["if"]
+    assert "github.event_name == 'issues' && " in expr
+    assert author_gate(expr) == (GATE_ROLES, "github.event.issue.author_association")
+
+
+def test_i138_periodic_example_task_if_has_the_same_gate_as_the_template():
+    example = periodic_example()["jobs"]["task"]["if"]
+    template = load(TEMPLATE)["jobs"]["task"]["if"]
+    assert "github.event_name == 'issues' && " in example
+    assert GATE_TEXT in example and GATE_TEXT in template
+    assert author_gate(example) is not None
+    assert author_gate(example) == author_gate(template)

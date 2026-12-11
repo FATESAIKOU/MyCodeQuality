@@ -234,8 +234,11 @@ jobs:
       src: src
       tests: tests
   task:
-    # public repos: also require github.event.issue.author_association in OWNER/MEMBER/COLLABORATOR
-    if: github.event_name == 'issues' || github.event.schedule == '41 2 * * *' || (github.event_name == 'workflow_dispatch' && inputs.tickets != '')
+    # an issue event counts when the issue author is the owner, a member, a collaborator or a contributor (app-bot issues are CONTRIBUTOR; see 作者閘門與私有 repo)
+    if: >-
+      (github.event_name == 'issues' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.issue.author_association))
+      || github.event.schedule == '41 2 * * *'
+      || (github.event_name == 'workflow_dispatch' && inputs.tickets != '')
     permissions:
       contents: read
       issues: read
@@ -251,6 +254,20 @@ jobs:
 - `if:` 裡的 cron 字串要和 `on.schedule` 的 cron **逐字相同**，否則排程觸發時 job 會被跳過。
 - 一個 repo 有多個套件時，`code` job 用 matrix，每個套件給不同的 `target`。
 - 私有 repo 呼叫公開的可重用 workflow：呼叫端 repo 的 Actions 設定要允許使用可重用 workflow。`GITHUB_TOKEN` 只能讀呼叫端自己的 repo，所以跨 repo 的單不會被算到（見下面「使用方要知道的限制」）。
+
+### 作者閘門與私有 repo
+
+範例的 task job 只在 `issues` 事件的作者是 `OWNER`、`MEMBER`、`COLLABORATOR` 或 `CONTRIBUTOR` 時才執行。閘門的保護對象是公開 repo：防止外部帳號的 issue 觸發執行。這個閘門與 MCQ 範本 `quality-report.yml` 的 task job `if:` 逐字相同。
+
+- **`CONTRIBUTOR` 為什麼在清單內**：bot 帳號（例如 app-bot）開的 issue，在**公開 repo** 裡的 `author_association` 是 `CONTRIBUTOR`。拿掉它，公開 repo 裡 bot 開的單關閉後就不會被收。
+- **私有 repo 會被閘門擋下**：同一個 bot 帳號在**私有 repo** 裡的 `author_association` 是 `NONE`，不在清單內，所以 `issues` 事件會被閘門擋下。
+
+這時單不會遺失：每日的 `schedule`（`41 2 * * *`）會補收，延遲至多一天；只要 7 天內有補收，就不會缺單。
+
+要用哪一個做法，由各 repo 團隊決定；本文件不替它們選：
+
+- **(a) 接受每日補收（預設）**：保留範例的閘門。私有 repo 裡 bot 開的單延遲至多一天。
+- **(b) 私有 repo 放寬閘門**：拿掉 `author_association` 的判斷，或改用 `github.event.issue.user.type == 'Bot'` 只放行 bot 開的單。風險：私有 repo 的開單者通常只有成員；放寬後 `issues` 事件就不再過濾作者，採用前要確認這個前提在該 repo 成立。
 
 ### inputs
 
