@@ -298,9 +298,9 @@
 - **範圍**：該票所有 PR（`prs[]` 的來源）中，`event == "pull_request"` 的 run，**所有 attempt**、**所有 workflow**、**所有 job**。`config` 的 `ci_workflows` 只屬於 `ci_first_green`，不是成本口徑。open／closed／merged PR 都算；只算快照內的 PR（`--search-repo` 範圍外的 PR 不在快照，不會被算到）。
 - **去重身份**：`(repo.lower(), run_id, run_attempt)`。同一張票裡同一個身份只算一次，跨 PR 共用；同一 `run_id` 在不同 repo 是不同 run，各自算。副本內容（四鍵 job 清單多重集合、`status`、`event`）必須一致；任一副本缺 `jobs`、或副本之間不一致（例如 `status`／`event` 不同、一份空一份有 job）→ 無法判斷，三欄皆 `null` 並記三筆 `ci_jobs_missing`，不挑其中一筆。
 - **公式**：`ci_runner_seconds` 是每個可算 job 的 `completed_at − started_at` 整數秒加總；`ci_billable_minutes` 是**每個 job 先進位到分鐘再加總**（`(秒數 + 59) // 60`，不是把總秒數進位；兩個 30 秒 job 是 2 分鐘）。小數秒先**截到整秒**（丟掉小數、不四捨五入）再比較與相減。零秒（同一秒）可算，是 0。
-- **可算的 job**：`conclusion != "skipped"`、`status == "completed"`、兩個時間都不是 `null`、且截成整秒後結束不早於開始。`cancelled`／`neutral` 等只要時間完整就照算。**`skipped` 一律以 0 計**（即使 API 給了時間；這是 MCC 的假設，不是 GitHub 帳單），且不算 incomplete。
+- **可算的 job**：`conclusion != "skipped"`、`status == "completed"`、兩個時間都不是 `null`、且截成整秒後結束不早於開始。`cancelled`／`neutral` 等只要時間完整就照算。**`skipped` 一律以 0 計**（即使 API 給了時間；這是 下游成本系統 的假設，不是 GitHub 帳單），且不算 incomplete。
 - **不可算的 job**（`queued`／未完成／缺時間／時間反轉）：不進秒數與分鐘，`ci_jobs_incomplete` 各加 1；**不會讓整欄變 `null`**，可算的部分照算。這是下界加計數。
-- **run 層的 1（對 MCC「欄名＝job 數」的延伸）**：每個去重後的 run 再依下列規則最多貢獻一筆（取最大值，不重複相加）：
+- **run 層的 1（對 下游成本系統「欄名＝job 數」的延伸）**：每個去重後的 run 再依下列規則最多貢獻一筆（取最大值，不重複相加）：
   - `event` 未知（缺、`null`、空字串或非字串）→ 整個 run 的 job 不計，`ci_jobs_incomplete` 加 1（優先於其他加計）。已知非 PR（例如 `push`）→ 整個 run 排除，不加 1。
   - `event == "pull_request"` 且 `status != "completed"` → 至少 1（API 之後可能長出新 job）。
   - `event == "pull_request"` 且有 `jobs_total_count` 且大於 `len(jobs)` → 至少 1，取 `max(1, jobs_total_count - len(jobs))`（回應自相矛盾或分頁沒收齊）。兩者同時成立取最大值，不是相加。

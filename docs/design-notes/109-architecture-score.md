@@ -1,8 +1,8 @@
 # #109 架構分數：內聚（聚合）＋耦合合成分數與改善流程設計（第六版）
 
-- 狀態：第六版，已依本人 2026-12-08 22:05 JST 核准指示修訂（定位為背景指標、週算分涵蓋所有可算 repo、不自動開單）；待確認。
+- 狀態：第六版，已依維護者 2026-12-08 22:05 JST 核准指示修訂（定位為背景指標、週算分涵蓋所有可算 repo、不自動開單）；待確認。
 - 範圍：純設計文件，**不含**實作程式碼、**不含**真實 repo 實算數據。
-- 依據：`FATESAIKOU/MyCodeQuality#109`、`/home/worker/work/MyCodeQuality-team/ARCH-HANDOFF.md`、現行程式基線 `88a3752`（`qmetrics 0.9.0`、`REPO_SCHEMA_VERSION = 1`）、`rev110-report.md`～`rev110d-report.md`、本人 12-08 22:05 JST 指示。
+- 依據：`FATESAIKOU/MyCodeQuality#109`、內部交接檔（未公開）、現行程式基線 `88a3752`（`qmetrics 0.9.0`、`REPO_SCHEMA_VERSION = 1`）、`rev110-report.md`～`rev110d-report.md`、維護者 12-08 22:05 JST 指示。
 - 核心原則：**100% 確定性靜態分析（stdlib `ast` only，無 LLM／無 AI）**、**Pin 版本可重現**、**向後相容（additive schema）**。
 
 ---

@@ -1,17 +1,17 @@
 # #11 任務品質（ticket 單位）：介面設計
 
-作者：anthropic/claude-opus-5-5（專案架構師，作者模式）。狀態：待非作者審查；本人看過介面、同意後才實作。
+作者：專案架構師（作者模式）。狀態：待非作者審查；維護者看過介面、同意後才實作。
 範例全是合成資料（`acme/widgets` 等名稱、SHA、時刻都是假的）。§3.1（快照）＋§3.3（input）＋內建 config（§3.5）是一組端到端範例，照 §4 手算就得到 §3.6 的輸出；§3.4 自成一例。
 
-## 0. 先看這裡（給本人）
+## 0. 先看這裡（給維護者）
 
-範圍照本人 11-24 的更正（#11 最新留言）：兩個命令各管一件事。
+範圍照維護者 11-24 的更正（#11 最新留言）：兩個命令各管一件事。
 
 - **程式碼品質＝整個 repo 的全體分數**：`qmetrics repo`。量某個 commit 上 `src` 全部的程式碼，不分 ticket，也不做 ticket 彙總。以 qmetrics 現有的定義為底（函式長度、巢狀深度、重複、AST 相同、測試數）。
 - **任務品質＝一張 ticket 的邏輯模板**：`taskquality`。`fetch` 從 GitHub 取資料存成快照，`score` 只吃快照，算執行過程指標，再帶上導入方填的輸入（token、模型、內部記錄）。比對的慣例都寫在 config 裡，換團隊只改 config。
 - 輸出全是**分項**，不加權；任務品質另給一個是非判定 `clean`。**加權的合成分先不做**，見 §8 Q1。
 - 缺值一律 `null`，不補 0；`taskquality` 的 `missing` 列出原因，`qmetrics repo` 的解析失敗列在 `parse_failures`。
-- 本人要決定的事集中在 §8。其中 Q2 會影響數字的意義：團隊目前多半只把**最後一輪**「可以 merge」貼在 PR 上，「要修」那幾輪留在報告檔。這樣從 PR 留言算出的「審查一次通過率」會偏高。
+- 維護者要決定的事集中在 §8。其中 Q2 會影響數字的意義：團隊目前多半只把**最後一輪**「可以 merge」貼在 PR 上，「要修」那幾輪留在報告檔。這樣從 PR 留言算出的「審查一次通過率」會偏高。
 
 ## 1. 目標與不做什麼
 
@@ -541,7 +541,7 @@ taskquality.cli ──> taskquality.fetch ──> gh（subprocess，runner 可�
 - **C-C2** `qmetrics repo` 回非 0 時 job 失敗（工具錯誤），數值本身從不讓 job 失敗。
 - 改 `.github/workflows/` 的部分照團隊規則由 PMO 推。
 
-## 8. 待本人決定（附選項與建議）
+## 8. 待維護者決定（附選項與建議）
 
 - **Q1 分數怎麼合成**：任務品質 A 分項＋`clean`（推薦）／B 加權合成分／C 只有 `clean`，見 §4.10。程式碼品質同理：A `counts`＋`ratios`＋`findings`，不給單一分數（推薦）／B 加權成一個 0～1000 的整數。
 - **Q2 審查結論要不要每輪都貼在 PR 上**：抽查 MyCodeQuality 已 merge 的 PR，PR 留言只有最後一輪「可以 merge」；「要修」那一輪只在報告檔。這樣算出的 `review_first_pass` 會偏高，`fix_rounds` 偏低。
@@ -556,7 +556,7 @@ taskquality.cli ──> taskquality.fetch ──> gh（subprocess，runner 可�
 ## 9. 被捨棄的方案
 
 - **計算時直接呼叫 GitHub API**：無法離線重算、測試要連網、同輸入不保證同輸出。捨棄，改成快照。
-- **ticket 下全部 PR 的程式碼品質彙總（`qmetrics ticket`）**：本人 11-24 更正範圍後取消；程式碼品質改量 repo 全體。
+- **ticket 下全部 PR 的程式碼品質彙總（`qmetrics ticket`）**：維護者 11-24 更正範圍後取消；程式碼品質改量 repo 全體。
 - **`qmetrics repo` 用 `diff` 從空樹量到 rev**：`diff` 的事件是「跨過門檻」與「新增」，語意是變化量，不是狀態；用空樹當 base 會把所有既有程式都當成新增。捨棄，另寫 `repo.py`，只共用 `metrics` 的基本函式。
 - **`repo` 量工作目錄而不是 commit**：同一個 commit 可能因未 commit 的檔而不同，不確定。捨棄。
 - **比率輸出浮點數**：不同語言、不同版本的序列化可能不同。捨棄，改用 num/den 整數。
@@ -565,7 +565,7 @@ taskquality.cli ──> taskquality.fetch ──> gh（subprocess，runner 可�
 
 ## 10. 風險與未決
 
-- 結論不貼在 PR 上的偏差（Q2）：本人決定。
-- 返工推斷是啟發式（Q3）：本人決定；用 input 覆寫可補救。
+- 結論不貼在 PR 上的偏差（Q2）：維護者決定。
+- 返工推斷是啟發式（Q3）：維護者決定；用 input 覆寫可補救。
 - `fetch` 找 CI run 依賴分支名＋PR 號，fork PR 的 `pull_requests` 是空的，靠 commit SHA 補；實作時用合成資料測這一條（C-F1 擴充），真機行為未驗。
 - GitHub API 欄位名與分頁行為以實作時的文件為準；本設計只定快照格式，取得細節可換。

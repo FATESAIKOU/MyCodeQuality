@@ -1,9 +1,9 @@
 # #101 每票 CI runner 時間：架構設計（第三版）
 
-- 狀態：第三版，已依非作者複審（`REVIEW-i101-design-r2.md`，高 4／中 3／低 1）與 PM 2026-12-02 第三輪裁定修訂；待 PM 複審。本單由架構師寫設計，PM 是非作者審查者。
+- 狀態：第三版，已依非作者複審（高 4／中 3／低 1）與 PM 第三輪裁定修訂；待 PM 複審。本單由架構師寫設計，PM 是非作者審查者。
 - 範圍：快照新增 job 時間、`taskquality` 三個新指標、`mcq-report table` 的 rows／summary／Markdown、`compare` 的新計數欄、文件與範例、API 成本。**不含**實作、不含真機、不含真實 GitHub API 呼叫。
 - 資料：全部合成（`acme/widgets`）；沒有真實 repo 名稱、單號或憑證。
-- 依據：工單全文、`docs/design-notes/93-review-grammar.md` 的版號與 compare 慣例、`docs/design-notes/11-task-quality.md` 的快照／整數秒慣例、MCC PM 2026-12-02 回覆（欄名／單位／缺值已定）、非作者審查報告 `REVIEW-i101-design.md` 與 `REVIEW-i101-design-r2.md`、PM 2026-12-02 第二與第三輪裁定（§13 逐條對應）。
+- 依據：工單全文、`docs/design-notes/93-review-grammar.md` 的版號與 compare 慣例、`docs/design-notes/11-task-quality.md` 的快照／整數秒慣例、下游成本系統 PM 2026-12-02 回覆（欄名／單位／缺值已定）、非作者審查報告（兩輪）、PM 第二與第三輪裁定（§13 逐條對應）。
 - 行號以 `bafac26`（本設計第一版 commit，程式碼與 `5c5fb1a` 相同）為準。
 - 第一版 → 第二版的差異集中在：未完成 run 的計數、單次 fetch 的去重、跨次重抓的實際行為、compare 的覆蓋率抑制、未知 event 的 fail-closed、重複 run 衝突、成本邊界、舊輸出證明、分頁診斷與 PR 順序。逐條見 §13.1。
 - 第二版 → 第三版的差異集中在：`completed` 空 jobs 的假設與 `total_count` 交叉檢查、缺 `jobs` 與未知 event 的優先順序、compare 的必要證據、額度的條件式上界與 jobs 呼叫量可觀測量、去重身份統一含 repo、compare 舊輸出的依名稱比對、遍歷已展開的 `ci_runs`、小數秒截整秒。逐條見 §13.2。
@@ -13,7 +13,7 @@
 | 題目 | 結論 |
 |---|---|
 | 1. 快照 | `ci_runs[]` 每筆加選填 `jobs[]`，逐 job 存 `status`、`conclusion`、`started_at`、`completed_at`；另有選填的 run 層 `jobs_total_count`（jobs 巡覽各頁 `total_count` 的最大值）。不存 job 名稱／runner／log。新 `fetch` 一律寫 `jobs`（可為 `[]`），有 `total_count` 時寫 `jobs_total_count`；舊快照沒有這兩個鍵。快照 `schema_version` **維持 1**。 |
-| 2. 指標 | 每票 `ci_runner_seconds`（整數秒）、`ci_billable_minutes`（每個 job 進位到分鐘再加總）、`ci_jobs_incomplete`（整數，0＝完整）。範圍是該票**所有 PR 的 `event="pull_request"`、所有 attempt、所有 workflow、所有 job**；`ci_workflows` 只屬於 `ci_first_green`，不套用在新指標。job 未完成／缺時間：可算的照算，另計 `ci_jobs_incomplete`，**不整欄 null**。`ci_jobs_incomplete` 另外把「未完成的 run」各計 1；`total_count > len(jobs)` 時改計差額（至少 1，與 run 層 1 取大、不重複）；`completed`＋`jobs: []` 維持 0／0／0，但這是明寫的**假設**（§3.3）。這是對 MCC「欄名＝job 數」的小延伸，PM 會告知 MCC。只有「舊快照／混合／同 run 衝突（缺 `jobs` 鍵最優先）」才三欄 null＋`ci_jobs_missing`；有 jobs 資料時才看 event，event 未知→該 run 計 1、jobs 不加總。 |
+| 2. 指標 | 每票 `ci_runner_seconds`（整數秒）、`ci_billable_minutes`（每個 job 進位到分鐘再加總）、`ci_jobs_incomplete`（整數，0＝完整）。範圍是該票**所有 PR 的 `event="pull_request"`、所有 attempt、所有 workflow、所有 job**；`ci_workflows` 只屬於 `ci_first_green`，不套用在新指標。job 未完成／缺時間：可算的照算，另計 `ci_jobs_incomplete`，**不整欄 null**。`ci_jobs_incomplete` 另外把「未完成的 run」各計 1；`total_count > len(jobs)` 時改計差額（至少 1，與 run 層 1 取大、不重複）；`completed`＋`jobs: []` 維持 0／0／0，但這是明寫的**假設**（§3.3）。這是對 下游成本系統「欄名＝job 數」的小延伸，PM 會告知 下游成本系統。只有「舊快照／混合／同 run 衝突（缺 `jobs` 鍵最優先）」才三欄 null＋`ci_jobs_missing`；有 jobs 資料時才看 event，event 未知→該 run 計 1、jobs 不加總。 |
 | 3. 報告／週表 | 報告 `schema_version` **維持 2**；週表 **維持 2**；compare 輸出 **維持 1**。全部是加鍵，既有鍵的值不變；舊報告缺新鍵→週表欄位 `null`（不是 0）。週表 `rows[]` 加三鍵、`summary` 加三鍵與 `_null_rows`；Markdown 在最後加兩欄（`CI 秒`、`CI 計費分`）。compare **納入**三個新計數欄；缺證據的一邊 before／after 為 `null`，delta `null` 並帶該邊的 `delta_reason` `before_evidence_missing`／`after_evidence_missing`，不升級、不拒絕；兩邊必要證據齊全後，覆蓋不全時 delta 為 `null` 並附既有 `delta_reason`（§4.4）。 |
 | 4. API | 每個 `(repo, run_id, run_attempt)` 在**單次 fetch 內恰好一次** jobs 邏輯呼叫（跨 PR 共用表去重；分頁與重試另計）。呼叫量是**條件式上界**：單票 jobs 頁面請求（含重試）≤ 4 × ΣP_i（P_i＝該 attempt 的頁數）；`12T` 只在「每個 run ≤256 jobs」的規劃假設下成立，不是無條件上界。呼叫量隨 T、P 線性；排程量與其他端點（含 collect pacing／min-remaining）的合計由營運面把關，本單不保證。`score`／`collect`／`table`／`compare` 對 jobs **0 次呼叫**。跨次 fetch：final 的票由 `select` 跳過（不再 fetch）；prov／無 artifact 會重抓，jobs 會再打一次；跨次重用已完成 attempt 的 jobs 列後續單 P-1。fetch 成功結束時 stderr 記一行 jobs 邏輯呼叫數（C-28）。 |
 | 5. PR 切分 | **兩個 PR，順序固定：先 PR-1，後 PR-2**。PR-1 快照＋指標＋`docs/taskquality.md`＋測試；PR-2 週表／compare＋文件＋範例＋測試。PR-2 依賴 PR-1（範例要用新 score 產生）。兩個 PR 都不升 `tool_version`；release 版號 **0.9.0**（P-2 已定）。 |
@@ -186,7 +186,7 @@ run_incomplete      = event 未知 → 1（jobs 不計）
                             ? max(1, jobs_total_count - len(jobs)) : 0)
 ```
 
-`ci_billable_minutes` 是「每個 job 先進位到分鐘再加總」，**不是**把總秒數進位；例：兩個 30 秒的 job → 2 分鐘（不是 1 分鐘）。它也不乘 runner 倍率、不算 queue 時間、不含 storage／artifact 費用；名稱沿用 MCC 的欄名。這是**估計，不是 GitHub 帳單**：`skipped` 即使 API 給了時間也以 0 計（MCC 假設，PM 會與 MCC 核實）、queue 時間不計、runner 倍率不乘。
+`ci_billable_minutes` 是「每個 job 先進位到分鐘再加總」，**不是**把總秒數進位；例：兩個 30 秒的 job → 2 分鐘（不是 1 分鐘）。它也不乘 runner 倍率、不算 queue 時間、不含 storage／artifact 費用；名稱沿用 下游成本系統 的欄名。這是**估計，不是 GitHub 帳單**：`skipped` 即使 API 給了時間也以 0 計（下游成本系統 假設，PM 會與 下游成本系統 核實）、queue 時間不計、runner 倍率不乘。
 
 ### 3.3 缺值、未完成與舊快照
 
@@ -217,7 +217,7 @@ run_incomplete      = event 未知 → 1（jobs 不計）
 
 已有 job 的未完成 run：可算的 job 照算、不可算的 job 照 §3.2 計，run 本身再依上表加計。例：`in_progress` run 有 1 個 30 秒 job 與 1 個 `queued` job → 秒 30、分鐘 1、`ci_jobs_incomplete=2`（1 個 job＋1 個 run）。`queued` run 已有 1 個 20 秒 completed job → 秒 20、分鐘 1、`ci_jobs_incomplete=1`（job 可算，run 未完成加 1）。
 
-**這是對 MCC「欄名＝job 數」的小延伸**：`ci_jobs_incomplete` 平常數的是不可算的 job，現在未完成／event 未知的 run 本身也佔 1。理由是「尚未出現的 job」也讓總成本不完整；PM 會告知 MCC。文件（`docs/taskquality.md`、`docs/weekly-table.md`）要用一句話寫明這個口徑。
+**這是對 下游成本系統「欄名＝job 數」的小延伸**：`ci_jobs_incomplete` 平常數的是不可算的 job，現在未完成／event 未知的 run 本身也佔 1。理由是「尚未出現的 job」也讓總成本不完整；PM 會告知 下游成本系統。文件（`docs/taskquality.md`、`docs/weekly-table.md`）要用一句話寫明這個口徑。
 
 `missing` 的原因代碼新增 **`ci_jobs_missing`**，只用在三欄 null 時（舊快照、混合、同 run 衝突）；`missing` 的欄位路徑分別是 `metrics.ci_runner_seconds`、`metrics.ci_billable_minutes`、`metrics.ci_jobs_incomplete`。未完成 job／run（有數字）**不進** `missing`；它不是缺值，是下界加計數。
 
@@ -357,8 +357,8 @@ summary 是各票欄位之和，**不跨票去重**：同一個 run 若被兩張
 | artifact／常數 | 現況 | 本單 | 理由 |
 |---|---|---|---|
 | `taskquality-snapshot` | 1 | **1** | 原始資料加選填 `jobs`／`jobs_total_count`；舊工具忽略未知鍵，新工具把缺鍵視為未知。升版只會讓舊工具拒絕新快照。 |
-| `taskquality-report`（`taskquality.SCHEMA_VERSION`） | 2 | **2** | `metrics` 加三鍵；既有指標值的計算路徑不改。舊報告缺新鍵→週表 null；沒有「同一份輸入算出不同舊值」的情形。升 3 會讓 `mcq-report table` 的閘門拒絕所有舊報告，也會讓 MCC 的 {1,2} 驗證多一個版本。 |
-| `mcq-weekly-table` | 2 | **2** | rows／summary 加三鍵；舊欄語義與順序不變；MCC 解析器對多出的鍵忽略、缺鍵不要求（PM 回覆）。升版會讓 MCC 的 {1,2} 驗證拒收整張表。 |
+| `taskquality-report`（`taskquality.SCHEMA_VERSION`） | 2 | **2** | `metrics` 加三鍵；既有指標值的計算路徑不改。舊報告缺新鍵→週表 null；沒有「同一份輸入算出不同舊值」的情形。升 3 會讓 `mcq-report table` 的閘門拒絕所有舊報告，也會讓 下游成本系統 的 {1,2} 驗證多一個版本。 |
+| `mcq-weekly-table` | 2 | **2** | rows／summary 加三鍵；舊欄語義與順序不變；下游成本系統 解析器對多出的鍵忽略、缺鍵不要求（PM 回覆）。升版會讓 下游成本系統 的 {1,2} 驗證拒收整張表。 |
 | `mcq-weekly-compare`（輸出） | 1 | **1** | 輸出 `metrics` 多三列，屬 additive；新增 `delta_reason` 也是加鍵。compare 的數字是差值，不是絕對指標；版號表示「輸出格式」，不是欄位數。 |
 | `taskquality-config` | 1／2 | **1／2** | 沒有新鍵；`ci_workflows` 的語義不變。 |
 | `taskquality-input` | 1 | **1** | 沒有新鍵。 |
@@ -480,7 +480,7 @@ issue 要求「舊欄值逐位元不變（既有範例與向量不退）」。�
    - **沒有**跨次「只重用已完成 attempt 的 jobs」：一個 prov 快照即使包含已完成的 attempt，下一次 fetch 仍會重打。這是 P-1，本單不做。
 4. **P-1 的介面（後續單，不在本單）**：workflow 下載前一版 artifact、把 snapshot 路徑傳給 `fetch`；新增 `taskquality fetch --reuse-snapshot PATH`：只重用 `(repo, run_id, run_attempt)` 已存在且 `status == "completed"` 的 `jobs`；未完成、缺鍵、ticket 不符者照抓（ticket 不符要忽略或報錯由該單定）。本單不改 CLI、不改 workflow；先上線量測再決定是否開單。
 
-**給 MCC 說明用的一句話**：「同一張票已有 final artifact 後，排程就不再 fetch（因此不再打 jobs）；只有 prov 或沒有 artifact 的票會重抓，重抓時 jobs 會再打一次；週報 `collect` 本身對 jobs 是 0 次呼叫。同一次 fetch 內每個 attempt 只打一次；跨次重用已完成 attempt 的 jobs 列後續單（P-1），本單不做。」
+**給 下游成本系統 說明用的一句話**：「同一張票已有 final artifact 後，排程就不再 fetch（因此不再打 jobs）；只有 prov 或沒有 artifact 的票會重抓，重抓時 jobs 會再打一次；週報 `collect` 本身對 jobs 是 0 次呼叫。同一次 fetch 內每個 attempt 只打一次；跨次重用已完成 attempt 的 jobs 列後續單（P-1），本單不做。」
 
 ### 5.6 失敗語義與診斷（中-8）
 
@@ -547,12 +547,12 @@ mcqweekly.collect ─→ taskquality.formats, taskquality.score（既有）
 2. **只存 run 層時間**（`run_started_at`／`updated_at`）：含 queue／workflow 整體，不是 job 加總；也不能給每 job 進位。否決。
 3. **不進快照，table 直接從 GitHub 抓**：table 是純函式、不連網；且會重複抓、破壞 `collect` 的離線模型。否決。
 4. **新頂層 `ci_jobs[]`**：要另外關聯 run／PR，還要處理 event；放在 `ci_runs[]` 內最自然。否決。
-5. **升 snapshot／report／table 版號**：additive 加鍵、舊值不變；升版會讓舊工具／MCC 的 {1,2} 驗證拒收，換不到東西。否決（§4.5）。
-6. **所有 job 只要有一個未完成就整欄 null**：MCC 明確要求可算的照算＋`ci_jobs_incomplete`；整欄 null 會讓大部分進行中的票失去成本資訊。否決（D-3）。
+5. **升 snapshot／report／table 版號**：additive 加鍵、舊值不變；升版會讓舊工具／下游成本系統 的 {1,2} 驗證拒收，換不到東西。否決（§4.5）。
+6. **所有 job 只要有一個未完成就整欄 null**：下游成本系統 明確要求可算的照算＋`ci_jobs_incomplete`；整欄 null 會讓大部分進行中的票失去成本資訊。否決（D-3）。
 7. **只算 `ci_workflows` 設定的 workflow**：成本是該票所有 PR run；`ci_workflows` 是 `ci_first_green` 的口徑。否決（D-4）。
 8. **在 fetch 內加第二套 pacing／sleep**：workflow 已 `max-parallel: 1`，單 process 循序；再加 sleep 只會拖慢，且與 collect 的 pacer 重複。否決（§5.4）。
 9. **跨次 fetch 快取（本單做）**：需要 workflow 下載舊 artifact 並改 CLI；介面與測試量另計。PM 裁定不做，列後續 P-1（已定；§5.5）。
-10. **Markdown 只放一欄**：MCC 要兩個欄位；只放一個會讓另一個只能看 JSON。P-3 已定兩欄。
+10. **Markdown 只放一欄**：下游成本系統 要兩個欄位；只放一個會讓另一個只能看 JSON。P-3 已定兩欄。
 11. **compare 不納入新欄**：compare 的職責是鏡射 summary；不納入會讓新欄無法看前後差。納入，但設為可選。否決不納入。
 12. **`ci_jobs_total`**：工單沒要求；`ci_jobs_incomplete` 已足以表達下界。先不加，避免欄位膨脹。
 13. **未知 event 當 PR（第一版做法）**：會把 push 成本錯歸、或把未知當已知。PM 裁定 fail-closed：只有 `event == "pull_request"` 才算，未知讓 run 計 1（D-16）。
@@ -568,10 +568,10 @@ mcqweekly.collect ─→ taskquality.formats, taskquality.score（既有）
 | R-1 | 快照變大 | artifact 上限 32 MiB；估計每 job 約 100 bytes，典型 +幾 KB～20 KB | 可接受；若遇到超大矩陣，先看 artifact 大小再談壓縮。 |
 | R-2 | API 量增加 | 典型 +33%～60%（估算，不是上界）；手動 256 票的單批 jobs 呼叫在 256 jobs／run 假設下 ≤3,072·T_max，這不是每小時上界；多 repo 同時段會相加 | 呼叫量隨 T、P 線性；排程與其他端點（含 collect pacing／min-remaining）的合計由營運面把關，本單不保證；上線後量 `rate_limit`；本單不加跨進程節流。PM 決定是否另開節流單。 |
 | R-3 | 舊 artifact 的 CI 欄 null | 歷史週表的 CI 總計只含新 artifact；summary 0 可能被誤讀 | `_null_rows`＋Markdown 註記；文件寫明；compare 抑制 delta。 |
-| R-4 | prov artifact 少算之後的 attempt；final 可能在 job 未完成時就成立 | 週報若只看到 prov（或 final 時仍有未完成 job），成本是下界 | `ci_jobs_incomplete` 顯示下界；`is_final` 的條件（`names.py:56-62`）本單不改；若 MCC 要 final 必須代表 job 完整，另開單改 `is_final`／artifact 命名（需 PM 與 MCC 決定）。 |
+| R-4 | prov artifact 少算之後的 attempt；final 可能在 job 未完成時就成立 | 週報若只看到 prov（或 final 時仍有未完成 job），成本是下界 | `ci_jobs_incomplete` 顯示下界；`is_final` 的條件（`names.py:56-62`）本單不改；若 下游成本系統 要 final 必須代表 job 完整，另開單改 `is_final`／artifact 命名（需 PM 與 下游成本系統 決定）。 |
 | R-5 | jobs 端點失敗／run 被刪 | 整張票 fetch 失敗，該票當次沒有新 artifact | fail closed（§5.6）；下次排程重試。可接受，因為錯的成本比缺的成本更糟。 |
 | R-6 | GITHUB_TOKEN 的 1,000/hr vs 工單的 5,000/hr | 估法不同，可能高估或低估 | 文件列兩種假設；上線後用 `gh api rate_limit` 量測（未驗）。 |
-| R-7 | skipped job 的 time 欄位實際形狀 | 若 skipped 也有時間，我們仍以 conclusion 判 0（MCC 假設，待核實） | 以 conclusion 為準；合成測試釘住；PM 會與 MCC 核實。 |
+| R-7 | skipped job 的 time 欄位實際形狀 | 若 skipped 也有時間，我們仍以 conclusion 判 0（下游成本系統 假設，待核實） | 以 conclusion 為準；合成測試釘住；PM 會與 下游成本系統 核實。 |
 | R-8 | 同一 run 出現在兩 PR | 不去重會雙倍成本 | 單次 fetch 以 `(repo, run_id, run_attempt)` 去重（D-14）；score 用同一身份去重；不同／有缺→null（D-17）。 |
 | R-9 | Markdown 變寬 | 13 欄，閱讀負擔 | 兩欄放最後；文件說明；P-3 已定保留兩欄。 |
 | R-10 | 同一 `run_id` 在不同 repo 出現 | 它們是不同 repo 的 run；若仍視為同一組會錯判衝突或少算 | 身份含 repo：不進同一組、各自算；內容相同也不去重、內容不同也不是衝突（§3.1；C-13／C-24）。 |
@@ -674,7 +674,7 @@ mcqweekly.collect ─→ taskquality.formats, taskquality.score（既有）
 - **C-6（基本加總）**：向量 A（120＋61＋30 秒、跨 2 PR／3 run）→ `ci_runner_seconds=211`、`ci_billable_minutes=5`、`ci_jobs_incomplete=0`；`clean` 與其他 metrics 不變。測試：`test_i101_cost_basic`。
 - **C-7（每 job 進位）**：向量 B（兩個 30 秒 job）→ 秒 60、分鐘 2（不是 1）。測試：`test_i101_billable_per_job_ceiling`。
 - **C-8（job 未完成、零秒、小數秒與取消／neutral）**：向量 C → 秒 60、分鐘 1、incomplete 4；四種不可算情形（queued、缺 started_at、缺 completed_at、時間反轉）各加 1；不是 null。零秒 job（`completed_at == started_at`）→ 0 秒、0 分鐘、incomplete 0。**小數秒**：`…:10.999Z` → `…:11.001Z` 得 1 秒、1 分鐘（先截成 10→11）；`…:10.900Z` → `…:10.100Z` 得 0 秒、0 分鐘（10→10，不是直接相減的 0.8 秒）；incomplete 0。`cancelled` 與 `neutral` 且時間完整 → 照算（例：45s＋75s → 120s、2 分鐘）。測試：`test_i101_incomplete_jobs_counted`、`test_i101_zero_and_cancelled_jobs_counted`、`test_i101_fractional_seconds_truncated`。
-- **C-9（skipped）**：向量 D → skipped 不計秒／分鐘／incomplete；10 秒 job 照算。**skipped 帶完整時間**（例：90 秒）仍為 0（MCC 假設；文件標明待 MCC 核實）；skipped 時間 null 也 0。測試：`test_i101_skipped_job_is_zero_not_incomplete`。
+- **C-9（skipped）**：向量 D → skipped 不計秒／分鐘／incomplete；10 秒 job 照算。**skipped 帶完整時間**（例：90 秒）仍為 0（下游成本系統 假設；文件標明待 下游成本系統 核實）；skipped 時間 null 也 0。測試：`test_i101_skipped_job_is_zero_not_incomplete`。
 - **C-10（無 CI）**：PR 的 `ci_runs: []`（或 ticket 沒有 PR）→ 0／0／0，`missing` 沒有 `ci_jobs_missing`。測試：`test_i101_no_ci_is_zero`。
 - **C-11（舊快照）**：有 `event:"pull_request"` 的 run、沒有 `jobs` → 三欄 `null`；`missing` 有三筆 `metrics.ci_*: ci_jobs_missing`。週表列的行為由 C-17（舊報告缺鍵→`null`）與 C-21（compare 覆蓋率）驗，不在 PR-1 重複。測試：`test_i101_old_snapshot_null_and_missing`。
 - **C-12（混合快照）**：一票的兩個 PR run，一個有 `jobs`、一個沒有 → 三欄 `null`（不是部分加總）。若缺 `jobs` 的是已知 `push` run、而唯一 PR run 有 jobs → 照算，不是混合（C-14 的對照）。測試：`test_i101_mixed_snapshot_is_unknown`。
@@ -720,7 +720,7 @@ mcqweekly.collect ─→ taskquality.formats, taskquality.score（既有）
 - **沒有跑測試或改碼**；本文件是設計，C 契約尚未被實作驗證。
 - **沒有實測 rate limit**：1,000/hr（GITHUB_TOKEN）與 5,000/hr（共用 token）哪個適用於 fetch，沒有在真環境量測；估算用兩種假設並列。
 - **沒有實測 GitHub matrix 的 256 jobs／run 上限**：這是文件數字，用來當分頁的規劃上界；若實際不同，§5.3 的公式仍成立，只是 `P_i` 的範例值要改。
-- **沒有讀 MCC 的解析器程式**：只依 PM 回覆「多鍵忽略、缺鍵不要求、{1,2} 驗證」；若實際解析器更嚴格，需要再對齊。
+- **沒有讀 下游成本系統 的解析器程式**：只依 PM 回覆「多鍵忽略、缺鍵不要求、{1,2} 驗證」；若實際解析器更嚴格，需要再對齊。
 - **沒有實測 artifact 大小**：job 物件的增量是估算，不是量測。
 - **沒有確認 `gh api --paginate` 對 jobs 端點是否逐頁輸出物件**：依 comments／reviews／runs 的既有行為與 GitHub REST 慣例；實作時以 fake runner 先釘住。
 - **沒有確認舊 `taskquality score` 對新快照的 `jobs` 是否完全忽略**：依 `validate_snapshot` 只檢查已知鍵的現況（`formats.py:191-215`）推論；C-1／C-16 會釘住新工具的方向，舊工具方向只能靠不動 schema 保證。
@@ -737,17 +737,17 @@ mcqweekly.collect ─→ taskquality.formats, taskquality.score（既有）
 
 - **D-1**：快照採 `ci_runs[].jobs[]` 逐 job 原始時間，不採 fetch 期彙總。理由見 §2.4。
 - **D-2**：job 只存 `status`、`conclusion`、`started_at`、`completed_at`；不存 id／name／runner／log。理由：隱私、大小、指標不需要。
-- **D-3**：舊快照／混合／同 run 衝突→三欄 `null`＋`ci_jobs_missing`；新快照的未完成 job／run→可算加總＋`ci_jobs_incomplete`，不整欄 null。理由：不編造、MCC 回覆。
+- **D-3**：舊快照／混合／同 run 衝突→三欄 `null`＋`ci_jobs_missing`；新快照的未完成 job／run→可算加總＋`ci_jobs_incomplete`，不整欄 null。理由：不編造、下游成本系統 回覆。
 - **D-4**：新指標算所有 PR event、所有 attempt、所有 workflow；`ci_workflows` 只留給 `ci_first_green`。理由：工單要「該單的 PR run 全部」。
-- **D-5**：`ci_runner_seconds`＝整數秒加總；`ci_billable_minutes`＝每 job 進位到分鐘再加總；skipped 0；同票同 `(repo.lower(), run_id, run_attempt)` 去重。理由：MCC 欄名／單位。
-- **D-6**：snapshot 1、report 2、table 2、compare 輸出 1 全部不升；additive 加鍵、舊值不變、MCC {1,2}。理由見 §4.5。
+- **D-5**：`ci_runner_seconds`＝整數秒加總；`ci_billable_minutes`＝每 job 進位到分鐘再加總；skipped 0；同票同 `(repo.lower(), run_id, run_attempt)` 去重。理由：下游成本系統 欄名／單位。
+- **D-6**：snapshot 1、report 2、table 2、compare 輸出 1 全部不升；additive 加鍵、舊值不變、下游成本系統 {1,2}。理由見 §4.5。
 - **D-7**：週表 rows／summary 加三鍵，Markdown 尾端加兩欄，`ci_jobs_incomplete` 以秒數欄後綴呈現，舊 11 欄不動。理由：additive、可讀。
 - **D-8**：compare 納入三個新計數欄，但它們是**可選**鍵；舊表缺→必要證據不足、delta null＋`<side>_evidence_missing`，不拒絕、不升版。理由：compare 鏡射 summary、保持舊表相容。
 - **D-9**：兩個 PR（核心／展示），順序固定先 PR-1 後 PR-2，都不升 `tool_version`；release 版號 0.9.0。理由：獨立 review、12-04 時程、main 安全。
 - **D-10**：增量＝算分層重用快照（0 次 jobs）＋單次 fetch 內每 attempt 一次；跨次 final 不重抓（select 跳過）、prov 重抓；跨次重用已完成 attempt 列 P-1。理由：實際 workflow／CLI 沒有舊快照輸入；另做介面超出本單。
 - **D-11**：jobs 任何分頁／形狀失敗→`incomplete_pagination`／`gh_failed`，整張快照不寫；不跳過壞 job。理由：成本不能低估，快照沒有 warning 欄。
-- **D-12**：`ci_jobs_incomplete` 的 0 只代表納入的 run 都 completed、job 都算得出來；舊快照是 `null`，不是 0。理由：0＝完整（MCC），未知≠完整。
-- **D-13（高-1；第三輪修訂）**：`status != "completed"` 或 `event` 未知的 run 讓 `ci_jobs_incomplete` 加 1（每 run 一筆；缺 `jobs` 者先走三欄 null，見 D-19）；event 為 PR 且有 `jobs_total_count > len(jobs)` 時改計 `max(1, 差額)`，與 status 的 1 取大、不重複；`completed`＋`jobs: []` 維持 0，但明寫是假設。這是對 MCC「欄名＝job 數」的小延伸，PM 會告知 MCC。
+- **D-12**：`ci_jobs_incomplete` 的 0 只代表納入的 run 都 completed、job 都算得出來；舊快照是 `null`，不是 0。理由：0＝完整（下游成本系統），未知≠完整。
+- **D-13（高-1；第三輪修訂）**：`status != "completed"` 或 `event` 未知的 run 讓 `ci_jobs_incomplete` 加 1（每 run 一筆；缺 `jobs` 者先走三欄 null，見 D-19）；event 為 PR 且有 `jobs_total_count > len(jobs)` 時改計 `max(1, 差額)`，與 status 的 1 取大、不重複；`completed`＋`jobs: []` 維持 0，但明寫是假設。這是對 下游成本系統「欄名＝job 數」的小延伸，PM 會告知 下游成本系統。
 - **D-14（高-2）**：單次 fetch 在 fetch 層以 `(repo.lower(), run_id, run_attempt)` 去重，保證每 attempt 至多一次 jobs 邏輯呼叫；`attempts/{k}` metadata 維持既有行為、不去重。跨次不做快照重用（P-1）。
 - **D-15（高-3；第三輪修訂）**：compare 對三個新欄先檢查必要證據（主鍵、`<key>_null_rows`、`ci_jobs_incomplete`、`ci_jobs_incomplete_null_rows` 皆非 null 數值）；缺→delta null＋`before/after_evidence_missing`；證據齊全才用 `_null_rows`／`ci_jobs_incomplete` 判斷可比性，不可比時 delta null＋既有 reason。輸出 schema 1 不變。
 - **D-16（高-4）**：未知 event fail-closed：只有 `event == "pull_request"` 才算；未知 event 的 run 不計 job、run 加 1；已知非 PR 排除且不加 1。缺 `jobs` 鍵優先於 event（D-19）。
@@ -774,23 +774,23 @@ mcqweekly.collect ─→ taskquality.formats, taskquality.score（既有）
 
 | 審查編號 | 裁定 | 第二版怎麼改 | 位置／契約 |
 |---|---|---|---|
-| 高-1（未完成 run 空 jobs） | 採納 | `status != completed` 或 event 未知的 run 讓 `ci_jobs_incomplete` +1（每 run 至多 1）；已有 job 照算、run 仍 +1；`completed`＋`jobs: []` 仍 0。寫明是 MCC「欄名＝job 數」的小延伸。新增 queued／in_progress、空／非空 jobs 向量與測試。 | §3.3、§3.5 K/L/M/O/P、D-13、C-23 |
+| 高-1（未完成 run 空 jobs） | 採納 | `status != completed` 或 event 未知的 run 讓 `ci_jobs_incomplete` +1（每 run 至多 1）；已有 job 照算、run 仍 +1；`completed`＋`jobs: []` 仍 0。寫明是 下游成本系統「欄名＝job 數」的小延伸。新增 queued／in_progress、空／非空 jobs 向量與測試。 | §3.3、§3.5 K/L/M/O/P、D-13、C-23 |
 | 高-2（增量／額度） | 採納＋PM 裁定 | fetch 層新增 `(repo, run_id, attempt)` 共用表，單次 fetch 每 attempt 至多一次；attempt metadata 不去重。照實際程式寫清楚跨次：final 由 select 跳過（不重抓）、prov／無 artifact 會重抓、`mcqweekly run` 重用快照、collect 0 次 jobs；跨次重用已完成 attempt 列 P-1。額度改成每小時公式（分頁 ≤3 頁的規劃假設、重試 3 次、`Q_ticket ≤ 12T_ticket`；排程 ≤240·T_max、手動 3,072·T_max），引用 collect 的 `--min-interval`／`--min-remaining` 與 run 的 quota check，並說明它們不保護 fetch。補多頁、多 repo、重複 fetch 呼叫計數。 | §2.2、§5.2～§5.5、D-14、C-2、C-3（第三版改成條件式上界並補 repo 身份，見 §13.2 高-4、中-5） |
 | 高-3（compare 誤導 delta） | 採納 | 三個新欄各自判斷：任一邊 `_null_rows>0` 或 `ci_jobs_incomplete>0` → delta null＋`delta_reason`（`before/after_null_rows`、`before/after_incomplete_jobs`，排序陣列）；兩邊完整才 after−before；一邊 null 維持既有 null（不加 reason）。輸出 schema 1、只加鍵；Markdown 不可比說明。補全舊快照重算、混合列、不同覆蓋率、`ci_jobs_incomplete` 自身。 | §4.4、D-15、C-21 |
 | 高-4（未知 event） | 採納 fail-closed | 只有 `event == "pull_request"` 才算；缺／null／空／非字串→job 不計、run +1；已知非 PR 排除且不加 1。註明 fetch 既有預設只有新快照有 event，手寫快照才受影響。補四種未知與 push 對照。 | §3.1、§3.3、D-16、C-14、C-25 |
 | 中-5（重複 run 衝突） | 採納 fail-closed | 同 `(run_id, attempt)`：相同副本（順序無關）算一次；有缺 `jobs` 或 jobs／status／event 不同→三欄 null＋`ci_jobs_missing`。補跨 PR 差異、反序、缺鍵、status 不同。 | §3.1、D-17、C-13、C-24（第三版把身份改為含 repo，見 §13.2 中-5） |
-| 中-6（成本口徑與 job 邊界） | 採納 | 寫明估計不是帳單；skipped 帶時間仍 0（MCC 假設待核實）；cancelled／neutral 完整時間照算；零秒可算；缺時間／反轉 incomplete；每 job 進位。補對應測試。 | §3.2、§3.3、C-8、C-9 |
+| 中-6（成本口徑與 job 邊界） | 採納 | 寫明估計不是帳單；skipped 帶時間仍 0（下游成本系統 假設待核實）；cancelled／neutral 完整時間照算；零秒可算；缺時間／反轉 incomplete；每 job 進位。補對應測試。 | §3.2、§3.3、C-8、C-9 |
 | 中-7（舊輸出不變的證據） | 採納 | 改成同一份舊輸入、同一新工具、與舊工具輸出逐字比對：base commit 產生舊 fixture；新工具只移除列舉的新增再序列化，bytes 必須相同；例外清單（missing +3、新鍵、新 Markdown 欄、註記行）。JSON 鍵序以實際序列化驗證（§4.0），不從尾端推定；另測含 jobs 的新輸入。 | §4.0、§4.6、C-16、C-26、C-27（第三版把 compare 改成依名稱移除，見 §13.2 中-6） |
 | 中-8（分頁與 PR 切分） | 採納 | 分頁失敗只保證 `run_id`、`attempt`，不承諾頁碼（`gh --paginate` 單一結束狀態）；測第二頁失敗與舊檔不覆蓋。PR 順序固定 PR-1 → PR-2，寫明各階段單獨合併的行為與完整測試清單；C 契約逐條標階段。 | §2.2、§5.6、§9.1、§9.3、D-18、C-1～C-28 |
 | 低-9（同版不是完整性保證） | 由高-3 解決 | 明寫 `schema_version` 相同只代表形狀相同，可比性由 `_null_rows`／`ci_jobs_incomplete` 決定；混版規則不變。 | §4.4 |
-| P-1 | 不做 | 跨次重用列後續單；設計給介面草稿與 MCC 一句話；本單不改 CLI／workflow。 | §5.5、§12.2 |
+| P-1 | 不做 | 跨次重用列後續單；設計給介面草稿與 下游成本系統 一句話；本單不改 CLI／workflow。 | §5.5、§12.2 |
 | P-2 | 0.9.0 | release note 與版本盤點改為 0.9.0；PR-1／PR-2 不動 `tool_version`。 | §4.5、§9.1、§9.4、§12.2 |
 | P-3 | 兩欄 | Markdown 保留 `CI 秒`／`CI 計費分` 兩欄。 | §4.3、§12.2 |
 | P-4 | 不加 | 人類摘要不加行；用 `--json`／週表。 | §4.1、§12.2 |
 
 ### 13.2 第三版修訂
 
-本輪只處理 `REVIEW-i101-design-r2.md` 的高 4／中 3／低 1；沒有新增題目。逐條如下：
+本輪只處理非作者複審（第二輪）的高 4／中 3／低 1；沒有新增題目。逐條如下：
 
 | 審查編號 | 裁定 | 第三版怎麼改 | 位置／契約 |
 |---|---|---|---|

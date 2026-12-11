@@ -243,7 +243,7 @@ mcq-weekly collect-code \
 
 ## 7. 中央每週排程設計
 
-對齊設計 109 §6.1–6.2 與 MCC 既有 `mcq-weekly-table` workflow 的運作模式（本設計僅引用其模式，**不在本單修改 MCC**）：
+對齊設計 109 §6.1–6.2 與 下游成本系統 既有 `mcq-weekly-table` workflow 的運作模式（本設計僅引用其模式，**不在本單修改 下游成本系統**）：
 
 - **排程時機**：各 repo 的 `code-quality-report.yml` 於每週一 UTC `03:17`（`cron: "17 3 * * 1"`）執行；中央排程安排於週一稍晚（例如 UTC `04:30` 或與週表排程接續執行），目標 `--week` 取剛結束的上一 ISO 週（或當週視週報定義而定，由排程計算 `YYYY-Www` 傳入）。
 - **呼叫指令**：
@@ -255,13 +255,13 @@ mcq-weekly collect-code \
     --min-interval 3 \
     --min-remaining 2500
   ```
-  （若與 MCC `mcq-weekly-table` 同 workflow 串接，可接續於 task table 步驟之後並加上 `--task-table "$TASK_TABLE_JSON"`。）
+  （若與 下游成本系統 `mcq-weekly-table` 同 workflow 串接，可接續於 task table 步驟之後並加上 `--task-table "$TASK_TABLE_JSON"`。）
 - **跨 repo 讀取身分與最小權限**：
   - 中央排程預設的 `GITHUB_TOKEN` 僅能存取中央排程所在 repo，**不足以**跨 repo 讀取各目標 repo 的 workflow artifacts 與 commit 資訊（會回傳 403 `list_failed`）。
   - 需使用具跨 repo 授權的讀取身分（**GitHub App** 或 **fine-grained PAT**），對各目標 repo 僅授予 **`actions: read`** 與 **`contents: read`** 權限。
   - **不需要** `issues: write`、`pull-requests: write` 或 `contents: write`（符合設計 109 §6.2 不自動開單原則）。
   - 實際的跨 repo 讀取身分配置與授權細節依 [docs/weekly-driver.md](../weekly-driver.md)（運作上的限制：「跨 repo 讀取身分由營運面決定」）辦理，本文件不寫入任何帳號名稱或金鑰內容。
-- **與 MCC `mcq-weekly-table` workflow 並列方式**：
+- **與 下游成本系統 `mcq-weekly-table` workflow 並列方式**：
   - `mcq-weekly-table` 負責呼叫 `mcq-weekly collect` 產出任務品質週表；
   - 架構週報可作為同一個中央週表 workflow 內的獨立 job（`needs` task table job 或獨立並行），或為獨立 workflow，最終將 `arch-weekly.json` 與 `arch-weekly.md` 作為私有 artifact / 週報輸出，兩者在 JSON schema 層維持零耦合。
 
