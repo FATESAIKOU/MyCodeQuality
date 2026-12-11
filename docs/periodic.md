@@ -397,3 +397,16 @@ mcq-report arch-weekly \
 - `--out`：必填，`mcq-arch-weekly` JSON 的輸出路徑。
 - `--md`：可選，額外輸出人類可讀的 Markdown 週報；未提供時只寫 JSON。
 
+## 11. 公開檔的私有名稱守門（`tests/test_public_names.py`）
+
+守門分兩層，都在 `pytest` 裡跑：
+
+- **最終樹全檔掃描**：`git ls-files` 的所有文字檔，逐行比對 `tests/private_name_hashes.txt` 的雜湊。
+- **PR 範圍增量掃描**：`base..HEAD` 內**每個 commit** 的訊息與它新增的行（不讀移除的行，也不掃全史）。這一層抓的是「在 PR 裡加了又移除」的名稱：最終樹掃不到，但仍在歷史裡。
+
+範圍的 base 依序取：環境變數 `PUBLIC_NAMES_BASE`；`origin/main` 與 `HEAD` 的 merge-base；`HEAD` 是 merge commit 時的第一親 `HEAD^1`。都取不到時該測試 skip，訊息會說明要 `fetch-depth: 0`。
+
+- **CI**：增量檢查需要完整範圍，checkout 要設 `fetch-depth: 0`；淺層 clone 會 skip，這一層就沒有執行；看 `-rs` 的 skip 理由即可發現。
+- **本機**：`PUBLIC_NAMES_BASE=origin/main uv run pytest tests/test_public_names.py`（沒有新 commit 時範圍為空，直接通過）。
+- 失敗訊息只報 `commit 前 7 碼 + 檔案 + 行號`（訊息則報 `message`），不輸出命中的詞或該行內容。
+
