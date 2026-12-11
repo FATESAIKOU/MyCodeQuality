@@ -31,6 +31,15 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### 0.10.0
+
+- `qmetrics repo --json` gains an additive field `arch_score` (a composite of LCOM4 cohesion, cycles, fan-out coupling and a complexity guardrail; formula `arch-score-v1`), plus `worst_modules`; `--top-modules` sets how many are listed (default 5). `REPO_SCHEMA_VERSION` stays 1; readers that predate the field ignore it.
+- New subcommand `mcq-report arch-weekly`: offline roll-up of each repo's `arch_score` into a weekly report, with `delta_vs_prev_week`, `worst_modules` and null reasons. Its Markdown sits next to the task-quality weekly table.
+- New subcommand `mcq-weekly collect-code`: one step that gathers each repo's code artifact and runs `arch-weekly`. It is read-only and keeps at most 5 candidates per repo per week; it needs `actions:read` and `contents:read`.
+- No `schema_version` is bumped: snapshot 1, report 2, table 2, compare 1, repo 1.
+- `tool_version` is `0.10.0`. Downstream: pin the central scheduler to the `v0.10.0` tag, not a commit.
+- CI and tests only (no user-visible behavior change): `tests/test_public_names.py` adds an incremental scan over the PR's changed range, which needs the full history checkout (`fetch-depth: 0`).
+
 #### 0.9.0
 
 - `taskquality-report` gains three `metrics` keys: `ci_runner_seconds` (integer seconds), `ci_billable_minutes` (each job rounded up to a whole minute, then summed) and `ci_jobs_incomplete` (integer; 0 means complete. An unfinished run, or one whose `event` is unknown, counts 1 by itself, and when `jobs_total_count` disagrees with the number of jobs the difference is counted, so unknown jobs are never silently dropped). `mcq-weekly-table` carries the same three keys in `rows` and `summary`, and its Markdown gains two trailing columns, `CI 秒` and `CI 計費分`.
