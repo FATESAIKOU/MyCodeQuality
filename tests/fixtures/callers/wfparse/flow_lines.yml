@@ -1,0 +1,5 @@
+empty_seq: []
+empty_map: {}
+seq: [a, "b, c", 'd', 3]
+map: {x: 1, "y": two, z: }
+trailing: [one]  # comment after flow

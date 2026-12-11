@@ -1,0 +1,26 @@
+# Synthetic caller shaped like the public template (acme/widgets).
+name: quality-report
+"on":
+  issues:
+    types: [opened, edited]
+  schedule:
+    - cron: "17 3 * * 1"
+permissions:
+  contents: read
+jobs:
+  code:
+    uses: acme/widgets/.github/workflows/code-quality-report.yml@1111111111111111111111111111111111111111
+    with:
+      qmetrics-ref: 1111111111111111111111111111111111111111
+      runs-on: ubuntu-latest
+  task:
+    if: >-
+      ${{ github.event_name == 'issues'
+      && (github.event.issue.author_association == 'OWNER'
+      || github.event.issue.author_association == 'MEMBER') }}
+    uses: acme/widgets/.github/workflows/task-quality-report.yml@1111111111111111111111111111111111111111 # pinned
+    permissions:
+      contents: read
+      issues: read
+    with:
+      qmetrics-ref: 1111111111111111111111111111111111111111

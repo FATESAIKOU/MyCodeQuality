@@ -1,0 +1,7 @@
+steps:
+- name: first
+  run: echo one
+- name: second
+  with:
+      key: value
+  other: x

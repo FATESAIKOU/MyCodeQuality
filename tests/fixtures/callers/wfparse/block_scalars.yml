@@ -1,0 +1,23 @@
+literal: |
+  one
+    indented
+  three
+
+keep_blank: |+
+  kept
+
+strip_it: |-
+  stripped
+folded: >
+  alpha
+  beta
+
+  gamma
+  delta
+folded_strip: >-
+  a
+  b
+explicit: |2
+    lead
+  tail
+after: done
