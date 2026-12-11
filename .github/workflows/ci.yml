@@ -27,6 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
       - name: Install actionlint (pinned, checksum verified)
         # Release v1.7.12 of https://github.com/rhysd/actionlint ; the sha256 is the linux_amd64 line of its
