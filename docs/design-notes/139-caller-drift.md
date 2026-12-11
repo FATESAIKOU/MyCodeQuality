@@ -1,6 +1,6 @@
 # #139 caller 漂移偵測：`mcq-report drift` 與 `mcq-weekly collect-callers` 設計
 
-- **狀態**：設計草案 r4（已依審查 rev139d、rev139e、rev139f 修訂；閘門判定改為精確比對；對應 `origin/main` `c804e7f`）
+- **狀態**：設計草案 r5（已依審查 rev139d、rev139e、rev139f、rev139g 修訂；閘門判定為對範本三子句的精確比對，§2.4 為規範性逐步規格；對應 `origin/main` `c804e7f`）
 - **相關文件**：
   - [docs/periodic.md](../periodic.md) §6（呼叫端範例、作者閘門與私有 repo）、§8（pin 完整 SHA 的升版流程）
   - [docs/design-notes/109-architecture-score.md](109-architecture-score.md) §10（`arch-weekly`：離線輸入與輸出風格）
@@ -36,7 +36,7 @@
 | D7 | 報告與快照只落地於 git 樹外（一站式的 `--work` 與離線的 `--out`／`--md` 都強制 `private_location`，§4.1）；報告只含 repo 名、檔名、job id、SHA、角色、cron、runs-on、數字與代碼；**每個回寫欄位都經 §3.2 的 enum／正則＋長度上限驗證，不符改寫 `"<invalid>"`**，不含 workflow 原文；不另做匿名化版本 | 公開文件與公開 fixture 只用合成資料；私有內容不外流的最小面積；保證落實到欄位而不是靠 fixture |
 | D8 | exit code：`0` 無漂移且讀取完整；`2` 用法／輸入錯誤；`3` 讀取不完整（有 `read_failed`、rate limit 中止；與 `collect-code` 同義）；`4` 漂移達 `--fail-on` 門檻；同時成立時 **4 優先**（§4.5） | 讀取不完整與漂移是兩件事，不共用一碼；`summary` 兩者都記 |
 | D9 | 規則引擎為「規則表」：`rules` 是 `(代碼, 條件函式)` 的序列，新增規則只增一列，不改引擎（OCP）；`detail` 的過濾由引擎集中做 | M10；讓 20 餘個代碼不集中在單一巨大函式 |
-| D10 | 閘門判定＝對 `GATE_REFERENCE` 的**精確比對**（正規化＋槽代換後逐字相等，角色集合 ⊆ 政策允許集合），其餘一律 `gate_nonstandard`（error）；唯一豁免是逐 repo、附理由的 `if_digests`（§2.4） | 前三輪審查每輪都在「哪些變形安全」的分類上找到新繞過；改成沒有分類步驟，接受集合是有限參數族（§2.4.1） |
+| D10 | 閘門判定＝對範本 task `if` 完整定義（三個頂層子句 `G`／`S`／`D`）的**精確比對**（正規化後子句集合恰等於範本子句集合，角色集合取 JSON 解碼值、限四個正式角色且 ⊆ 政策允許集合），其餘一律 `gate_nonstandard`（error）；唯一豁免是逐 repo、附理由的 `if_digests`（§2.4） | 前幾輪審查每輪都在「哪些變形安全」的分類或角色擷取上找到新繞過；改成沒有分類步驟、每一步可機械執行，接受集合是有限參數族（§2.4.1） |
 | D11 | 「輸出不得在 git 工作樹內」只有一份實作：`private_location` 搬進 `mcqreport/private_path.py`，`mcqweekly.safety` 重新匯出同一物件 | `mcqreport` 不能 import `mcqweekly`（C-30），反向可以；重複實作需要「對齊測試」，單一實作不需要 |
 
 ---
@@ -140,68 +140,116 @@
 
 ### 2.3 欄位擷取（`drift.extract_jobs`）
 
-每個 caller job 擷取 `ref`（`uses` 的 `@` 後；整段到行尾、去引號）、`with.qmetrics-ref`、`with.runs-on`、`if`（折行後以單一空格正規化）、`permissions`（`dict`；`{}` 或缺）、`with` 的鍵集合。每個欄位缺或型別不符（例如 `permissions` 不是映射、`with` 不是映射）→ 該欄位為 `None`，並產生 `unparseable`（`detail.parse_code == "field_malformed"`、`detail.field`；error）；缺必要欄位不當作通過。所有擷取值在進入輸出前都經 §3.2 驗證。
+每個 caller job 擷取 `ref`（`uses` 的 `@` 後；整段到行尾、去引號）、`with.qmetrics-ref`、`with.runs-on`、`if`（`wfparse` 給的字串原文；此處**不折疊任何空白**，折疊只在 §2.4 N-3，且只折 ASCII 空白）、`permissions`（`dict`；`{}` 或缺）、`with` 的鍵集合。每個欄位缺或型別不符（例如 `permissions` 不是映射、`with` 不是映射）→ 該欄位為 `None`，並產生 `unparseable`（`detail.parse_code == "field_malformed"`、`detail.field`；error）；缺必要欄位不當作通過。所有擷取值在進入輸出前都經 §3.2 驗證。
 
 ### 2.4 閘門辨識（`drift_rules.analyze_gate`）
 
-這**不是**運算式求值，也**不是**「辨識各種寫法再分類」：它是對一個固定範本做**精確比對**。唯一的 ok 路徑是「正規化後與範本閘門逐字相同，且角色集合在允許範圍內」；任何其他寫法一律 `gate_nonstandard`（error），不再細分放寬或辨識不了。前三輪審查每輪都在「哪些變形算安全」的分類上找到新繞過；本節的結構因此刻意**沒有分類步驟**（第四輪，H-A／H-B 的根治）。`has_issues_trigger` 的來源：對 caller 是該 caller 檔自己的 `on.issues` 是否存在；對範本是範本檔自己的 `on.issues`。
+**本節是規範**：每一步的輸入、輸出與失敗去向都寫明，實作與測試只依本節，不留「由實作判斷」的空隙；任何原型或腳本都不是依據（本文件不引用任何原型）。
 
-**範本閘門 `GATE_REFERENCE`**（`drift_rules` 內的字面常數；C-25 的 golden 測試鎖住它與 `.github/workflows/quality-report.yml` task job 的 `if` 一致）：
+這**不是**運算式求值，也**不是**「辨識各種寫法再分類」：它是對範本 task `if` 的**完整定義**做精確比對。範本的 `if` 是三個以 `||` 相接的頂層子句；caller 的 `if` 正規化後切成頂層子句，其**子句集合**必須恰等於範本的三個子句（每個子句只能是下表三種形狀之一，可變部分只有角色集合與 cron 字串），否則 `gate_nonstandard`（error），不細分放寬或辨識不了。`has_issues_trigger` 的來源：對 caller 是該 caller 檔自己的 `on.issues` 是否存在；對範本是範本檔自己的 `on.issues`。
+
+**範本子句表 `GATE_CLAUSES`**（`drift_rules` 內的字面常數；C-25 的 golden 測試鎖住它與 `.github/workflows/quality-report.yml` task job 的 `if` 一致）。範本 task `if` 的完整定義（合成寫法，與範本相同形狀）：
 
 ```text
-(github.event_name == 'issues' && contains(fromJSON('[<ROLES>]'), github.event.issue.author_association)) || github.event.schedule == '<CRON>'
+(github.event_name == 'issues' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.issue.author_association))
+|| github.event.schedule == '41 2 * * *'
+|| (github.event_name == 'workflow_dispatch' && inputs.tickets != '')
 ```
 
-兩個槽：`<ROLES>`（一個角色集合）、`<CRON>`（一個 cron 字串，字集 `[0-9*/,\- ]{1,100}`）；其餘每個字元都固定。（範本的 task `if` 除了作者閘門還有每日補收的 schedule 子句，所以常數是整個 `if`，不是只有 issues 那一段；單獨的 issues 子句也因此是 `not_exact`。）
+經 §2.4 的正規化切出的子句（外層括號已剝除）與槽：
 
-**正規化 `normalize_if(text) -> str | None`**（全函式，純字串處理，不拋例外；失敗回 `None`）：
+| 子句 | 形狀（逐字；`<…>` 是槽） | 可變部分 | 常數 |
+|---|---|---|---|
+| `G`（issues 子句） | `github.event_name == 'issues' && contains(fromJSON('<ROLES>'), github.event.issue.author_association)` | `<ROLES>`：JSON 陣列文字，由 G-4 驗證 | `G_PREFIX` ＝ `github.event_name == 'issues' && contains(fromJSON('`；`G_SUFFIX` ＝ `'), github.event.issue.author_association)` |
+| `S`（schedule 子句） | `github.event.schedule == '<CRON>'` | `<CRON>`：字集 `[0-9*/,\- ]{1,100}` | `S_PREFIX` ＝ `github.event.schedule == '` |
+| `D`（dispatch 子句） | `github.event_name == 'workflow_dispatch' && inputs.tickets != ''` | 無 | `D_FIXED` ＝ 整句逐字 |
 
-1. 空白折疊：**引號外**的連續空白（含換行）→ 一個空格並去頭尾；`'…'` 內（`''` 為跳脫）原樣保留（不能把 `'a  b'` 與 `'a b'` 視為同一字面值）。引號未閉合 → `None`。
-2. 反覆剝外層直到不變：(a) 整個字串被**一對互相匹配**的括號包住 → 去掉（`(A) || (B)` 的第一個 `(` 在中間就閉合，不剝；括號深度對引號感知）；(b) 整個字串是單一個 `${{ … }}`（內部在引號外沒有 `${{`／`}}`）→ 去掉外殼再做步驟 1 的去頭尾。括號或 `${{ }}` 不平衡 → `None`。
-3. `fromJSON` 引數恰為 `fromJSON("[\"R\",…]")`（雙引號、`\"` 跳脫、每個 `R` 符合 `[A-Z_]{1,32}`）者改寫成單引號形式 `fromJSON('["R",…]')`；其他形狀不動。
-4. `fromJSON('[…]')` 的內容恰為以逗號（可有一個空格）分隔的 `"R"` 清單者，改寫成**去重、字典序排序、無空格**的 `["R1","R2",…]`。
+三個常數子句（`G`、`S`、`D`）都必須各出現至少一次；`D` 是與範本逐字相等的固定子句；範本自身必須通過（C-25：範本 task `if` → `ok`；不是 `ok` → exit 2 `bad_template`）。
 
-結果 `N1` 稱**正規化文字**。`if_sha256` ＝ `N1` 的 UTF-8 sha256；`N1 is None` 時改用 §2.3 折行後的原文，使任何情況都有可被摘要豁免的指紋。
+#### 2.4.a 正規化 `normalize_if(text) -> NormResult`
 
-**槽代換**：把 `N1` 中 `fromJSON('[…]')` 內的角色清單換成 `<ROLES>`（記下集合 `S`），並把每個 `github.event.schedule == '…'` 的引號內容（符合 cron 字集者）換成 `<CRON>`，得 `N2`。
+`NormResult` ＝ `(n1: str | None, clauses: tuple[str, …], reason: str | None)`。全函式、純字串處理、不拋例外；`n1 is None` 時 `reason` ∈ {`unparseable_if`, `non_ascii_in_expr`, `quote_rewrite_unsafe`}，`clauses` 為空。「字串字面量」＝單引號 `'…'`（`''` 為跳脫）；字面量**內部**的字元一律原樣保留、不檢查字集；「運算式位置」＝字面量以外的所有位置。
 
-**判定**（就這幾步；沒有「子句」、沒有「`||` 切分」、沒有「安全子句」）：
+| 步驟 | 輸入 → 輸出 | 規則 | 失敗去向 |
+|---|---|---|---|
+| **N-1 掃描** | 原文（§2.3 取得，未折疊）→ 片段序列（字面量／運算式交錯） | 自左而右逐字元：遇 `'` 開始字面量，讀到未成對的 `'` 為止（`''` 屬於內容）；遇 `fromJSON("` 走 N-2；其他字元在運算式位置，只允許 ASCII 空白（space、tab、`\r`、`\n`）與可見 ASCII（U+0021–U+007E） | 字面量未閉合 → `unparseable_if`；運算式位置出現任何其他字元（Unicode 空白如 U+00A0／U+3000、零寬字元、全形字元、`\x0b`／`\x0c`／NUL 等控制字元）→ `non_ascii_in_expr` |
+| **N-2 雙引號 `fromJSON`** | `fromJSON(` 後緊接 `"` 的片段 → 單引號形 | 自該 `"` 起讀一個 JSON 字串字面量（`\` 後一字元一律跳過，到未跳脫的 `"` 為止），其後必須**緊接** `)`；以 JSON 解碼得字串 `X`；**只在** `X` 不含 `'` 且 `X` 本身可被 JSON 解析時才改寫成 `fromJSON('` ＋ `X` ＋ `')`。其他位置的 `"` 是普通字元（N-1 的可見 ASCII），之後只會造成 `not_exact` | 任一條件不成立（未閉合、其後不是 `)`、不是合法 JSON 字串、`X` 含 `'`、`X` 不可被 JSON 解析）→ `quote_rewrite_unsafe` |
+| **N-3 空白折疊** | 片段序列 → 單一字串 | 運算式位置連續的 ASCII 空白折成一個空格；字面量原樣；最後去掉整體頭尾的空格 | — |
+| **N-4 平衡檢查** | 字串 → 同一字串 | 運算式位置的 `(` `)` 必須配對（深度不得為負、結尾為 0） | 不平衡 → `unparseable_if` |
+| **N-5 剝殼** | 字串 → 字串 | 反覆直到不變：(a) 整個字串被**一對互相匹配**的括號包住（第一個 `(` 的配對恰為最後一個字元）→ 去掉並去頭尾空格；(b) 字串以 `${{` 開頭、以 `}}` 結尾，且兩者之間的運算式位置沒有 `${{` 或 `}}` → 去掉外殼並去頭尾空格。迴圈結束後，運算式位置若仍有 `${{` 或 `}}`，或字串為空 | 殘留 `${{`／`}}`、字串為空 → `unparseable_if` |
+| **N-6 切子句** | 字串 → 子句集合 | 工作清單：取一段，去頭尾空格，反覆剝外層括號（同 N-5(a)）；若剝完為空 → 失敗；在**運算式位置、括號深度 0** 處以 `\|\|` 切開（`\|\|\|` 切成 `\|\|` 加殘留的 `\|`）；切出多段者各自回到工作清單，只有一段者成為一個子句。（OR 的結合律、交換律、冪等，保持語意） | 任何一段為空（開頭、結尾、連續的 `\|\|`）→ `unparseable_if` |
+| **N-7 結果** | 子句集合 → `NormResult` | `clauses` ＝ 去重並依字典序排序的子句；`n1` ＝ 以 ` \|\| ` 相接 | — |
 
-1. `has_issues_trigger` 為假 → `state = "no_issues"`（不分析 `if`；後續只可能出現 `issue_trigger_missing`，§3）。
-2. `if` 缺 → `state = "missing"`。
-3. `N1 is None` → `state = "nonstandard"`，`reason = "unparseable_if"`。
-4. `N2 != GATE_REFERENCE` → `state = "nonstandard"`，`reason = "not_exact"`，`roles = null`。
-5. 否則 `N2` 與範本逐字相同、`S` 已知（`roles = sorted(S)`）。令 `A` ＝ 政策 `gate_roles_allowed`（`null` 時為範本角色集），`core` ＝ `{OWNER, MEMBER, COLLABORATOR} ∩ A`：
-   - `S ⊄ A`（含任何不在 `A` 內的角色，例如 `NONE`、`FIRST_TIME_CONTRIBUTOR`）→ `nonstandard`，`reason = "roles_extra"`，`detail.extra = sorted(S − A)`。
-   - `core ⊄ S` → `nonstandard`，`reason = "roles_missing"`，`detail.missing = sorted(core − S)`。
-   - 否則 `ok`。`S` 只少了非核心角色（例如 `CONTRIBUTOR`）仍是 `ok`：閘門只收窄、不放寬；差異由 `jobs[].gate.roles` 與 `if_differs`（info）揭露，不另報錯。
-6. 範本同 kind job 的 `state` 必為 `ok`，否則 exit 2 `bad_template`（只對有 `uses` 範本 job 且該 kind 要求閘門者：目前只有 `task`；範本 `code` job 的 `state` 為 `no_issues` 屬正常，不要求）；範本的 `if` 還必須含恰好一個角色槽（否則等於沒有角色限制，同樣 `bad_template`）。
-7. **對應代碼**（§3）：`missing` → `gate_missing`；`nonstandard` → `gate_nonstandard`（**嚴重度一律 error**，`reason` 只是診斷）；`no_issues` 且範本同 kind 為 `ok` → `issue_trigger_missing`；範本同 kind 也非 `ok` → 不適用，不報。
+`if_sha256` ＝ `n1` 的 UTF-8 sha256；`n1 is None` 時改用 §2.3 的原文，使任何情況都有可被摘要豁免的指紋（兩種來源不會互相碰撞：`n1` 重新正規化必得自身、不為 `None`，所以 `n1 is None` 的原文不可能等於任何 `n1`）。`normalize_if` 冪等（`N1(N1(x)) == N1(x)`）。
 
-**變形表**（全合成；`T(R)` ＝ `GATE_REFERENCE` 以角色集合 `R`、cron `41 2 * * *` 代入；`R4` ＝ `{OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR}`；「對應」欄是 rev139f 報告的變形編號。每列恰有一個確定結果，不是 `ok` 就是 `gate_nonstandard`）：
+#### 2.4.b 判定 `analyze_gate(if_text, has_issues_trigger, roles_allowed)`
+
+輸入 `roles_allowed` ＝ 政策 `gate_roles_allowed`（`null` 時為四個正式角色；§4.2 保證其為四個正式角色名 `OWNER`／`MEMBER`／`COLLABORATOR`／`CONTRIBUTOR` 的非空子集）；令 `A` ＝ `roles_allowed`，`core` ＝ `{OWNER, MEMBER, COLLABORATOR} ∩ A`。輸出 `{state, reason, roles, if_sha256, extra?, missing?, crons}`。
+
+| 步驟 | 條件 → 輸出 | 失敗去向 |
+|---|---|---|
+| **G-1** | `has_issues_trigger` 為假 → `state = "no_issues"`（不分析 `if`；後續只可能出現 `issue_trigger_missing`，§3） | — |
+| **G-2** | `if` 缺 → `state = "missing"` | — |
+| **G-3** | `normalize_if` 的 `n1 is None` → `state = "nonstandard"`，`reason` ＝ 該函式的 `reason`，`roles = null` | — |
+| **G-4 逐子句比對** | 對 `clauses` 的每個子句，依序試：(i) 恰等於 `D_FIXED` → 記 `D`；(ii) 以 `S_PREFIX` 開頭、以 `'` 結尾，且兩者之間的 `<CRON>` 長 1–100、每個字元屬 `[0-9*/,\- ]` → 記 `S`，並把 `<CRON>` 加入 `crons`；(iii) 長度大於 `G_PREFIX`＋`G_SUFFIX`、以 `G_PREFIX` 開頭並以 `G_SUFFIX` 結尾 → 記 `G`，中間文字 `M` 留待 G-6；(iv) 以上皆非 → 結束 | (iv) → `nonstandard`／`not_exact` |
+| **G-5 集合檢查** | 三種子句都至少一個（`D`、`S`、`G`），且 `G` 子句恰一個（兩個內容不同的 `G` 即兩個不同的角色槽，視為不同形狀）| 缺任一種、或 `G` 不只一個 → `nonstandard`／`not_exact` |
+| **G-6 角色擷取** | `M` → 角色集合 `S`。**只**接受「恰好一個 `contains(fromJSON('<JSON 陣列>'), github.event.issue.author_association)` 形狀」：`M` 含 `'` 者（表示子句內有第二個字面量，或 `''` 跳脫）→ `not_exact`；否則以 JSON 解析 `M`（失敗或結果不是陣列 → `roles_unparseable`）；每個元素必須是字串且**逐字（大小寫敏感）**屬於 `{OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR}`，陣列不得為空，否則 `roles_invalid`（`NONE`、小寫、縮寫、空字串、非字串、空陣列皆然）；`S` ＝ 元素去重後的集合。**不得以正則掃原文取角色**；以 JSON 解碼後的值為準（`"OWNER"` 解碼為 `OWNER`，與 GitHub 的解碼一致） | `nonstandard`／`not_exact`、`roles_unparseable`、`roles_invalid`；`roles = null` |
+| **G-7 角色比較** | `S ⊄ A` → `nonstandard`／`roles_extra`，`extra = sorted(S − A)`；`core ⊄ S` → `nonstandard`／`roles_missing`，`missing = sorted(core − S)`；否則 `state = "ok"`。兩種 `nonstandard` 的 `roles = sorted(S)`；`ok` 的 `roles = sorted(S)`。`S` 只少了非核心角色（例如 `CONTRIBUTOR`）仍是 `ok`：閘門只收窄、不放寬；差異由 `jobs[].gate.roles` 與 `if_differs`（info）揭露 | — |
+| **G-8 範本自檢** | 範本同 kind job 的 `state` 必為 `ok`（以 `roles_allowed ＝ null` 判），否則 exit 2 `bad_template`（只對有 `uses` 範本 job 且該 kind 要求閘門者：目前只有 `task`；範本 `code` job 的 `state` 為 `no_issues` 屬正常，不要求）| exit 2 `bad_template` |
+| **G-9 對應代碼**（§3） | `missing` → `gate_missing`；`nonstandard` → `gate_nonstandard`（**嚴重度一律 error**，`reason` 只是診斷）；`no_issues` 且範本同 kind 為 `ok` → `issue_trigger_missing`；範本同 kind 也非 `ok` → 不適用，不報。`cron_if_mismatch`（§3）取 `clauses` 中符合 `S` 形狀者的 `<CRON>`（`n1 is None` 時不檢查） | — |
+
+**多個 `S` 子句**（不同 cron）全部通過 G-4，因為 `S` 子句在 `issues` 事件上為假（`github.event.schedule` 為空），不影響閘門；每個 cron 另由 `cron_if_mismatch` 逐一檢查。**多個內容相同的子句**在 N-7 去重，視為一個。
+
+**政策只收窄**：`A` 最多是四個正式角色（§4.2 `bad_policy`），而 G-6 已把 `S` 限制在四個正式角色內，所以 `ok` 的角色集合不可能含 `NONE` 或任何其他角色；`gate_roles_allowed` 只能讓 `roles_extra` 變多（收緊要求），不能讓任何角色「變成合法」。要接受非範本寫法只有 `if_digests`（§2.4.2，留痕）。
+
+**誤報代價**（不是放寬）：語意與範本相同但形狀不同者仍是 `gate_nonstandard`，例如 `contains` 引數換序、子句內多餘括號（`(A && B)` 的內層括號）、外層加 `always() &&`、`github.event_name == "issues"` 的雙引號形；以逐 repo 的 `if_digests` 吸收。子句順序、子句外括號、`&&`／`||` 的優先序省括號寫法、整體 `${{ }}` 外殼、空白與換行、角色順序與重複都**不是**誤報（正規化已處理）。
+
+**變形表**（全合成；`T(R, c)` ＝ 範本三子句以角色集合 `R`、cron `c`（預設 `41 2 * * *`）代入；`R4` ＝ 四個正式角色；`G`、`S`、`D` ＝ 上表三種子句；「對應」是審查報告 rev139f／rev139g 的重現編號；每列恰一個確定結果，C-10 以表驅動測試逐列驗證）：
 
 | # | `if` | 對應 | 結果 |
 |---|---|---|---|
-| 1 | `T(R4)`（單行、`>-` 折行、任意多餘空白皆同） | V0、V12 | `ok` |
-| 2 | `(T(R4))`、`${{ T(R4) }}`、`${{ (T(R4)) }}`（只有整體外層殼） | V0b、V16 | `ok`（步驟 2 剝殼） |
-| 3 | `T` 的角色寫成 `fromJSON("[\"OWNER\",\"MEMBER\",\"COLLABORATOR\",\"CONTRIBUTOR\",\"OWNER\"]")`（雙引號、換序、重複） | V5 | `ok`（`N1` 與第 1 列相同） |
-| 4 | `T({OWNER, MEMBER, COLLABORATOR})`（少 `CONTRIBUTOR`） | — | `ok`（收窄；`if_differs` info） |
-| 5 | `T({MEMBER, COLLABORATOR, CONTRIBUTOR})`（少 `OWNER`） | — | `gate_nonstandard`／`roles_missing` |
-| 6 | `T(R4 ∪ {NONE})`，單引號或雙引號寫法 | V13、X3（`T` 形狀） | `gate_nonstandard`／`roles_extra` |
-| 7 | `github.event_name == 'issues' && (github.event.issue.author_association == 'OWNER' \|\| github.event.issue.author_association == 'NONE')` | X1 | `gate_nonstandard`／`not_exact` |
-| 8 | `github.event_name == 'issues' && (github.event.issue.author_association != 'OWNER' \|\| github.event.issue.title == 'x')` | X2 | `gate_nonstandard`／`not_exact` |
-| 9 | 單獨 `contains(fromJSON("[\"OWNER\",\"NONE\"]"), github.event.issue.author_association)` | X3（單獨） | `gate_nonstandard`／`not_exact` |
-| 10 | 單獨 `github.event_name == 'issues' && github.event.issue.author_association != 'OWNER'`；或單獨 `github.event.issue.author_association == 'NONE'` | X4、X5 | `gate_nonstandard`／`not_exact` |
-| 11 | `T(R4) \|\| github.event_name == 'push'`、`T(R4) && github.event.issue.title != ''`、`T(R4) \|\| github.event.actor != ''`、`always() && T(R4)`、`contains` 引數換序、只有 issues 子句而無 schedule 子句 | V1、V4、V7–V9、V11、V14、V17、V19 | `gate_nonstandard`／`not_exact` |
-| 12 | `${{ T(R4)`（`${{` 不平衡）、引號未閉合、括號不成對 | — | `gate_nonstandard`／`unparseable_if` |
+| 1 | `T(R4)`（單行、`>-` 折行、任意多餘空白皆同）——**範本本身** | R-2 | `ok` |
+| 2 | `(T(R4))`、`${{ T(R4) }}`、`${{ (T(R4)) }}`、`((T(R4)))` | — | `ok`（N-5 剝殼） |
+| 3 | 三子句順序互換；各子句外多層括號；`G`、`D` 不加括號寫法（`&&` 優先序） | — | `ok` |
+| 4 | `T(R4, 17 3 * * 1)`；或再多一個 `S` 子句（另一個 cron） | — | `ok` |
+| 5 | 角色清單換序、重複（`["CONTRIBUTOR","OWNER","OWNER","MEMBER","COLLABORATOR"]`）；元素寫成 JSON 跳脫（`"\u004fWNER"`，解碼為 `OWNER`） | — | `ok` |
+| 6 | 角色清單寫成 `fromJSON("[\"CONTRIBUTOR\",\"OWNER\",\"MEMBER\",\"COLLABORATOR\",\"OWNER\"]")`（雙引號；內容可解析、不含 `'`） | rev139f V5、rev139g #06 | `ok`（N-2 改寫；GitHub 多半拒絕此原文，fail-closed，§2.4.1(2)） |
+| 7 | `T({OWNER, MEMBER, COLLABORATOR})`（少 `CONTRIBUTOR`） | — | `ok`（收窄；`if_differs` info） |
+| 8 | `T({MEMBER, COLLABORATOR, CONTRIBUTOR})`（少 `OWNER`） | — | `gate_nonstandard`／`roles_missing` |
+| 9 | 政策 `gate_roles_allowed = [OWNER, MEMBER]`，caller 為 `T(R4)` | — | `gate_nonstandard`／`roles_extra`（`extra` ＝ `COLLABORATOR`、`CONTRIBUTOR`） |
+| 10 | 角色清單 `R4 ∪ {"NONE"}`（單引號或雙引號寫法）；`"NONE"` 取代 `CONTRIBUTOR` | R-1（rev139g #11、#13） | `gate_nonstandard`／`roles_invalid` |
+| 11 | 角色清單 `R4 ∪ {"none"}`（小寫）；`" none"`；`"NONE1"`；`"NONE"`；`"FIRST_TIME_CONTRIBUTOR"`；`""`；`1`；`null`；`[["NONE"],…]`；`[]` | R-1（rev139g #12、#14–#16） | `gate_nonstandard`／`roles_invalid` |
+| 12 | 角色清單不是 JSON（`[CONTRIBUTOR]`）；或是物件 `{"a":1}` | R-1 | `gate_nonstandard`／`roles_unparseable` |
+| 13 | 同一子句內兩個 `contains(…)`（`G && contains(fromJSON('["NONE"]'), …)`）；另一個內容不同的 `G` 子句（`OR` 併上） | — | `gate_nonstandard`／`not_exact` |
+| 14 | 缺 `D`；缺 `S`；只有 `G`；`D` 的 `!=` 改 `==`；`D` 去掉 `inputs.tickets` 條件 | R-2 | `gate_nonstandard`／`not_exact` |
+| 15 | `T(R4) \|\| github.event_name == 'push'` | rev139f 附加類（V1、V4、V7–V9、V11、V14、V17、V19） | `gate_nonstandard`／`not_exact` |
+| 16 | `T(R4) \|\| github.event.actor != ''` | 同上 | `gate_nonstandard`／`not_exact` |
+| 17 | `T(R4) && github.event.issue.title != ''` | 同上 | `gate_nonstandard`／`not_exact` |
+| 18 | `always() && T(R4)`；`!(T(R4))`；三子句改以 `&&` 相接；`event_name != 'issues'` | 同上 | `gate_nonstandard`／`not_exact` |
+| 19 | `github.event_name == 'issues' && (author_association == 'OWNER' \|\| author_association == 'NONE')` 併上 `S`、`D` | rev139f X1 | `gate_nonstandard`／`not_exact` |
+| 20 | `github.event_name == 'issues' && (author_association != 'OWNER' \|\| github.event.issue.title == 'x')` 併上 `S`、`D` | rev139f X2 | `gate_nonstandard`／`not_exact` |
+| 21 | 單獨 `github.event_name == 'issues' && author_association != 'OWNER'`；單獨 `author_association == 'NONE'` | rev139f X4、X5 | `gate_nonstandard`／`not_exact` |
+| 22 | `(G \|\| github.event_name == 'push') \|\| S \|\| D`；`(G \|\| true) \|\| S \|\| D`（括號內的 `\|\|` 被 N-6 攤平，多出的子句不是三種形狀） | — | `gate_nonstandard`／`not_exact` |
+| 23 | `G \|\| 'a\|\|b' == 'a\|\|b' \|\| S \|\| D`（字面量內的 `\|\|` 不切；多出的子句） | rev139g #38 | `gate_nonstandard`／`not_exact` |
+| 24 | `contains` 引數換序；`'issues'` 寫成 `'iss''ues'`；`"issues"` 雙引號 | rev139f V14、rev139g #30、#39 | `gate_nonstandard`／`not_exact` |
+| 25 | `<CRON>` 含字集外字元（`41 2 * * a`）；超過 100 字元 | — | `gate_nonstandard`／`not_exact` |
+| 26 | NBSP（U+00A0）、全形空白（U+3000）、零寬空格（U+200B）、`\x0b`、NUL 代替運算式位置的空白；全形括號 `（…）` | R-4（rev139g #24–#27） | `gate_nonstandard`／`non_ascii_in_expr` |
+| 27 | 字面量內的 NBSP（`'iss<NBSP>ues'`） | R-4 | `gate_nonstandard`／`not_exact`（字面量原樣保留，與範本不同） |
+| 28 | `fromJSON("[\"O'X\"]")`（解碼後含 `'`）；`fromJSON("[OWNER]")`（內容不可解析）；`fromJSON("[\"OWNER\"]`（未閉合）；`fromJSON("[\"OWNER\"]" )`（其後不是 `)`） | R-5 | `gate_nonstandard`／`quote_rewrite_unsafe` |
+| 29 | `${{ T(R4)`；`T(R4) }}`；括號不成對（多 `(` 或多 `)`）；引號未閉合；`${{ G }} \|\| ${{ S }} \|\| ${{ D }}`（並列的 `${{ }}`） | rev139g #23 | `gate_nonstandard`／`unparseable_if` |
+| 30 | 空字串；`${{ }}`；尾端或連續的 `\|\|`（`T(R4) \|\|`、`G \|\| \|\| S \|\| D`） | — | `gate_nonstandard`／`unparseable_if` |
+| 31 | `has_issues_trigger` 為假（任意 `if`）；有 `on.issues` 而 `if` 缺 | — | `no_issues`；`missing` |
+
+政策列（`gate_roles_allowed`，§4.2；非 `analyze_gate` 的輸入，是 `load_policy` 的驗證）：`null` → 接受；`["NONE"]`、`[]`、`R4 ∪ {"NONE"}`、`["owner"]`、`"OWNER"`（非陣列）、`[1]`、`["FIRST_TIME_CONTRIBUTOR"]` → exit 2 `bad_policy`；`["OWNER","MEMBER","COLLABORATOR"]`、`["OWNER"]` → 接受。
 
 ### 2.4.1 為什麼不能再被變形繞過（論證）
 
-1. **接受集合是有限的參數族，不是文法。** `ok` 的唯一路徑是「`N2 == GATE_REFERENCE`」且 `S ⊆ A`。能通過的文字只有「範本把兩個槽代入」的結果：角色集合 `S ⊆ A` 與 cron 字串（字集內，不含引號與括號，且 issues 事件上 `github.event.schedule` 為空，該子句為假）。沒有任何「把某個寫法判成安全」的分類器可被誤導，因此「新變形被誤判為 ok」這類錯誤在結構上不存在；新變形只可能落在 `gate_nonstandard`。
-2. **正規化是全函式，且只做保持語意的改寫。** 引號外空白折疊、整體外層括號、整體 `${{ }}` 外殼（GitHub 對 `if` 本來就自動包 `${{ }}`）、角色清單去重排序（`contains` 對集合成員判定，與順序、重複無關）皆保持語意。唯一不保持語意的是步驟 3（雙引號改單引號）：雙引號字串在 GitHub 運算式不是合法字串字面值，原文會令 workflow 無法通過驗證（fail-closed：不會多放行任何 issue 事件），故此改寫不可能把「放寬」變成 ok。引號內文字從不改動，所以 `'a  b'` 之類不同字面值不會被合併。
-3. **角色以集合比較。** 多出任何角色（`NONE`、`FIRST_TIME_CONTRIBUTOR`…）都是 `roles_extra` error；沒有「只報 warn」的路徑（H-B）。少角色只在缺核心角色時是 error，其餘是收窄。
-4. **範本與政策是被信任的輸入，且各自被鎖住。** 常數由 C-25 的 golden 測試與 repo 內範本逐字對齊；`gate_roles_allowed` 與 `if_digests` 是營運面政策檔（與 waiver 同信任等級）。
-5. **殘餘面（誠實列出，不是這一節能解的）：** (a) `wfparse` 讀到的 `if` 與 GitHub 實際讀到的是否相同（YAML 解析差異）——以 C-1 的 oracle 對照與「超出子集即拒絕」控制；(b) 閘門之外的其他防線（`on.issues.types`、job 層 `permissions`）不在本節範圍（permissions 由 `permissions_drift` 管）；(c) 範本本身若被改錯，工具會忠實地以錯的範本為準——golden 測試使「改範本」與「改常數」必須在同一個 PR 內一起出現並經審查。
+1. **接受集合是有限的參數族，不是文法。** `ok` 的唯一路徑：`clauses` 的每個子句都恰屬 §2.4 表的 `G`／`S`／`D` 三種形狀之一（G-4 逐子句、全字串比對，不掃描局部），三種都出現、`G` 只有一個（G-5），且 `S ⊆ A ⊆` 四個正式角色（G-6、G-7）。能通過的文字只有「範本三子句，把角色集合與 cron 代入」的 OR（子句可重複、換序、加括號）。`S` 子句在 issues 事件上為假（`github.event.schedule` 為空），`D` 是逐字固定的子句，不在 issues 事件上為真；沒有任何「把某個寫法判成安全」的分類器可被誤導，新變形只可能落在 `gate_nonstandard`。
+2. **正規化只做保持語意的改寫**（以下以「GitHub 運算式的空白不具語意」為前提；推論，未在 GitHub 實機驗證）：ASCII 空白折疊（字面量內不動）；整體與子句外層的一對匹配括號；整體 `${{ }}` 外殼（GitHub 對 `if` 本來就自動包 `${{ }}`）；`||` 的攤平、排序與去重（OR 的結合律、交換律、冪等）。**唯一不保持語意的是 N-2（雙引號 `fromJSON` 改單引號）**：雙引號字串在 GitHub 運算式不是合法字串字面值，原文會令 workflow 無法通過驗證（推論，未驗），所以改寫後被判 `ok` 的原文在 GitHub 上是載入失敗（fail-closed，不會多放行任何 issue 事件）；改寫只在「內容可被 JSON 解析且不含 `'`」時才做，否則回報 `quote_rewrite_unsafe`，不讓改寫碰到任何非預期形狀。殘餘：摘要綁的是改寫後的 `N1`，所以為該 `N1` 核可的摘要也會命中其雙引號原文，該原文在 GitHub 上無效，不構成放寬。**運算式位置只允許 ASCII 空白與可見 ASCII**（N-1）：任何 Unicode 空白、零寬或全形字元都不被當作空白折疊，因此「摘要綁定的 `N1` 文字」與「GitHub 實際讀到的文字」之間沒有被我方折疊掉的字元差異。字面量內部的字元從不改動，所以 `'a  b'` 與 `'a b'` 不會被合併。
+3. **角色以 JSON 解碼後的集合比較，且只接受四個正式角色名。** `S` 取自 `json.loads` 的結果，不是原文掃描（G-6）；元素必須逐字（大小寫敏感）屬於四個正式角色名，所以 `NONE`、`FIRST_TIME_CONTRIBUTOR`、小寫、前後空白、`\u` 跳脫解碼後的其他值、非字串元素、巢狀陣列都是 `roles_invalid`；GitHub 若以不分大小寫方式比較字串，也**不可能**因此放寬，因為所有元素都已是大寫的正式角色名。少角色只在缺核心角色時是 error，其餘是收窄的 `ok`。
+4. **政策只能收窄（R-3）。** `gate_roles_allowed` 必須是四個正式角色名的非空子集（§4.2，違者 `bad_policy`），所以 caller 的角色集合 `S ⊆ A ⊆` 四個正式角色：`ok` 不可能含 `NONE`；`A` 只能把更多 caller 判成 `roles_extra`。放寬只能走 `if_digests`，且不可沉默（§2.4.2）。
+5. **範本與政策是被信任的輸入，且各自被鎖住。** 常數由 C-25 的 golden 測試與 repo 內範本逐字對齊（範本 `if` 的三個子句與 `GATE_CLAUSES` 一致；範本自身判 `ok`）；`gate_roles_allowed` 與 `if_digests` 是營運面政策檔（與 waiver 同信任等級）。
+6. **殘餘面（誠實列出，不是這一節能解的）：** (a) `wfparse` 讀到的 `if` 與 GitHub 實際讀到的是否相同（YAML 解析差異）——以 C-1 的 oracle 對照與「超出子集即拒絕」控制；(b) 閘門之外的其他防線（`on.issues.types`、job 層 `permissions`）不在本節範圍（permissions 由 `permissions_drift` 管）；(c) 範本本身若被改錯，工具會忠實地以錯的範本為準——golden 測試使「改範本」與「改常數」必須在同一個 PR 內一起出現並經審查；(d) 空白不具語意、雙引號載入失敗兩點為推論，未在 GitHub 實機驗證。
 
 ### 2.4.2 唯一的豁免機制：`if_digests`
 
@@ -238,12 +286,12 @@
 | `pin_split` | warn | 同 repo 內，`pin_groups` 的同一組 kind 的 `uses` ref 不相同；`detail.refs` 列各 job 的 ref |
 | `pin_not_allowed` | error | 政策 `allowed_pins` 非空，且某 job 的 ref 不在其中 |
 | `pin_stale` | warn（`behind`、`ahead_of_latest`）／error（`not_ancestor`）／info（`unknown`） | 快照層（§3.1）：`behind`＝ref 落後最新 ref 超過 `max_behind`；`not_ancestor`＝compare 顯示 pin 與最新 ref 分岔（`diverged`）或 `unknown_pin`（compare 404／422）；**`ahead_of_latest`（warn）＝compare 為 `behind`，即 pin 比 `--latest-ref` 還新（pin 含有最新 ref 之後的 commit）**，通常是 `--latest-ref` 傳得太舊，不是該 repo 的錯，但工具無法據此判斷落後與否，故 warn 請人看；`unknown`＝快照沒有該 ref 的 compare 資料（`unavailable`、離線手寫快照缺） |
-| `gate_missing` | error | task job 在 caller 有 `on.issues` 時**沒有 `if`**（§2.4 步驟 2）；政策 `gate.mode == "not_required"` 時降為 info；不可被摘要豁免 |
-| `gate_nonstandard` | error（一律；`not_required` 時降為 info） | task job 的閘門 `state == nonstandard`（§2.4）：`if` 正規化後不是範本閘門。`detail.reason` ∈ `not_exact`（形狀不同：括號內 `\|\|`、`!=`、追加 `&&`／`\|\|`、單獨子句、換序、缺 schedule 子句…）、`roles_extra`（角色多於允許集合，例如 `NONE`）、`roles_missing`（缺核心角色 `OWNER`／`MEMBER`／`COLLABORATOR`）、`unparseable_if`（括號、引號或 `${{` 不平衡）；**`reason` 只是診斷，嚴重度與是否 exit 4 都不看它**（`--fail-on error` 會因它失敗）。唯一豁免是政策 `repos.<name>.if_digests`（§2.4.2）或一般 waiver |
+| `gate_missing` | error | task job 在 caller 有 `on.issues` 時**沒有 `if`**（§2.4 G-2）；政策 `gate.mode == "not_required"` 時降為 info；不可被摘要豁免 |
+| `gate_nonstandard` | error（一律；`not_required` 時降為 info） | task job 的閘門 `state == nonstandard`（§2.4）：`if` 正規化後的子句集合不等於範本三子句。`detail.reason` ∈ `not_exact`（形狀不同：括號內 `\|\|`、`!=`、追加 `&&`／`\|\|`、單獨子句、缺子句、多出的子句、換序的 `contains`…）、`roles_unparseable`（角色清單不是 JSON 陣列）、`roles_invalid`（元素不是四個正式角色名之一：`NONE`、小寫、縮寫、空字串、非字串；或空陣列）、`roles_extra`（角色超出政策允許集合 `A`；`A` 只能是四個正式角色的子集，所以只有政策收窄時才會出現）、`roles_missing`（缺核心角色 `OWNER`／`MEMBER`／`COLLABORATOR`）、`unparseable_if`（括號、引號、`${{`／`}}` 不平衡或有空子句）、`non_ascii_in_expr`（運算式位置有 ASCII 空白與可見 ASCII 以外的字元）、`quote_rewrite_unsafe`（雙引號 `fromJSON` 不符改寫條件）；**`reason` 只是診斷，嚴重度與是否 exit 4 都不看它**（`--fail-on error` 會因它失敗）。唯一豁免是政策 `repos.<name>.if_digests`（§2.4.2）或一般 waiver |
 | `issue_trigger_missing` | error | 範本同 kind job 有 issues 觸發與閘門（`state == ok`），而 caller 的該 job 是 `no_issues`（`detail.reason` 只有 `no_on_issues`＝caller 檔無 `on.issues`；有 `on.issues` 但 `if` 不是範本閘門者歸 `gate_nonstandard`，不在此重複報）；政策 `gate.mode == "not_required"` 時降為 info |
 | `if_differs` | info | `if` 與範本同 kind 的 `if` 正規化後不同（事實揭露）。**抑制**（同一 job 已有更具體的說明就不重複）：該 job 的閘門分析結果會產生 `gate_missing`、`gate_nonstandard` 或 `issue_trigger_missing` 任一者時不報（以規則的原始判定為準，不論之後被降級、waived 或被摘要豁免）；兩邊 `if` 皆缺時不報。範本同 kind 沒有 `if` 或 caller 無同 kind 範本（`legacy`）→ 不適用 |
 | `cron_differs` | warn | `on.schedule` 的 cron 集合與範本不同，且不在政策 `cron_allow`（每個 cron 字串逐一判） |
-| `cron_if_mismatch` | error | job `if` 內 `github.event.schedule == '<X>'` 的 `<X>` 不在 `on.schedule` 中（periodic §6：逐字相同，否則排程時 job 被跳過） |
+| `cron_if_mismatch` | error | job `if` 正規化後的頂層子句中，形如 `github.event.schedule == '<X>'`（§2.4 的 `S` 形狀）者，其 `<X>` 不在 `on.schedule` 中（`n1 is None` 時不檢查）（periodic §6：逐字相同，否則排程時 job 被跳過） |
 | `runs_on_differs` | warn | `with.runs-on` 與範本（缺＝`ubuntu-latest`）不同，且不在政策 `runs_on` 白名單（比對前去除外層空白與引號差異） |
 | `permissions_drift` | error（`excess`、`missing`）／warn（`toplevel`） | `detail.reason`：`excess`＝job `permissions` 有範本沒有的鍵、或任何 `write`／`read-all`／`write-all`；`missing`＝缺範本同 kind 所需的 `read` 鍵（呼叫端授權不足，reusable workflow 啟動即失敗）；`toplevel`＝頂層 `permissions` 不是空映射（範本為 `{}`）；**適用所有解析成功、`role` 為 `caller` 或 `legacy` 的檔（含只有舊入口 job 的檔，L-8）**，`file` 為該檔、`job` 為 `null`；job 層的 `excess`／`missing` 只看有範本的 kind（`legacy` job 不檢查） |
 
@@ -286,7 +334,7 @@
 | `read_failed` | `reason` ∈ §5.5 清單 |
 | `file_skipped` | `reason` = `too_large`；`size` |
 | `no_caller`、`legacy_entry`、`gate_missing` | （空） |
-| `gate_nonstandard` | `reason` ∈ {`not_exact`,`roles_extra`,`roles_missing`,`unparseable_if`}；`if_sha256`；`roles`（角色清單；僅 `roles_extra`／`roles_missing`）；`extra`（僅 `roles_extra`）；`missing`（僅 `roles_missing`） |
+| `gate_nonstandard` | `reason` ∈ {`not_exact`,`roles_unparseable`,`roles_invalid`,`roles_extra`,`roles_missing`,`unparseable_if`,`non_ascii_in_expr`,`quote_rewrite_unsafe`}；`if_sha256`；`roles`（角色清單；僅 `roles_extra`／`roles_missing`）；`extra`（僅 `roles_extra`）；`missing`（僅 `roles_missing`） |
 | `unparseable` | `parse_code` ∈ §2.2 代碼（引擎路徑不產生 `empty_file`、`too_large`）∪ {`field_malformed`}；`line`；`field` ∈ {`on`,`schedule`,`permissions`,`runs_on`,`with`,`if`,`uses`} |
 | `unknown_entry` | `entry` |
 | `unknown_with_key` | `key` |
@@ -378,7 +426,7 @@ mcq-report drift \
 - `allowed_pins`：40 碼小寫 SHA 白名單；非空時所有 job 的 ref 必須在內（凍結版本用）。
 - `max_behind`：非負整數（物件值拒絕，§3.1）。
 - `legacy`：`"forbid"`｜`"allow"`。
-- `gate.mode`：`"required"`｜`"not_required"`；`gate_roles_allowed`：`null` 表示用範本的角色集；否則是角色陣列（每個 `^[A-Z_]{1,32}$`，至多 10 個），作為**允許的角色集合 `A`**（§2.4 步驟 5：caller 的角色多於 `A` → `roles_extra` error；缺核心角色 → `roles_missing` error）。
+- `gate.mode`：`"required"`｜`"not_required"`；`gate_roles_allowed`：`null` 表示四個正式角色（等同範本的角色集）；否則必須是 `OWNER`／`MEMBER`／`COLLABORATOR`／`CONTRIBUTOR` 的**非空子集**（元素逐字、大小寫敏感，不得重複以外的任何其他值；`NONE`、`FIRST_TIME_CONTRIBUTOR`、小寫、非字串、空陣列、非陣列 → exit 2 `bad_policy`），作為**允許的角色集合 `A`**（§2.4 G-7：caller 的角色超出 `A` → `roles_extra` error；缺核心角色 → `roles_missing` error）。因此 caller 的角色集合 ⊆ `A` ⊆ 四個正式角色，政策**只能收窄**，不能讓 `NONE` 或任何其他角色變成合法；放寬只能走 `if_digests`（可稽核，§2.4.2）。
 - `runs_on`：標籤字串清單，每個須符合 §3.2 的 runner 標籤規則（單一標籤；多標籤陣列以其 JSON 正規化字串，如 `"[\"self-hosted\",\"linux\"]"`，亦須符合）。
 - `if_digests`：**只能出現在 `repos.<name>`**（`defaults.if_digests` 必須為空，非空 → `bad_policy`）；項目為 `{sha256, reason}`，`sha256` 是 `if` 正規化文字 `N1` 的 sha256（64 碼小寫 hex，取自報告 `detail.if_sha256`），`reason` 非空必填；**唯一的閘門豁免機制**，對 `gate_nonstandard` 的任何 `reason` 生效，對 `gate_missing` 無效（§2.4.2）。
 - `waivers[]`：`{code, job?, file?, reason}`；`reason` 非空必填。符合者的 finding 仍列出，`waived: true`、帶 `waiver_reason`，不計入漂移與 exit code。`code` 必須是 §3 的已知代碼。
@@ -464,7 +512,7 @@ mcq-report drift \
 }
 ```
 
-- `status`：`ok`、`read_failed`、`excluded`。`files[].role`：`caller`、`legacy`、`ignored`、`unparseable`、`unknown`（§2.1.1）。`jobs[].gate` 為有範本閘門的 kind（目前 task）的 `{"state","roles","matches_template","if_sha256"}`，其餘 kind 為 `null`；`state` ∈ {`ok`,`missing`,`nonstandard`,`no_issues`}；`roles` 只在正規化後與範本閘門逐字相同（`ok`、`roles_extra`、`roles_missing`）時有值，否則 `null`；`matches_template` ＝ `N1` 與範本的 `N1` 完全相同。`summary.waived` 為所有被豁免 finding 的數量；`summary.waived_digests` 逐筆列出被 `if_digests` 豁免者（`{repo, file, job, if_sha256, reason}`，依 repo／file／job 排序，§2.4.2）——這是為了讓摘要豁免**不可沉默**（brief 稱 `waived: [...]`；因 `summary.waived` 已是整數計數，改以 `waived_digests` 命名，避免改型別）。
+- `status`：`ok`、`read_failed`、`excluded`。`files[].role`：`caller`、`legacy`、`ignored`、`unparseable`、`unknown`（§2.1.1）。`jobs[].gate` 為有範本閘門的 kind（目前 task）的 `{"state","roles","matches_template","if_sha256"}`，其餘 kind 為 `null`；`state` ∈ {`ok`,`missing`,`nonstandard`,`no_issues`}；`roles` 只在 G-6 取得角色集合（`ok`、`roles_extra`、`roles_missing`）時有值，否則 `null`；`matches_template` ＝ `N1` 與範本的 `N1` 完全相同。`summary.waived` 為所有被豁免 finding 的數量；`summary.waived_digests` 逐筆列出被 `if_digests` 豁免者（`{repo, file, job, if_sha256, reason}`，依 repo／file／job 排序，§2.4.2）——這是為了讓摘要豁免**不可沉默**（brief 稱 `waived: [...]`；因 `summary.waived` 已是整數計數，改以 `waived_digests` 命名，避免改型別）。
 - **決定性**：`repos` 依 `repo.lower()`；`files` 依 `name`；`jobs` 依 `(file, job)`；`findings` 依 `(severity 排序 error<warn<info, code, file, job)`；`pins` 依 `ref`；`by_code` 含 §3 的全部代碼並補 0；序列化用 `common.render_json`；不含時間戳、不含 workflow 原文、不含任何 token 或路徑以外的環境資訊。**所有字串欄位皆已通過 §3.2 驗證**。
 - `with_drift`：至少有一個**未豁免**、嚴重度 ≥ `fail_on`、且**會計入漂移**的 finding 的 repo 數；`read_failed` 與 `file_skipped` 不計入（它們驅動 `incomplete`，不驅動漂移，§4.5）。`incomplete`：有 `read_failed` repo。`skipped_files`：`file_skipped` 的檔數。
 - Markdown（`render_md`）：摘要表（repo 數、漂移數、pin 分布與落後數、各代碼計數）＋逐 repo 的 finding 表（代碼、嚴重度、位置、關鍵 detail）；`waived` 另列一節；位元組決定性；同樣只用 §3.2 驗證後的值。
@@ -482,7 +530,7 @@ mcq-report drift \
 
 - **兩者同時成立時 `4` 優先**。理由：漂移是**已確認的事實**（缺的 repo 只可能增加漂移，不會抵銷它），可直接行動；`3` 單獨出現代表「結果不可信、可重試」。兩個訊號都不遺失：`summary.incomplete` 與 `summary.with_drift` 永遠都寫在報告裡，排程端若要區分，讀 JSON 而不是只看 exit code。
 - 單一 repo 讀取失敗不中止其他 repo；報告照出。
-- 錯誤碼（exit 2）：`bad_arguments`、`bad_policy`、`bad_snapshot`、`bad_template`（範本或 reusable 無法解析，或範本 task 的閘門辨識不到 `ok`）、`bad_repos`、`bad_latest_ref`、`unreadable`、`bad_json`、`unsafe_path`、`private_in_repo`、`no_run`（`--offline` 無可用快照）、`write_failed`、`chmod_failed`；`gh_unavailable`（找不到 `gh`）。（`unparseable` 是**列內 finding**，不是 exit 2。）
+- 錯誤碼（exit 2）：`bad_arguments`、`bad_policy`、`bad_snapshot`、`bad_template`（範本或 reusable 無法解析，或範本 task 的 `if` 經 §2.4 判定不是 `ok`）、`bad_repos`、`bad_latest_ref`、`unreadable`、`bad_json`、`unsafe_path`、`private_in_repo`、`no_run`（`--offline` 無可用快照）、`write_failed`、`chmod_failed`；`gh_unavailable`（找不到 `gh`）。（`unparseable` 是**列內 finding**，不是 exit 2。）
 
 ---
 
@@ -626,10 +674,11 @@ class RepoCtx:                                           # 唯讀；規則只看
     latest: dict; behind: dict       # 快照的 latest 與 behind
 Rule = tuple[str, "Callable[[RepoCtx], list[Finding]]"]  # (代碼, 條件函式)
 DEFAULT_RULES: tuple[Rule, ...]                          # 每個 §3 代碼恰一列
-GATE_REFERENCE: str                                      # §2.4：含 <ROLES>、<CRON> 兩個槽的範本閘門字面常數
-def normalize_if(text: str) -> str | None: ...           # §2.4 的 N1；不平衡等失敗回 None；不拋例外
+GATE_CLAUSES: dict                                       # §2.4：G／S／D 三個子句的常數（G_PREFIX、G_SUFFIX、S_PREFIX、D_FIXED）
+class NormResult(NamedTuple): n1: str | None; clauses: tuple[str, ...]; reason: str | None
+def normalize_if(text: str) -> NormResult: ...           # §2.4.a N-1…N-7；失敗 n1 為 None、reason 見 §2.4；不拋例外
 def analyze_gate(if_text: str | None, has_issues_trigger: bool,
-                 roles_allowed: frozenset[str]) -> dict: ...   # {"state","reason","roles","if_sha256"}
+                 roles_allowed: frozenset[str]) -> dict: ...   # {"state","reason","roles","if_sha256","extra","missing","crons"}
 
 # mcqreport/private_path.py（自 mcqweekly/safety.py 搬入；safety 重新匯出同一物件）
 def real_path(path: str) -> Path: ...
@@ -687,13 +736,13 @@ def run_collect_callers(repos_path, policy_path, latest_ref, work, *, collect_on
 | **C-7** | `pin_invalid`：`uses` ref 為短 SHA／tag／`main`／空 → `reason: uses_not_sha`（error）；`qmetrics-ref` 非 SHA → `qmetrics_not_sha`（warn）；缺 → `qmetrics_missing`（error）；兩者皆 SHA 而不同 → `ref_mismatch`（error）；全合規 → 無 `pin_invalid`。 |
 | **C-8** | `pin_groups == [["code","task"]]` 且兩 job 的 `uses` ref 不同 → `pin_split`（`detail.refs` 列兩 ref）；`pin_groups == []` 同樣輸入 → 無 `pin_split`；`allowed_pins` 非空且 ref 不在內 → `pin_not_allowed`。 |
 | **C-9** | `pin_stale`：快照 `behind[ref].status == "ok"` 且 `behind_by > max_behind` → `reason: behind`（warn）；`≤` → 無 finding（報告列 `behind` 數字）；`not_ancestor`／`unknown_pin` → `reason: not_ancestor`（error）；`ahead_of_latest`（compare `behind`：pin 比 latest 新）→ `reason: ahead_of_latest`（warn，`behind_by` 0）；快照無該 ref 資料或 `unavailable` → `reason: unknown`（info）；`max_behind` 為整數，物件值 → exit 2 `bad_policy`（C-16）。**快照層：以手寫 `snapshot.json` 測，不經 `gh`。** |
-| **C-10** | `normalize_if`／`analyze_gate`（§2.4）：以 §2.4 變形表的 12 列做表驅動測試，每列恰一個確定結果——`ok` 列（1–4）→ `state: ok`、`roles` 為正規化後的集合；`gate_nonstandard` 列（5–12）→ 對應 `reason`（`roles_missing`／`roles_extra`／`not_exact`／`unparseable_if`）；`has_issues_trigger` 為假 → `no_issues`（不分析 `if`）；有 `on.issues` 而 `if` 缺 → `missing`；**性質測試**（固定種子，對表內變形做字元突變、括號與運算子插入）：凡 `analyze_gate` 回 `ok`，其 `N2` 必逐字等於 `GATE_REFERENCE`（不存在「ok 但 `N2` 不同」的路徑）；`normalize_if` 冪等（`N1(N1(x)) == N1(x)`）、只回 `str` 或 `None`、不拋例外；引號內空白不折疊（`'a  b'` 與 `'a b'` 的 `N1` 不同）；`has_issues_trigger` 的來源：`on` 為映射看鍵、純量看值、序列看元素（`on: issues`、`on: [push, issues]` → 真）。 |
-| **C-11** | 閘門與政策：`missing` → `gate_missing`（error）；`nonstandard` → `gate_nonstandard`（**error，無論 `reason`**；以 `--fail-on error` 執行時 `roles_extra` 與 `not_exact` 都必須 exit 4，H-B）；`gate.mode == "not_required"` 時 `gate_missing`／`gate_nonstandard`／`issue_trigger_missing` 皆為 info；`gate_roles_allowed` 為 `null` 時多一個 `FIRST_TIME_CONTRIBUTOR` → `roles_extra`，政策列入該角色後 → `ok`；缺核心角色 → `roles_missing`、只缺 `CONTRIBUTOR` → `ok`（`jobs[].gate.roles` 為 3 個；`if_differs` info）。**`if_digests`**：任何 `gate_nonstandard`（四種 `reason` 皆然）的 `detail.if_sha256` 在該 repo 的 `if_digests` 內 → `waived: true`、`waiver_reason` ＝ 該筆 `reason`、不計入漂移與 exit code，並出現在 `summary.waived_digests` 與 `summary.waived`；摘要差一個字元、或出現在別的 repo 的 `if_digests` → 不豁免；`gate_missing` 不可被摘要豁免；`defaults.if_digests` 非空 → exit 2 `bad_policy`；摘要豁免不影響同一 job 的其他 finding；一般 `waivers`（`code: gate_nonstandard`）同樣可豁免且不列入 `waived_digests`。 |
+| **C-10** | `normalize_if`／`analyze_gate`（§2.4，規範性逐步規格）：(a) 以 §2.4 變形表的 31 列做表驅動測試，每列恰一個確定結果——`ok` 列（1–7）→ `state: ok`、`roles` 為 `S` 的排序清單；`gate_nonstandard` 列（8–30）→ 對應 `reason`（`roles_missing`／`roles_extra`／`roles_invalid`／`roles_unparseable`／`not_exact`／`non_ascii_in_expr`／`quote_rewrite_unsafe`／`unparseable_if`）；第 31 列：`has_issues_trigger` 為假 → `no_issues`（不分析 `if`）、有 `on.issues` 而 `if` 缺 → `missing`；(b) **逐步契約**：N-1…N-7、G-1…G-9 每一步各有至少一個輸入證明其輸出與失敗去向（例如：N-1 的 `non_ascii_in_expr` 對 NBSP／U+3000／U+200B／全形括號／`\x0b`／NUL 各一例；N-2 的四種 `quote_rewrite_unsafe` 與一個成功改寫；N-5 剝殼與 `${{`／`}}` 殘留；N-6 的括號內 `\|\|` 被攤平、字面量內 `\|\|` 不切、空子句；G-4 四個分支；G-5 兩個不同 `G`；G-6 的 `not_exact`／`roles_unparseable`／`roles_invalid` 分界；G-7 的 `roles_extra`／`roles_missing`／`ok`）；(c) **性質測試**（固定種子，對範本與表內變形做字元突變、括號與運算子插入、Unicode 空白插入）：凡 `analyze_gate` 回 `ok`，其 `clauses` 的每個子句都恰屬 `G`／`S`／`D` 形狀、三種皆有、`G` 恰一個，且 `roles ⊆` 四個正式角色（不存在「ok 但形狀或角色不同」的路徑）；`normalize_if` 冪等（`N1(N1(x)) == N1(x)`）、只回 `NormResult`、不拋例外；字面量內空白不折疊（`'a  b'` 與 `'a b'` 的 `N1` 不同）；(d) 角色集合 `S` 必須等於 JSON 解碼集合（`"\u004fWNER"` → `OWNER`，`"NO\u004eE"` → `roles_invalid`）；(e) `has_issues_trigger` 的來源：`on` 為映射看鍵、純量看值、序列看元素（`on: issues`、`on: [push, issues]` → 真）。 |
+| **C-11** | 閘門與政策：`missing` → `gate_missing`（error）；`nonstandard` → `gate_nonstandard`（**error，無論 `reason`**；以 `--fail-on error` 執行時每一種 `reason`——`roles_invalid`、`roles_extra`、`not_exact` 等——都必須 exit 4，H-B）；`gate.mode == "not_required"` 時 `gate_missing`／`gate_nonstandard`／`issue_trigger_missing` 皆為 info；`gate_roles_allowed` 為 `null` 時多一個 `NONE` 或 `FIRST_TIME_CONTRIBUTOR` → `roles_invalid`（不是 `ok`，政策也無法使其為 `ok`，R-3）；政策 `gate_roles_allowed: [OWNER, MEMBER]` 而 caller 為四個正式角色 → `roles_extra`（`extra` ＝ `COLLABORATOR`、`CONTRIBUTOR`）；缺核心角色 → `roles_missing`、只缺 `CONTRIBUTOR` → `ok`（`jobs[].gate.roles` 為 3 個；`if_differs` info）。**`if_digests`**：任何 `gate_nonstandard`（八種 `reason` 皆然）的 `detail.if_sha256` 在該 repo 的 `if_digests` 內 → `waived: true`、`waiver_reason` ＝ 該筆 `reason`、不計入漂移與 exit code，並出現在 `summary.waived_digests` 與 `summary.waived`；摘要差一個字元、或出現在別的 repo 的 `if_digests` → 不豁免；`gate_missing` 不可被摘要豁免；`defaults.if_digests` 非空 → exit 2 `bad_policy`；摘要豁免不影響同一 job 的其他 finding；一般 `waivers`（`code: gate_nonstandard`）同樣可豁免且不列入 `waived_digests`。 |
 | **C-12** | `expected_jobs`：缺的 kind → `job_shape`（`detail.missing`，error）；多出的 kind → `job_shape`（`detail.unexpected`，warn）；`expected_jobs == []` → repo `status: "excluded"`、無 `no_caller`／`job_shape.unexpected`；無任何含 MCQ 引用的檔且 `expected_jobs` 非空 → `no_caller`。 |
 | **C-13** | `kind == legacy` 的 job → `legacy_entry`（error；`legacy: "allow"` → info）；其 pin 仍列入 `summary.pins`。 |
 | **C-14** | `runs_on_differs`／`cron_differs`／`cron_if_mismatch`／`permissions_drift`：偏離範本且不在政策白名單 → 對應代碼；在白名單 → 無；`if` 內 cron 不在 `on.schedule` → `cron_if_mismatch`；job 權限含 `write` 或多出鍵 → `permissions_drift`（`excess`）；缺所需 `read` → `permissions_drift`（`missing`）；頂層 `permissions` 非 `{}` → `permissions_drift`（`toplevel`，warn；**含只有 `legacy` job 的檔**，L-8；`legacy` job 不做 job 層 `excess`／`missing`）。**`if_differs`（info）**（M-3）：`if` 與範本同 kind 的 `if` 正規化後不同 → `if_differs`；但同一 job 已產生 `gate_missing`／`gate_nonstandard`／`issue_trigger_missing` 任一者（不論之後 waived 或被摘要豁免），或 `legacy`（無範本）→ **不**報 `if_differs`；兩者相同或僅差空白／折行 → 不報。 |
 | **C-15** | waiver：符合 `{code, job?, file?}` 的 finding `waived: true` 且帶 `waiver_reason`，不計入 `with_drift` 與 exit code，仍出現在 `findings` 與 `summary.waived`；缺 `reason`、未知 `code` → exit 2 `bad_policy`。 |
-| **C-16** | 政策驗證：`kind`／`schema_version`（非整數 1、`true`、`1.0` → 拒）、未知鍵、`repos` 中不在快照內的 repo、`allowed_pins` 非 40 碼小寫 hex、`mcq_repo` 非 `OWNER/REPO`、`max_behind` 為物件或負數、`gate.mode` 不在列舉、`runs_on`／`gate_roles_allowed` 不合 §3.2 字集、`defaults.if_digests` 非空、`if_digests` 項缺 `reason` 或 `sha256` 非 64 碼小寫 hex → exit 2 `bad_policy`，不寫輸出。 |
+| **C-16** | 政策驗證：`kind`／`schema_version`（非整數 1、`true`、`1.0` → 拒）、未知鍵、`repos` 中不在快照內的 repo、`allowed_pins` 非 40 碼小寫 hex、`mcq_repo` 非 `OWNER/REPO`、`max_behind` 為物件或負數、`gate.mode` 不在列舉、`runs_on` 不合 §3.2 字集、`defaults.if_digests` 非空、`if_digests` 項缺 `reason` 或 `sha256` 非 64 碼小寫 hex → exit 2 `bad_policy`，不寫輸出。**`gate_roles_allowed`（R-3）**：只接受 `null` 或 `OWNER`／`MEMBER`／`COLLABORATOR`／`CONTRIBUTOR` 的非空子集；`["NONE"]`、`[]`、四角色加 `NONE`、`["owner"]`（小寫）、`"OWNER"`（非陣列）、`[1]`、`["FIRST_TIME_CONTRIBUTOR"]` → exit 2 `bad_policy`、不寫輸出；`["OWNER","MEMBER","COLLABORATOR"]`、`["OWNER"]` → 接受；`defaults` 與 `repos.<name>` 兩層都適用。 |
 | **C-17** | 快照驗證：缺 `snapshot.json`、錯 `kind`／版號、`path` 為絕對路徑或含 `..` 或 symlink 或 `resolve` 後跑出 `files/`（範本：`template/`）、`files[].name` 不合檔名規則、`sha256` 非 64 碼 hex 或與實檔不符、`size` 不符、repo 重複／未排序、缺 `template.reusables` → exit 2 `bad_snapshot`；單一 repo `status: "read_failed"` → 該列 `status: "read_failed"`＋`read_failed` finding，整體 exit 3（無漂移時）、報告照出。 |
 | **C-18** | 輸出決定性：同輸入連跑兩次，JSON 與 Markdown 位元組相同；無時間戳；`repos`、`files`、`jobs`、`findings`、`pins` 依 §4.4 排序；`by_code` 含全部 20 個代碼並補 0。 |
 | **C-19** | exit code：無未豁免漂移且無 `incomplete` → 0；有 `read_failed` 而無達門檻漂移 → 3；有 finding ≥ `--fail-on`（未豁免；`read_failed`、`file_skipped` 不算）→ 4 且 `--out` 已寫；**兩者同時成立 → 4**，且 `summary.incomplete == true` 與 `summary.with_drift ≥ 1` 同時出現在報告；`--fail-on error` 時僅 warn → 0；參數／政策／快照／範本錯 → 2（stderr 單行 `mcq-report: error <code>: …`）且不寫 `--out`／`--md`（驗證全部在寫檔之前）。 |
@@ -702,7 +751,7 @@ def run_collect_callers(repos_path, policy_path, latest_ref, work, *, collect_on
 | **C-22** | 讀取層隔離：`--work` 在 git 工作樹內 → exit 2 `private_in_repo`、0 次 `gh`；單一 repo 列目錄失敗 → 該 repo `read_failed`、其餘照跑、exit 3。**PR-3b（blob 快取）**：暖快取重跑取檔呼叫為 0；快取檔內容被竄改（blob sha 不符）→ 丟棄重抓。 |
 | **C-23** | 節流與限流：所有 `gh` 呼叫（`rate_limit` 除外）受 `Pacer` 節流；rate limit／`QuotaStop` 立即中止、已完成 repo 的快照與報告照出、其餘記 `read_failed`、exit 3。 |
 | **C-24** | 發佈與一站式的 exit 2 時機（M-1）：政策 schema 錯、政策 `repos` 的鍵不在 `--repos` 清單、`--work` 在 git 樹內 → exit 2 且 **0 次 `gh`**、`<work>` 內無 `runs/<NNN>`（含 `.partial`）、`out.json` 不動；`bad_latest_ref`、`bad_template`（範本或 reusable 無法解析，或範本 task 閘門非 `ok`）→ exit 2、**僅發出解析 ref 與取範本的呼叫（≤ 4）**、無 `runs/<NNN>`、`out.json` 不動；寫入途中 I/O 失敗（`write_failed`）→ exit 2、`runs/<NNN>` 不出現、`runs/<NNN>.partial` 被移除（盡力）、舊 `out.json` 不動；一站式 `--collect-only` 產出的快照可直接交給 `mcq-report drift`。**PR-3b（`--offline`）**：零 `gh`、使用 `out.json` 的快照，位元組與線上同政策的結果相同；無 `out.json` → exit 2 `no_run`。 |
-| **C-25** | 範本自檢（一致性鎖）：以範本 caller 自身為唯一 caller 檔（`acme/self`）、快照內 `behind` 手寫為 `ok`／0、政策 **`pin_groups: []`**（範本本身的 code 與 task 即不同 pin——兩個 reusable 各有自己的發佈點——故自檢政策必須明確不要求同 pin，不是預設政策的例外）、其餘取預設 → 得到**零 finding**（範本 task 閘門的 `state` 為 `ok`）；**golden 鎖**：範本 task job 的 `if` 經 `normalize_if`＋槽代換後，逐字等於測試內寫死的 `GATE_REFERENCE` 字面常數（單獨改範本或單獨改常數都使此測試失敗，§2.4.1(4)）；且 repo 內兩個真實 reusable workflow 皆能被 `wfparse` 解析、`on.workflow_call.inputs` 皆含範本 `with` 的全部鍵。 |
+| **C-25** | 範本自檢（一致性鎖）：以範本 caller 自身為唯一 caller 檔（`acme/self`）、快照內 `behind` 手寫為 `ok`／0、政策 **`pin_groups: []`**（範本本身的 code 與 task 即不同 pin——兩個 reusable 各有自己的發佈點——故自檢政策必須明確不要求同 pin，不是預設政策的例外）、其餘取預設 → 得到**零 finding**（範本 task 閘門的 `state` 為 `ok`）；**golden 鎖（R-2）**：範本 task job 的**完整** `if`（含 issues、schedule、dispatch 三個子句）經 `normalize_if` 後，`clauses` 恰為三個，且與 §2.4 子句表一一對應——`G` 子句＝ `G_PREFIX` ＋範本的角色 JSON ＋ `G_SUFFIX`、`S` 子句符合 `S` 形狀、`D` 子句逐字等於 `D_FIXED`（測試內寫死的字面常數）；`analyze_gate(範本 task if, True, 四個正式角色)` ＝ `ok`、不得是 `bad_template`（單獨改範本或單獨改常數都使此測試失敗，§2.4.1(5)）；且 repo 內兩個真實 reusable workflow 皆能被 `wfparse` 解析、`on.workflow_call.inputs` 皆含範本 `with` 的全部鍵。 |
 | **C-26** | `issue_trigger_missing`：範本 task 有 `on.issues` 與閘門；caller 檔無 `on.issues` → `reason: no_on_issues`（唯一 reason；error，**不為 `not_applicable`**；有 `on.issues` 但 `if` 不是範本閘門者屬 `gate_nonstandard`，不在此重複報）；`on: issues`（純量）與 `on: [push, issues]`（序列）視為有 issues 觸發（不報 `no_on_issues`），`on: push`／`on: [push]` 視為無（L-3）。範本同 kind 本身也是 `no_issues`（如 code job）→ 不報。 |
 | **C-27** | `unknown_with_key`：job 的 `with` 鍵不在對應 reusable 的 `workflow_call.inputs` 集合 → 每個壞鍵一筆 `unknown_with_key`（error）；拼錯的 `runs_on`（底線）因此被抓出；`legacy` job 不檢查；`detail.key` 通過 §3.2 驗證。 |
 | **C-28** | 輸出欄位驗證（M1）：對 §3.2 每個欄位，餵入**非法值**（超長、含空白或控制字元、`${{ … }}`、不在 enum 的 permissions 值、非 `[A-Z_]` 的角色、含 `/` 的檔名、超範圍整數）→ 輸出中該值為 `"<invalid>"` 並有一筆 `unparseable`（`field_malformed`、對應 `field`）；餵入各欄位的**邊界合法值**（恰為長度上限、合法字集全集）→ 原樣輸出；引擎收到規則回傳 `detail` 含未列於 §3.2 的鍵 → 該鍵被丟棄；輸出（JSON 與 Markdown）以含特徵字串的 fixture 斷言**找不到** workflow 原文片段。 |
@@ -732,12 +781,17 @@ def run_collect_callers(repos_path, policy_path, latest_ref, work, *, collect_on
 | `stale_unknown` | 手寫快照缺該 ref 的 `behind` | `pin_stale`（`unknown`，info） |
 | `stale_ahead` | 手寫快照 `status: ahead_of_latest`（pin 比 latest 新） | `pin_stale`（`ahead_of_latest`，warn） |
 | `gate_missing` | task job 沒有 `if`（caller 有 `on.issues`） | `gate_missing` |
-| `gate_roles` | 四檔：(1) 少 `CONTRIBUTOR`；(2) 少 `OWNER`；(3) 多 `NONE`（單引號）；(4) 多 `NONE`（雙引號 `fromJSON("[\"…\"]")`） | (1) `ok`＋`if_differs`（info）；(2) `gate_nonstandard`（`roles_missing`）；(3)(4) `gate_nonstandard`（`roles_extra`）；(2)(3)(4) 在 `--fail-on error` 下 exit 4（H-B） |
-| `gate_wrapper_ok` | 範本 `if` 的變體：`(T)`、`${{ T }}`、`>-` 折行加多餘空白、雙引號且換序有重複的角色清單（變形表 1–3 列） | 全部 `ok`，無 `gate_*`（`if_differs` 僅在 `N1` 與範本不同時） |
-| `gate_nonstandard_nested_or` | `issues && (author == 'OWNER' \|\| author == 'NONE')`、`issues && (author != 'OWNER' \|\| title == 'x')`（X1、X2） | `gate_nonstandard`（`not_exact`）；加 `waivers` 才 `waived`；`--fail-on error` 下 exit 4 |
-| `gate_nonstandard_append` | `T \|\| github.event_name == 'push'`、`T && …title != ''`、`T \|\| …actor != ''`、`always() && T`、`contains` 換序、只有 issues 子句（V1、V4、V7–V9、V11、V14、V17） | 每檔 `gate_nonstandard`（`not_exact`） |
-| `gate_nonstandard_single` | 單獨 `issues && author != 'OWNER'`、單獨 `author == 'NONE'`、單獨 `author == 'OWNER'`、單獨雙引號擴角色（X3–X5） | 每檔 `gate_nonstandard`（`not_exact`） |
-| `gate_nonstandard_unparseable_if` | `if: ${{ T`（`${{` 不平衡）、引號未閉合、括號不成對；另 `if: ${{ a # b }}`（M-2，截斷後不平衡） | 每檔 `gate_nonstandard`（`unparseable_if`）；無 `unparseable`（檔案本身可解析） |
+| `gate_roles` | 五檔：(1) 少 `CONTRIBUTOR`；(2) 少 `OWNER`；(3) 多 `NONE`（單引號）；(4) 多 `NONE`（雙引號 `fromJSON("[\"…\"]")`）；(5) 四個正式角色，政策 `gate_roles_allowed: [OWNER, MEMBER]` | (1) `ok`＋`if_differs`（info）；(2) `gate_nonstandard`（`roles_missing`）；(3)(4) `gate_nonstandard`（`roles_invalid`）；(5) `gate_nonstandard`（`roles_extra`）；(2)–(5) 在 `--fail-on error` 下 exit 4（H-B） |
+| `gate_roles_invalid` | 角色清單：四角色加小寫 `"none"`；加 `" none"`；加 `"NONE1"`；加 `"NO\u004eE"`；加數字 `1`；加空字串；四角色以 `"NONE"` 取代 `CONTRIBUTOR`；空陣列 `[]`；巢狀 `[["NONE"],…]`；非 JSON（`[CONTRIBUTOR]`）；物件 `{"a":1}`（R-1） | 前九檔 `gate_nonstandard`（`roles_invalid`）；後二檔 `roles_unparseable`；全部 `--fail-on error` 下 exit 4；**無任何一檔為 `ok`** |
+| `gate_wrapper_ok` | 範本 `if` 的變體：範本本身（`>-` 折行，R-2）、`(T)`、`${{ T }}`、`((T))`、多餘空白與換行、三子句換序、子句外多層括號、`G`／`D` 不加括號、cron 與範本不同、多一個 `S` 子句、角色換序重複、`"\u004fWNER"`、雙引號且換序有重複的角色清單（可解析、不含 `'`）（變形表 1–7 列） | 全部 `ok`，無 `gate_*`（`if_differs` 僅在 `N1` 與範本不同時） |
+| `gate_nonstandard_nested_or` | `issues && (author == 'OWNER' \|\| author == 'NONE')`、`issues && (author != 'OWNER' \|\| title == 'x')`（各併上 `S`、`D`；X1、X2）；括號內 `\|\|`（`(G \|\| push) \|\| S \|\| D`） | `gate_nonstandard`（`not_exact`）；加 `waivers` 才 `waived`；`--fail-on error` 下 exit 4 |
+| `gate_nonstandard_append` | `T \|\| github.event_name == 'push'`、`T && …title != ''`、`T \|\| …actor != ''`、`always() && T`、`!(T)`、`contains` 換序、引號內 `\|\|` 偽裝、`'iss''ues'`、`"issues"` 雙引號 `event_name`、三子句改以 `&&` 相接 | 每檔 `gate_nonstandard`（`not_exact`） |
+| `gate_nonstandard_clauses` | 缺 `D`；缺 `S`；只有 `G`；`D` 的 `!=` 改 `==`；`D` 去掉 `inputs.tickets` 條件；兩個不同的 `G` 子句；同子句兩個 `contains`；cron 含字集外字元；cron 超長（R-2） | 每檔 `gate_nonstandard`（`not_exact`） |
+| `gate_nonstandard_nonascii` | 運算式位置的 NBSP（U+00A0）、全形空白（U+3000）、零寬空格（U+200B）、`\x0b`、NUL、全形括號代替空白或括號（R-4）；對照檔：同位置在**字面量內**的 NBSP | 運算式位置各檔 `gate_nonstandard`（`non_ascii_in_expr`）；對照檔 `not_exact` |
+| `gate_nonstandard_dq` | `fromJSON("[\"O'X\"]")`（解碼後含 `'`）、`fromJSON("[OWNER]")`（內容非 JSON）、未閉合、其後不是 `)`（R-5）；對照：`fromJSON("[\"OWNER\",\"NONE\"]")`（可改寫，之後被角色檢查擋下） | 前四檔 `quote_rewrite_unsafe`；對照檔 `roles_invalid` |
+| `gate_nonstandard_single` | 單獨 `issues && author != 'OWNER'`、單獨 `author == 'NONE'`、單獨 `author == 'OWNER'`、單獨 `contains(fromJSON(…), author)`（X3–X5） | 每檔 `gate_nonstandard`（`not_exact`） |
+| `gate_nonstandard_unparseable_if` | `if: ${{ T`（`${{` 不平衡）、`T }}`、引號未閉合、括號不成對、並列的 `${{ G }} \|\| ${{ S }} \|\| ${{ D }}`、尾端或連續的 `\|\|`；另 `if: ${{ a # b }}`（M-2，截斷後不平衡） | 每檔 `gate_nonstandard`（`unparseable_if`）；無 `unparseable`（檔案本身可解析） |
+| `policy_bad_roles` | 政策檔 `gate_roles_allowed` 為 `["NONE"]`、`[]`、四角色加 `NONE`、`["owner"]`、`"OWNER"`、`[1]`（各一份，R-3）；另 `["OWNER","MEMBER","COLLABORATOR"]`、`["OWNER"]`、省略（對照） | 前六份 exit 2 `bad_policy`、不寫輸出；對照三份載入成功 |
 | `gate_digest_waived` | 上列任一檔＋該 repo 的 `if_digests`（含 `reason`）命中其 `if_sha256`；另一 repo 相同文字但**沒有**列摘要；另一政策把摘要放 `defaults` | 第一檔 `waived: true`、列於 `summary.waived_digests`、exit 0（無其他 finding 時）；第二個 repo 仍 error；`defaults` 層摘要 → exit 2 `bad_policy` |
 | `no_issues_trigger` | caller 檔拿掉 `on.issues` | `issue_trigger_missing`（`no_on_issues`） |
 | `task_only` | 只有 task job | 預設 `job_shape`（missing）；`expected_jobs: ["task"]` 無 |
@@ -784,7 +838,7 @@ def run_collect_callers(repos_path, policy_path, latest_ref, work, *, collect_on
 | `pin_not_allowed` | C-8 | `pin_not_allowed` |
 | `pin_stale` | C-9 | `stale_behind`、`stale_not_ancestor`、`stale_ahead`、`stale_unknown`（快照層） |
 | `gate_missing` | C-10、C-11、C-20 | `gate_missing` |
-| `gate_nonstandard` | C-10、C-11、C-20 | `gate_roles`、`gate_nonstandard_nested_or`、`gate_nonstandard_append`、`gate_nonstandard_single`、`gate_nonstandard_unparseable_if`、`gate_digest_waived`（`gate_wrapper_ok` 與 `gate_roles` 的第 1 檔為反例：不得產生） |
+| `gate_nonstandard` | C-10、C-11、C-16（政策）、C-20 | `gate_roles`、`gate_roles_invalid`、`gate_nonstandard_nested_or`、`gate_nonstandard_append`、`gate_nonstandard_clauses`、`gate_nonstandard_single`、`gate_nonstandard_nonascii`、`gate_nonstandard_dq`、`gate_nonstandard_unparseable_if`、`gate_digest_waived`（`gate_wrapper_ok` 與 `gate_roles` 的第 1 檔為反例：不得產生） |
 | `issue_trigger_missing` | C-26 | `no_issues_trigger`、`on_scalar` |
 | `if_differs` | C-14（含抑制規則）、C-18（`by_code` 補 0） | `if_differs`、`if_differs_suppressed` |
 | `cron_differs`、`cron_if_mismatch` | C-14 | `cron_drift` |
@@ -867,14 +921,14 @@ PR-1 與 PR-2 可由不同實作者；PR-3 依賴 PR-1／PR-2 的介面。排序
 | 10 | 預設分支以外的 caller | 不處理（本設計，文件載明）／加 `--ref` | **不處理**；等實際需求 |
 | 11 | 非 `uses:` 的 MCQ 消費者（`git clone --branch`、`git+https://…@`、`pip install …@`） | 納入 v1 掃描／v1 不納入 | **v1 不納入**。原因：這類寫法沒有統一語法（任意 shell 字串、硬編 SHA 核對、不同 tag 命名），要可靠辨識需要另一套規則與誤報管理，而 `uses:` 已涵蓋官方呼叫端；納入會讓 §2.1「只解讀指向 MCQ 的 job」的隱私與誤報邊界失效。**未來接口**：`DEFAULT_RULES` 增列「消費者辨識」規則（輸入為已預掃的檔文字，輸出 `pin_split`／`pin_stale` 同型 finding），引擎與政策 schema 不變（OCP，D9）；屆時需另開單與設計 |
 | 12 | exit code 設計 | 3＝漂移＋不完整共用／3＝不完整、4＝漂移 | **後者**（PM 已選）；同時成立 4 優先（§4.5） |
-| 13 | 閘門判定規則 | 精確比對＋逐 repo `if_digests`（本設計，PM 裁決）／繼續擴充辨識分類 | **精確比對**。代價：與範本逐字不同的等價寫法（例如 `T` 去掉內層括號、多一個 `push` 子句）會報 error，需 `if_digests`；真實 caller 實跑預測前無法保證誤報數（rev139f 的預測是以舊規則得出，不適用，需對真實快照重跑）。範本的 `if` 含每日 schedule 子句，故 `GATE_REFERENCE` 是**整個 `if`**，不是 brief 所稱的單一 issues 子句 |
+| 13 | 閘門判定規則 | 精確比對＋逐 repo `if_digests`（本設計，PM 裁決）／繼續擴充辨識分類 | **精確比對**。代價：形狀與範本不同的等價寫法（例如 `contains` 引數換序、子句內多餘括號、外層加 `always() &&`、多一個 `push` 子句）會報 error，需 `if_digests`；子句順序、子句外括號、空白、整體 `${{ }}` 外殼、角色順序與重複不在此列（正規化處理）。範本的 `if` 有三個頂層子句（issues、schedule、dispatch），所以比對對象是**整個 `if` 的子句集合**，不是單一 issues 子句。真實 caller 重跑（第五輪自查，10 個快照）：7 個 `ok`，3 個 `gate_nonstandard`（皆為真實差異：多一個 bot 登入例外子句且少 `CONTRIBUTOR`；task job 沒有作者閘門 ×2），無新增噪音 |
 | 14 | `if_digests` 項目形狀 | 純 hex 清單／`[{sha256, reason}]`（我的建議） | **`[{sha256, reason}]`**，與 D6「覆寫必須附理由」一致（§2.4.2 漏洞 (i)）；待 PM 確認 |
 | 15 | 離線輸出位置檢查的實作位置 | 搬 `private_location` 到 `mcqreport`（本設計）／在 `mcqreport` 另寫並以測試對齊／放 CLI 共用層 | **搬入 `mcqreport/private_path.py`**，`mcqweekly.safety` 重新匯出（D11）；唯一代價是動既有 `safety.py` 一個檔（行為不變） |
-| 16 | 缺角色的嚴重度 | 缺任何角色皆 error／只缺核心角色 error，其餘為收窄的 ok（本設計） | **後者**：閘門只收窄是安全的，但缺 `OWNER`／`MEMBER`／`COLLABORATOR` 代表合法作者的 issue 不會被收；要求更嚴者可用 `gate_roles_allowed` 縮小 `A` 並調整 `core`（v1 不做） |
+| 16 | 缺角色的嚴重度 | 缺任何角色皆 error／只缺核心角色 error，其餘為收窄的 ok（本設計） | **後者**：閘門只收窄是安全的，但缺 `OWNER`／`MEMBER`／`COLLABORATOR` 代表合法作者的 issue 不會被收；要求更嚴者可用 `gate_roles_allowed` 縮小 `A`（`A` 只能是四個正式角色的非空子集，§4.2；`core` ＝ `{OWNER, MEMBER, COLLABORATOR} ∩ A`） |
 
 ### 風險與未決（由誰決定）
 
-- 閘門判定（§2.4）是對範本的**精確比對**：任何其他寫法（包含各 repo 合理的改寫，例如多一個 `push` 子句、或與範本只差括號位置的等價寫法）都是 `gate_nonstandard`（error）——這是刻意的 fail-loud，**誤報成本由營運面以逐 repo、附理由的 `if_digests` 吸收**，不由工具擴充辨識規則（擴充辨識＝重新引入分類步驟）。是否接受某個非範本寫法，由 PM 與營運面逐案決定；首輪結果若誤報太多，先調整範本或 caller，而不是放寬比對。
+- 閘門判定（§2.4）是對範本的**精確比對**：任何其他寫法（包含各 repo 合理的改寫，例如多一個 `push` 子句、或與範本只差括號位置的等價寫法）都是 `gate_nonstandard`（error）——這是刻意的 fail-loud，**誤報成本由營運面以逐 repo、附理由的 `if_digests` 吸收**，不由工具擴充辨識規則（擴充辨識＝重新引入分類步驟）。是否接受某個非範本寫法，由 PM 與營運面逐案決定；首輪結果若誤報太多，先調整範本或 caller，而不是放寬比對。`gate_roles_allowed` **只能收窄**（四個正式角色的非空子集；其他值 `bad_policy`），所以政策無法讓 `NONE` 變成合法，放寬一律走可稽核的 `if_digests`。
 - `contents` API 取到的是預設分支；範本檔名／入口檔名若日後改名，`drift` 的 §2.1 清單要同步（以 C-25 的範本自檢鎖住範本，入口清單改動屬契約變更，需架構師審）。
 - compare API 對極舊 pin 可能回 404／422，記為 `unknown_pin`（視為 error）；是否需要降級為 warn，待首輪實測。
 - 現有彙總身分只授權 `actions`／`issues` read；未新增 `contents: read` 前，本工具對私有 repo 會得到 403 或 404，成為 `read_failed`，不能驗收（#7，營運面）。
@@ -934,6 +988,8 @@ PR-1 與 PR-2 可由不同實作者；PR-3 依賴 PR-1／PR-2 的介面。排序
 
 ## 審查回應（rev139f → 本修訂 r4）
 
+> 本節是**歷史紀錄**，使用 r4 的名稱（`GATE_REFERENCE`、「步驟 N」、`N2`）；r5 起 §2.4 改為範本三子句的集合比對與 N-／G- 步驟，以 §2.4 為準。
+
 PM 決定停止「逐一辨識變形」，改為結構上沒有分類步驟的精確比對（D10、§2.4）。下表的「舊代碼」指前三輪草稿的 `gate_relaxed`、`gate_unrecognized`、`gate_roles_differ`，已收斂為 `gate_nonstandard`（代碼共 22 → 20）。
 
 | 審查編號 | 怎麼改 | 章節 |
@@ -950,3 +1006,24 @@ PM 決定停止「逐一辨識變形」，改為結構上沒有分類步驟的�
 | **L-4** 非 `uses:` 消費者未在驗收提及 | §10.5 加「已知未覆蓋：N 個」 | §10.5 |
 | PM 裁決：唯一豁免＝`if_digests` | 逐 repo、`[{sha256, reason}]`、對任何 `gate_nonstandard` 生效、`gate_missing` 不可；`summary.waived_digests` 逐筆列出；§2.4.2 檢驗「後門」論證並列四個漏洞與取捨 | §2.4.2、§3.2、§4.2、§4.4、§10.1 C-11、§11 #14 |
 | 設計層發現：範本 `if` 含 schedule 子句 | brief 以為範本閘門是單一 issues 子句；實際 task `if` 是 `(issues 子句) \|\| schedule 子句`，故 `GATE_REFERENCE` 為整個 `if`（含 `<CRON>` 槽），C-25 加 golden 鎖 | §2.4、§10.1 C-25、§11 #13 |
+
+---
+
+## 審查回應（rev139g → 本修訂 r5；第五輪，最後一輪設計修訂）
+
+本輪把 §2.4 寫成**規範性、可逐步機械執行**的規格（N-1…N-7、G-1…G-9：每步有輸入、輸出與失敗去向），不再留「由實作判斷」的空隙。規格以獨立的 stdlib 腳本逐字實作並自查（腳本不進 repo、本文件不引用它）：80 個變形（含審查報告 R-1／R-2／R-3／R-4／R-5 的全部重現輸入、30 個以上新構造的放寬變形）預期結果全部相符，**0 個「`ok` 但語意更寬」**；變形突變 30000 筆中所有 `ok` 皆為 `{G, S, D}` 三種子句的集合且角色 ⊆ 四個正式角色；範本本身判 `ok`；10 個真實 caller 快照為 7 個 `ok`、3 個 `gate_nonstandard`（皆真實差異）。
+
+| 審查編號 | 怎麼改 | 章節 |
+|---|---|---|
+| **R-1**（高）角色清單 S 的擷取未定義，`NONE` 判 ok | G-6 寫死擷取法：只接受恰好一個 `contains(fromJSON('<JSON 陣列>'), github.event.issue.author_association)` 形狀；`<JSON 陣列>` 以 JSON 解析（失敗或非陣列 → `roles_unparseable`）；元素必須是字串且逐字（大小寫敏感）屬於四個正式角色名，空陣列亦然，否則 `roles_invalid`；去重後比較；明禁以正則掃原文。新 reason `roles_unparseable`、`roles_invalid`；變形表第 10–13 列；fixture `gate_roles_invalid`、`gate_roles`（NONE 改 `roles_invalid`）；C-10(d)、C-11 | §2.4 G-6、§2.4.1(3)、§3、§3.2、§10.1、§10.2 |
+| **R-2**（高）範本自己被判 `bad_template` | 範本 task `if` 有三個頂層子句；§2.4 列出切出的子句表（`G`／`S`／`D`，合成寫法）：`D` 為逐字固定子句、`S` 為 cron 槽、`G` 為角色槽；caller 的子句集合必須恰等於範本三子句（順序、重複不拘；每個子句只能是三種形狀之一）；N-6 切子句、G-4／G-5 比對；`GATE_REFERENCE` 單一字串改為 `GATE_CLAUSES`；C-25 golden 改為比對完整 `if` 的三子句，且範本自身 `ok`；變形表第 1 列（範本本身）與第 14 列（缺子句） | §2.4、§2.4.1(1)(5)、§7、§10.1 C-25、§11 #13 |
+| **R-3**（高）政策 `gate_roles_allowed` 可讓 `NONE` 判 ok 且不留痕 | 採審查建議 (a) 的強形：`gate_roles_allowed` 只能是四個正式角色名的非空子集，其他（含 `NONE`、空集合、非陣列、小寫）→ exit 2 `bad_policy`；因此 caller 角色 ⊆ `A` ⊆ 四個正式角色，`ok` 不可能含 `NONE`；放寬只能走 `if_digests`（可稽核）；C-16 補案例；fixture `policy_bad_roles`；變形表政策列 | §2.4 G-7 與「政策只收窄」、§2.4.1(4)、§4.2、§10.1 C-11／C-16、§10.2、§11 #16 |
+| **R-4**（中）空白折疊用 Unicode `isspace()` | N-1 只允許 ASCII 空白（space、tab、`\r`、`\n`）與可見 ASCII；N-3 只折 ASCII 空白；運算式位置的其他字元（NBSP、U+3000、零寬、全形括號、控制字元）→ `non_ascii_in_expr`；字面量內不檢查、原樣保留；§2.3 不再折疊空白；fixture `gate_nonstandard_nonascii`、變形表第 26–27 列 | §2.3、§2.4 N-1／N-3、§2.4.1(2)、§3、§3.2、§10.2 |
+| **R-5**（中）雙引號 `fromJSON` 改寫讓載入失敗的 `if` 判 ok | N-2：只在「`fromJSON(` 後緊接的 JSON 字串字面量、其後緊接 `)`、解碼後不含 `'` 且可被 JSON 解析」時改寫，否則 `quote_rewrite_unsafe`；改寫後仍須通過 G-6 的角色檢查；§2.4.1(2) 誠實標明這是唯一不保持語意的改寫（原文在 GitHub 上多半是載入失敗，fail-closed；推論未驗）；fixture `gate_nonstandard_dq`、變形表第 6、28 列 | §2.4 N-2、§2.4.1(2)、§3、§10.2 |
+| **R-6**（中）原型與文件不一致 | 文件為規範：§2.4 的括號平衡、`${{ }}`、分隔、`${{` 不平衡的偵測（N-4／N-5）都由本節明寫；原型不在 repo、不被引用為依據；變形表重算（31 列＋政策列），並納入審查報告 R-1／R-2／R-3 的全部重現輸入（預期：R-1 的 `"N"`、小寫 `"none"` → `roles_invalid`；R-2 範本 → `ok`；R-3 政策 `NONE` → `bad_policy`） | §2.4、§10.1 C-10 |
+| **L-1** 變形表一列併多種變形 | 拆成獨立列（第 15–18 列各自一個形狀） | §2.4 變形表 |
+| **L-2** `a \|\| b && c` 型寫法 | 現在由 N-6 以頂層 `\|\|` 切子句處理（`&&` 優先序省括號寫法為 `ok`）；仍誤報的形狀列在 §2.4「誤報代價」並指向 `if_digests` | §2.4 |
+| **L-3**（未改）`reason` 精確度 | 缺作者閘門的 caller 仍判 `not_exact`（缺子句）；嚴重度不變，不新增 reason | — |
+| **L-4**（已答）摘要來源不碰撞 | §2.4.a 補一句：`n1` 重新正規化得自身，`n1 is None` 的原文不可能等於任何 `n1` | §2.4.a |
+| 同步 | 代碼表（`gate_nonstandard` 的 8 個 reason）、§3.2 `detail`、§4.2、§4.4、§4.5、§7 簽名、C-10／C-11／C-16／C-25、fixture 與代碼→契約→fixture 對照、§11 #13／#16、風險段、§0 D10；`tests/test_public_names.py` 通過 | 全文 |
+
