@@ -63,7 +63,7 @@ def snapshot_name(ticket: str) -> str:
 def cost_file_candidates(ticket: str) -> tuple[str, str]:
     """C-17: the two lowercase names a ticket's cost file may carry, short first.
 
-    `<owner>__<repo>__<n>.json` and MCC's `<owner>__<repo>__<N>.taskquality-input.json`. Both are compared to the directory
+    `<owner>__<repo>__<n>.json` and the downstream cost system's `<owner>__<repo>__<N>.taskquality-input.json`. Both are compared to the directory
     listing case-insensitively (see find_cost_file), so the names are built lowercase. Anything outside [A-Za-z0-9._-] is
     refused, so no path can be built."""
     owner_repo, num = parse_pr_id(ticket, "bad_cost_name")
