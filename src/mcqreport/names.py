@@ -53,6 +53,27 @@ def code_name(repo, target, committed_at, rev) -> str:
     return f"mcq-code--{slug}--{target}--{day}--{rev[:7]}"
 
 
+def code_artifact_pattern(repo) -> re.Pattern:
+    """Regex matching `mcq-code--<slug>--<target>--<YYYYMMDD>--<rev7>` for one repo. Groups: target, day, rev7."""
+    return re.compile(
+        rf"mcq-code--{re.escape(repo_slug(repo))}--([A-Za-z0-9._-]+)--([0-9]{{8}})--([0-9a-f]{{7}})"
+    )
+
+
+def code_target(repo, artifact_name) -> str | None:
+    """Target part of a code artifact name, or None when the name is not a code artifact of this repo.
+
+    Fixed-length day and rev7 at the end make the split unambiguous, so a target may contain '--'.
+    """
+    m = code_artifact_pattern(repo).fullmatch(artifact_name) if isinstance(artifact_name, str) else None
+    if not m:
+        return None
+    try:
+        return check_target(m.group(1))
+    except ToolError:
+        return None
+
+
 def is_final(closed_at: datetime.datetime, run_at: datetime.datetime, status, missing_reasons, settle_days: int) -> bool:
     """final = settled for settle_days, report not in_progress, and no ci_incomplete left."""
     if status == "in_progress" or "ci_incomplete" in missing_reasons:
