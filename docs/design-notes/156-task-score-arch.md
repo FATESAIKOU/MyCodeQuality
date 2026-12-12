@@ -139,7 +139,7 @@
   - **候選優化（不在 v1）**：`src/taskquality/fetch.py:703` 在 `collect` 時已對每個 PR 抓取 commit 列表，但 `fetch.py:806-815` 的 snapshot 只存 `head_sha` 與 `merge_commit_sha`；日後可在 snapshot 加選填鍵（commit 數與每個 commit 的 author／date／subject），`collect-arch-delta` 直接讀，省下 520 次 `pulls/<n>/commits`（N＝1 的 PR 也不必再查；N>1 時仍需逐 commit 欄位，不能靠 `commits` 計數取代）。這屬 snapshot 契約變更（§5.1「`taskquality` 零改動」不再成立），**另案**，v1 不做。
   - **以 `pulls/<n>` 取代 N 判定的結論（v1 不採用／日後優化）**：`pulls/<n>` 回應含 `commits` 計數與 `merge_commit_sha`，但現有 `fetch.py:631-664` 只在 `collect` 內讀它，snapshot 只存 `head_sha`、`merge_commit_sha`，`collect-arch-delta` 取不到；若在 `collect-arch-delta` 另查 `pulls/<n>` 仍是每 PR 一次，與 `pulls/<n>/commits` 呼叫數相同、無節省；且它不給 base（`base.sha` 是 PR 建立或最後同步時的 base 分支位置，不是合併 commit 的第一親，rebase／squash 後不可信），所以 `commits/<merge_sha>` 省不掉。**採「日後優化」**（與上一項同屬 snapshot 變更，另案）；v1 **照 1,352 次算，不放寬偵測**。
   - 額度處理：沿用 `--min-remaining`（§5.2、C-10）與限流立即中止（等價於呼叫數上限）；中止或單步取不到 → 該 PR `fetch_failed`（Δ `None`），票 `partial`、`code_quality: None`（§2.3）。計入 `collect-arch-delta` 的額度與耗時（§10.3 驗收）。
-- 重用 artifact：每個點 1 次列表分頁（每 repo 每週 1 次，可快取）＋1 次下載（沿用 `--min-interval 3` 約 20 次／分）→ 700 次下載約 35 分鐘（加偵測估計約 103 分鐘）；**最壞情形**（1,040 個點全不去重、全下載）約 52 分鐘（加偵測估計約 120 分鐘）。（偵測的理論上限見上，不併入這兩個數字。）**這比 `collect-code` 的 10 分鐘大，且它必須排在全體架構週報之後**（§7）。
+- 重用 artifact：每個點 1 次列表分頁（每 repo 每週 1 次，可快取）＋1 次下載（沿用 `--min-interval 3` 約 20 次／分）→ 700 次下載約 35 分鐘（加偵測估計約 103 分鐘）；**最壞情形**（1,040 個點全不去重、全下載）約 52 分鐘（加偵測估計約 120 分鐘）。（偵測的理論上限見上，不併入這兩個數字。）**這比 `collect-code` 的 10 分鐘大；它與全體架構週報沒有資料相依，只需兩者都早於成本週報**（§7）。
 - 補算（第二階段選配）：每個點一次 `qmetrics repo`；單次耗時**未測**，列為驗收項目（§10.3）。v1 只下載 artifact，因此 v1 的 artifact 命中率直接決定可算比例，列為驗收項。
 - 因此 `collect-arch-delta` 要自己有 `--min-interval`／`--min-remaining` 與 `--offline`，行為與 `collect-code` 相同（§5.2）。
 
@@ -433,7 +433,7 @@ ratio_i = num_i / den_i
 | Q-3 | 各目標 repo 的合併方式是 squash／merge commit，還是有 rebase-merge？是否有 PR 會直接 push 到 main 而不經 PR？ | 依下游審查，下游某 repo 允許 rebase-merge（其他 repo 未查）：多 commit 的 rebase-merge 以結構法偵測並標 `rebase_merged`（C-6）；假設都經 PR；不符的票在實算中以 `status` 標出 |
 | Q-4 | 讀取端是否打算讀週表新增的 `code_quality` 鍵？若是，**誰**組合最終任務分數、承載在週表哪個欄位或另一個檔？是否接受「週表不升版、新鍵為選填且只在給了 `--arch-delta` 時出現、`formula` 在頂層」？ | 接受；讀取端另開單時只加選填讀取，不改既有檢查 |
 | Q-5 | 讀取端若要比較兩週的 `code_quality_delta`（v1 compare 不提供，D-7），是否接受「兩邊 `formula` 完全相同才可比」的規則？ | 接受 |
-| Q-6 | 下游何時需要第一版數字（「全體架構分數盡量在成本週報前出」只給了相對順序）？成本週報排程能否表達「全體架構週報 → 任務 Δ → 週表 → 成本週報」的相依（§7）？任務 Δ 一步估 35 分鐘（加偵測約 103 分鐘，未測），排程上限是否容得下？ | 能；不能就把任務 Δ 拆成獨立 job，下游成本週報以「該檔存在與否」分支（沒有就 `code_quality` 全 `null`、週報照出） |
+| Q-6 | 下游何時需要第一版數字（「全體架構分數盡量在成本週報前出」只給了相對順序）？成本週報排程能否表達「全體架構週報 → 成本週報」與「任務快照 → 任務 Δ → 週表 → 成本週報」兩條相依（§7；兩條互相獨立）？任務 Δ 一步估 35 分鐘（加偵測約 103 分鐘，未測），排程上限是否容得下？ | 能；不能就把任務 Δ 拆成獨立 job，下游成本週報以「該檔存在與否」分支（沒有就 `code_quality` 全 `null`、週報照出） |
 | Q-7 | 假設的週量級（約 400 次下載、票量待實測），下游是否有「單一 job 時間上限」或「`gh` 額度共用」的限制，會影響 `--min-interval 3` 的假設？ | 沿用 `--min-interval 3`、`--min-remaining 2500` |
 | Q-8 | （已取消）原問「`cap` 夾值是否可接受」。PM 裁定 v1 不夾值（§4.2） | `task_score` 另案時才問 k 與夾值 |
 | Q-9 | 下游讀取端是否實際讀取 `mcq-weekly-compare` 輸出？若讀，它目前 pin 的 MCQ 版本、以及它以固定 18 個指標名驗證的清單，是否與 MCQ 現行輸出（21 個指標，#101 的三個 CI 成本欄）對得上？若已不相容，是否要同步升 compare schema？ | 下游先確認是否實際讀 compare；在確認前 MCQ 本單不動 compare（D-7 甲） |
