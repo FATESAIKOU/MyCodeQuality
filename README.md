@@ -31,6 +31,10 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### Unreleased
+
+- `mcq-report drift` and `mcq-weekly collect-callers` (#165): a `quality.yml` caller that passes `with.qmetrics-ref` is now kind `quality` and is checked against the quality reusable's inputs, `runs-on`, and permissions (no `legacy_entry`). `legacy` now means a `quality.yml` caller without `qmetrics-ref` that has not been migrated. The drift output `schema_version` goes 1→2; the snapshot and run record stay at 1. Downstream readers should accept drift `schema_version` {1, 2} and the kind values {code, task, legacy, quality}. Consumers outside this repository were not checked.
+
 #### 0.11.0
 
 - `qmetrics gate --allow-label` (repeatable, exact match; default `quality:arch-ok`, so existing callers are unchanged). An empty or all-blank value exits 2 before the event is checked.

@@ -280,7 +280,7 @@
 | `unparseable` | error | 含 MCQ 引用的檔超出子集或壞檔（`detail.parse_code` 為 §2.2 的代碼，如 `duplicate_key`、`unsupported_syntax`；`empty_file` 與 `too_large` 不會由引擎路徑產生，§2.1、§2.2），或 job 欄位型別不符／值不合 §3.2（`parse_code == "field_malformed"`，附 `field`） |
 | `unknown_entry` | warn | `uses:` 指向 MCQ 但不是已知入口檔名 |
 | `unknown_with_key` | error | job 的 `with` 鍵不在範本 reusable 的 `on.workflow_call.inputs` 集合內（§3.3）；拼錯的鍵會被 GitHub 靜默忽略，使設定（例如 runner）實際不生效 |
-| `legacy_entry` | error | 有 `kind == legacy` 的 job（舊入口 `quality.yml`）；若政策 `legacy: "allow"` 降為 info |
+| `legacy_entry` | error | 有 `kind == legacy` 的 job（`quality.yml` 且沒有 `with.qmetrics-ref`，見 165 D-1）；若政策 `legacy: "allow"` 降為 info |
 | `job_shape` | error（`missing`）／warn（`unexpected`） | `detail.missing` 列 `expected_jobs` 中沒有任何 job 的 kind；`detail.unexpected` 列政策沒預期的 kind（例如只收 task 的 repo 出現 code job；legacy 不算，由 `legacy_entry` 管）。兩者各一筆 finding |
 | `pin_invalid` | error（`uses_not_sha`、`qmetrics_missing`、`ref_mismatch`）／warn（`qmetrics_not_sha`） | `detail.reason`：`uses_not_sha`＝`uses` 的 ref 不是 40 碼小寫 hex（浮動 ref、tag、短 SHA、空）；`qmetrics_missing`＝缺 `with.qmetrics-ref`（reusable 必填、無預設）；`qmetrics_not_sha`＝`qmetrics-ref` 非 40 碼 hex（docs 允許 tag，故 warn）；`ref_mismatch`＝兩者皆 40 碼 SHA 而不相等（periodic §8：要同版）。一邊不是 SHA 時不判 `ref_mismatch` |
 | `pin_split` | warn | 同 repo 內，`pin_groups` 的同一組 kind 的 `uses` ref 不相同；`detail.refs` 列各 job 的 ref |
@@ -295,7 +295,7 @@
 | `runs_on_differs` | warn | `with.runs-on` 與範本（缺＝`ubuntu-latest`）不同，且不在政策 `runs_on` 白名單（比對前去除外層空白與引號差異） |
 | `permissions_drift` | error（`excess`、`missing`）／warn（`toplevel`） | `detail.reason`：`excess`＝job `permissions` 有範本沒有的鍵、或任何 `write`／`read-all`／`write-all`；`missing`＝缺範本同 kind 所需的 `read` 鍵（呼叫端授權不足，reusable workflow 啟動即失敗）；`toplevel`＝頂層 `permissions` 不是空映射（範本為 `{}`）；**適用所有解析成功、`role` 為 `caller` 或 `legacy` 的檔（含只有舊入口 job 的檔，L-8）**，`file` 為該檔、`job` 為 `null`；job 層的 `excess`／`missing` 只看有範本的 kind（`legacy` job 不檢查） |
 
-「同 kind 的範本 job」：以範本檔的 `code`／`task` job 為準（範本即 `quality-report.yml` 的最新版）；`legacy` 沒有範本，只報 `legacy_entry`（含 `unparseable`／`pin_invalid`、檔級 `permissions_drift(toplevel)` 等與範本 job 無關的檢查）。
+「同 kind 的範本 job」：以範本檔的 `code`／`task` job 為準（範本即 `quality-report.yml` 的最新版）；`legacy` 沒有範本，只報 `legacy_entry`；`quality` 的範本事實是引擎常數 `QUALITY_TEMPLATE`（165 D-4）。`legacy` 仍只報 `legacy_entry`（含 `unparseable`／`pin_invalid`、檔級 `permissions_drift(toplevel)` 等與範本 job 無關的檢查）。
 
 **合併前後對照**（M10）：`pin_not_full_sha`＋`qmetrics_ref_not_sha`＋`input_missing`＋`ref_mismatch` → `pin_invalid`；`job_missing`＋`job_unexpected` → `job_shape`；`pin_behind`＋`pin_not_ancestor`＋`behind_unknown` → `pin_stale`；`permissions_excess`＋`permissions_missing`＋`permissions_toplevel` → `permissions_drift`；`field_malformed` → `unparseable`；新增 `gate_nonstandard`（第四輪起取代先前草稿的三個閘門代碼，見審查回應表）、`issue_trigger_missing`、`unknown_with_key`、`file_skipped`。合併後嚴重度**保持原值**（以 reason 分），沒有放寬或收緊任何一種判定。
 
@@ -323,7 +323,7 @@
 | `schedule[]`、`cron` | `^[0-9*/,\- ]{1,100}$`；至多 8 筆 |
 | `gate.roles`、`missing`、`extra`（角色） | `^[A-Z_]{1,32}$`；至多 10 個 |
 | `unknown_entry.entry` | 檔名規則（只回寫入口檔名，**不回寫 `uses` 全文與 ref**） |
-| `unknown_with_key.key`、`job_shape.*`、kind | key `^[A-Za-z0-9_-]{1,64}$`；kind ∈ {`code`,`task`,`legacy`} |
+| `unknown_with_key.key`、`job_shape.*`、kind | key `^[A-Za-z0-9_-]{1,64}$`；kind ∈ {`code`,`task`,`legacy`,`quality`}（165 D-3） |
 | `sha256`、`if_sha256`、`template_if_sha256` | `^[0-9a-f]{64}$` |
 | 整數（`line`、`size`、`behind_by`、`max_behind`） | 0 ≤ n ≤ 10⁹ |
 
@@ -351,7 +351,7 @@
 
 ### 3.3 `with` 鍵檢查（`unknown_with_key`）
 
-範本 reusable（`code-quality-report.yml`、`task-quality-report.yml`，取自最新 ref，與範本 caller 一併進快照 `template/`）的 `on.workflow_call.inputs` 鍵集合為該 kind 的**合法 `with` 鍵**。caller job 的任何 `with` 鍵不在集合內 → `unknown_with_key`（error，每個壞鍵一筆）。`legacy` 沒有範本 reusable，不檢查。reusable 解析不了（`wfparse` 拒絕）→ exit 2 `bad_template`；這由 MCQ 自己的 CI 鎖住（C-25 同時以 `wfparse` 解析 repo 內兩個真實 reusable workflow）。
+範本 reusable（`code-quality-report.yml`、`task-quality-report.yml`，取自最新 ref，與範本 caller 一併進快照 `template/`）的 `on.workflow_call.inputs` 鍵集合為該 kind 的**合法 `with` 鍵**。caller job 的任何 `with` 鍵不在集合內 → `unknown_with_key`（error，每個壞鍵一筆）。`legacy` 沒有範本 reusable，不檢查；`quality` 的合法鍵是引擎常數 `QUALITY_TEMPLATE`（165 D-4，由 C-10 鎖到 repo 內 `quality.yml`）。reusable 解析不了（`wfparse` 拒絕）→ exit 2 `bad_template`；這由 MCQ 自己的 CI 鎖住（C-25 同時以 `wfparse` 解析 repo 內兩個真實 reusable workflow）。
 
 ---
 
@@ -477,7 +477,7 @@ mcq-report drift \
 ```json
 {
   "kind": "mcq-caller-drift",
-  "schema_version": 1,
+  "schema_version": 2,
   "mcq_repo": "acme/quality-tool",
   "latest": {"ref": "<sha>", "name": "v1.2.3"},
   "template_sha256": "<hex>",
@@ -1027,3 +1027,11 @@ PM 決定停止「逐一辨識變形」，改為結構上沒有分類步驟的�
 | **L-4**（已答）摘要來源不碰撞 | §2.4.a 補一句：`n1` 重新正規化得自身，`n1 is None` 的原文不可能等於任何 `n1` | §2.4.a |
 | 同步 | 代碼表（`gate_nonstandard` 的 8 個 reason）、§3.2 `detail`、§4.2、§4.4、§4.5、§7 簽名、C-10／C-11／C-16／C-25、fixture 與代碼→契約→fixture 對照、§11 #13／#16、風險段、§0 D10；`tests/test_public_names.py` 通過 | 全文 |
 
+## 補述（#165：`quality.yml` 依範本規則處置）
+
+完整設計見 `docs/design-notes/165-legacy-entry-drift.md`；此處只記對本文件的補述。
+
+- **kind 依形狀分流**（165 D-1）：`quality.yml` 的 job 有 `with.qmetrics-ref` → `kind == quality`；沒有 → `legacy`；`with` 型別錯誤 → `quality`（已有 `unparseable` 在報）。`legacy` 之意義改為「缺 `qmetrics-ref` 的舊形狀，尚未遷移」。
+- **`quality` 的檢查**（165 D-5、D-6）：`unknown_with_key`（七鍵）、`runs_on_differs`、job 層與檔級的有效權限（job 層明寫者優先，否則檔級頂層）、`pin_*` 沿用。檔級 `toplevel` 對「MCQ job 全為 `quality`、且頂層恰為 `{contents: read}`」不報。
+- **輸出版號與升版規則**（165 D-3）：`build_drift` 輸出 `schema_version` 1→2；快照與 `mcq-caller-run` 記錄仍為 1（`SNAPSHOT_SCHEMA_VERSION`，快照輸入只接受 1）。**規則：新增列舉值、或既有值語意改變，輸出皆升版。** 下游須接受輸出 `schema_version` ∈ {1, 2}，`jobs[].kind` 值域為 {`code`,`task`,`legacy`,`quality`}。
+- **不變**：政策鍵與格式、`legacy` 政策鍵、exit code、finding 代碼與 `by_code` 名單（無新代碼）；政策仍不能指名 `quality`（165 Q-3）。

@@ -85,6 +85,7 @@
 - **實作形式**：現有 `_job_permission_findings` 的 `missing` 只判「鍵是否存在」（`drift_rules.py:645`：`key not in granted`），`contents: none` 會被放行，**不能只「沿用」**。`quality` 的 `missing` 要改寫該行或另寫一支以有效權限判值（`granted.get("contents") != "read"` 且 `granted.get("contents") != "write"`）的函式；`code`／`task` 路徑逐字不變。
 - `toplevel`（warn）：對檔內 MCQ job **全為 `quality`** 者，頂層恰為 `{"contents": "read"}` 不報；其他值照舊報；含 code／task job 的檔不變（既有測試 `test_drift_rules2b.py:288-298` 不動）。
 - 為區分 job 層 `permissions: {}`（明確無權限）與未寫，擷取層在 job 上加一個布林欄位 `permissions_set`（`_permissions_of`，`drift.py:372-380`）；只供規則讀，不進輸出。`permissions: null`（`drift.py:374` 視為未寫）沿用「未宣告」。
+- **實作改寫**：實作未加 `permissions_set` 欄位。改以 `effective_permissions` 的值區分：`None`＝未宣告（job 與頂層皆未寫），`{}`＝明寫空映射。結果與本條等價，少一個只有規則讀取的欄位。
 
 替代案 E-A：`quality` 完全套用 code／task 規則 → README 範例報 warn＋error，**否決**。替代案 E-C：`quality` 不做權限檢查 → 失去對 `write` 授權的偵測，**否決**。
 

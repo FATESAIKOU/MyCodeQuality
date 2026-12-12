@@ -332,6 +332,15 @@ def test_c23_rate_limit_text_on_403_stops_at_once(inputs):
     assert meta["abort_reason"] == "rate_limited"
 
 
+def test_c9_run_record_and_snapshot_stay_schema_1(inputs):
+    # #165 C-9: only drift's output moves to 2; the run record and the snapshot it sits beside stay 1
+    assert run(inputs, FakeGh(clean_repos()), collect_only=True) == 0
+    run_dir = inputs["tmp"] / "work" / "runs" / "001"
+    meta = read_json(run_dir / "run.json")
+    assert meta["kind"] == "mcq-caller-run" and meta["schema_version"] == 1
+    assert read_json(run_dir / "snapshot" / "snapshot.json")["schema_version"] == 1
+
+
 # ---- C-24: exit 2 before any gh call; nothing published on bad input ------------------------------------
 
 
