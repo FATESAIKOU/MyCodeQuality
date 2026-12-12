@@ -468,3 +468,20 @@ def test_c11_waived_digests_are_sorted_by_lowercase_repo_then_file_then_job(tmp_
         ("Zeta/w", "quality-report.yml", "alpha"),
         ("Zeta/w", "quality-report.yml", "zeta"),
     ]
+
+
+def test_c11_waived_digests_sort_on_the_cleaned_job_id_not_the_raw_one(tmp_path):
+    """#154 ④: hits are produced in raw (file, job) order but the sort key is the cleaned job. `0 bad` is not a
+    valid job id (cleaned to <invalid>), so the raw order ['0 bad', '1abc'] must still come out as ['1abc', <invalid>].
+    Without the sort the report would list [<invalid>, 1abc].
+    The file key has no such counterexample: the snapshot rejects an invalid file name outright (ToolError
+    "file name is not allowed", drift.py _check_file_entry), so a waived file always cleans to its own name.
+    """
+    from hashlib import sha256 as digest
+    odd = TASK_IF + " || github.event_name == 'push'"
+    hexsha = digest(normalize_if(odd).n1.encode("utf-8")).hexdigest()
+    two_jobs = task_job(if_text=odd, name="0 bad") + task_job(if_text=odd, name="1abc")
+    report = run(tmp_path, {REPO: {"quality-report.yml": caller(task=two_jobs)}},
+                 repo_overrides=_digest_policy(hexsha))
+    hits = [(h["file"], h["job"]) for h in report["summary"]["waived_digests"]]
+    assert hits == [("quality-report.yml", "1abc"), ("quality-report.yml", "<invalid>")]

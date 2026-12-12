@@ -66,6 +66,9 @@ def _os_aliases_and_from_imports(tree: ast.AST) -> list[str]:
             problems.extend("aliases os" for alias in node.names if alias.name == "os" and alias.asname)
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "os":
             problems.extend(f"from os import {alias.name}" for alias in node.names if alias.name != "path")
+        elif isinstance(node, ast.ImportFrom) and any(alias.name == "os" for alias in node.names):
+            # #154 ⑤: `from os.path import os as z` (or from pathlib, or any module) binds os under an alias.
+            problems.append(f"from {node.module} import os")
     return problems
 
 
@@ -172,6 +175,15 @@ def test_c30_public_check_covers_the_whole_package():
     checked = {p.name for p in _module_paths()}
     assert {"wfparse.py", "drift_policy.py", "drift_rules.py", "drift.py", "drift_gate.py", "private_path.py",
             "cli.py"} <= checked
+
+
+def test_c30_scanner_refuses_os_bound_by_a_from_import_of_another_module():
+    """#154 ⑤: `from <module> import os as z` binds os under an alias and is refused whatever the module is."""
+    from_os_path_alias = "from os.path import os as z\nv = z.environ\n"
+    from_pathlib_alias = "from pathlib import os as z\nv = z.environ\n"
+    from_os_path_call = "from os.path import os as z; z.system('x')\n"
+    for source in (from_os_path_alias, from_pathlib_alias, from_os_path_call):
+        assert _violations(source, new_module=True), source
 
 
 def test_c30_scanner_refuses_the_aliased_and_chained_environ_routes():
