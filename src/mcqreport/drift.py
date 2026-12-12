@@ -4,9 +4,9 @@ Reads a snapshot directory written by the reading layer, checks each repo's work
 policy and the template, and returns a deterministic report dict. Pure: no network, no clock, no
 environment. Stdlib only.
 
-PR-2a scope: snapshot and template validation, file roles, job extraction, the pin/job/legacy/file rules,
-output sanitising, waivers, summary, and exit codes. The gate, cron, runs-on, permissions and with-key rules
-are PR-2b; their rows arrive in drift_rules.DEFAULT_RULES without changes here.
+Scope: snapshot and template validation, file roles, job extraction, output sanitising, waivers (generic and
+the per-repo if_digests of section 2.4.2), summary, and exit codes. The rules themselves are rows in
+drift_rules.DEFAULT_RULES; this module only supplies facts (the template, the files, the jobs) and assembles output.
 """
 
 import hashlib
@@ -16,10 +16,11 @@ import re
 
 from mcqreport.common import ToolError
 from mcqreport.drift_policy import repo_names, resolve
+from mcqreport.drift_gate import ROLES, analyze_gate, normalize_if
 from mcqreport.drift_rules import (
     DEFAULT_RULES, ENTRY_KIND, ERROR, FULL_SHA_RE, INFO, INVALID, KNOWN_CODES, MAX_INT, MAX_LIST, READ_REASONS,
     SEVERITY_RANK, WARN, RepoCtx, check_cron, check_detail, check_file, check_job, check_permissions, check_ref,
-    check_repo as check_repo_name, check_runner, make_finding,
+    check_repo as check_repo_name, check_runner, gate_output, make_finding,
 )
 from mcqreport.wfparse import MAX_BYTES, ParseError, parse_workflow
 
@@ -195,11 +196,13 @@ def _check_file_entry(item, snap_dir: str, repo: str):
 
 
 def _load_ok_file(item, size, snap_dir: str):
-    if not _is_int(size) or size > MAX_BYTES or not _is_sha256(item.get("sha256")):
-        raise _snap("ok file needs a size within the byte limit and a 64-character sha256")
+    if not _is_int(size) or not _is_sha256(item.get("sha256")):
+        raise _snap("ok file needs an integer size and a 64-character sha256")
     path = item.get("path")
     if not isinstance(path, str) or not path.startswith("files/"):
         raise _snap("ok file path must be under files/")
+    if size > MAX_BYTES:  # C-5: over the byte limit is too_large whatever the entry says; never read or parsed
+        return {"name": item["name"], "status": "too_large", "size": size, "sha256": None, "data": None}
     data = _read_verified(_resolve_under(snap_dir, path, _unsafe), size, item["sha256"])
     return {"name": item["name"], "status": "ok", "size": size, "sha256": item["sha256"], "data": data}
 
@@ -256,13 +259,49 @@ def load_snapshot(snap_dir: str, mcq_repo: str) -> dict:
 # ---- template (bad_template) -------------------------------------------------------------------------
 
 
-def check_template_parses(template: dict, caller: bytes) -> None:
-    """The caller and both reusables must parse (exit 2 bad_template). Gate checks on them are PR-2b."""
-    for data in (caller, template["code"], template["task"]):
-        try:
-            parse_workflow(data)
-        except ParseError:
-            raise ToolError("bad_template", "template workflow does not parse") from None
+def _event_names(doc) -> set:
+    """Trigger names under `on` in any of its three shapes (§2.1.5): mapping keys, a scalar, or sequence items."""
+    on = doc.get("on")
+    if isinstance(on, dict):
+        return set(on)
+    if isinstance(on, str):
+        return {on}
+    if isinstance(on, list):
+        return {item for item in on if isinstance(item, str)}
+    return set()
+
+
+def _input_names(doc) -> frozenset:
+    """The `with` keys a reusable accepts: on.workflow_call.inputs (§3.3)."""
+    on = doc.get("on")
+    call = on.get("workflow_call") if isinstance(on, dict) else None
+    inputs = call.get("inputs") if isinstance(call, dict) else None
+    return frozenset(inputs) if isinstance(inputs, dict) else frozenset()
+
+
+def build_template(caller: bytes, template: dict, mcq_repo: str) -> dict:
+    """The facts the rules compare against: template jobs by kind, its crons and issues trigger, the reusables'
+    inputs, and the task gate (G-8: exit 2 bad_template unless the template task gate is ok)."""
+    try:
+        docs = {"caller": parse_workflow(caller), "code": parse_workflow(template["code"]),
+                "task": parse_workflow(template["task"])}
+    except ParseError:
+        raise ToolError("bad_template", "template workflow does not parse") from None
+    jobs = {}
+    for job in extract_jobs(docs["caller"], mcq_repo)[0]:
+        if job["kind"] in ("code", "task"):
+            jobs.setdefault(job["kind"], job)
+    has_issues = "issues" in _event_names(docs["caller"])
+    task = jobs.get("task")
+    task_if = task["if"] if task is not None else None
+    task_gate = analyze_gate(task_if, has_issues, frozenset(ROLES))
+    if task_gate["state"] != "ok":
+        raise ToolError("bad_template", "template task gate is not in the standard form")
+    return {
+        "jobs": jobs, "crons": _schedule_of(docs["caller"]), "has_issues": has_issues,
+        "reusable_inputs": {"code": _input_names(docs["code"]), "task": _input_names(docs["task"])},
+        "task_gate": task_gate, "task_n1": normalize_if(task_if).n1,
+    }
 
 
 # ---- per-file classification and job extraction (§2.1, §2.3) -----------------------------------------
@@ -346,11 +385,13 @@ def _job_of(job_id: str, body: dict, found, mcq_repo: str) -> dict:
     kind = ENTRY_KIND[matched.group(1)] if matched else None
     job = {
         "job": job_id, "kind": kind, "entry": name, "uses_ref": ref, "qmetrics_ref": None,
-        "runs_on": None, "permissions": {}, "with_keys": [], "malformed": set(),
+        "runs_on": None, "permissions": {}, "with_keys": [], "malformed": set(), "if": None, "has_issues": False,
     }
     if kind is None:
         return job
-    if "if" in body and not isinstance(body["if"], str):
+    if isinstance(body.get("if"), str):
+        job["if"] = body["if"]
+    elif "if" in body:
         job["malformed"].add("if")
     _with_fields(body, job)
     _permissions_of(body, job)
@@ -405,25 +446,37 @@ def _add_jobs(file_name: str, file_jobs: list, jobs: list, unknown: list) -> Non
             jobs.append(job)
 
 
-def _build_ctx(row, policy_r: dict, mcq_repo: str, behind: dict):
+def _file_facts(doc) -> dict:
+    """What a parsed file says beyond its jobs: its issues trigger, its schedule crons, its top-level permissions."""
+    return {
+        "has_issues": "issues" in _event_names(doc), "crons": _schedule_of(doc),
+        "permissions_top": doc.get("permissions"),
+    }
+
+
+def _build_ctx(row, policy_r: dict, mcq_repo: str, behind: dict, template: dict):
     """Classify files, extract jobs, and assemble the RepoCtx the rules read. Also returns the caller crons."""
     files, jobs, unknown, errors, schedule = [], [], [], [], []
     for item in row["files"]:
         role, doc, err = _classify(item, mcq_repo)
         entry = {"name": item["name"], "role": role, "status": item["status"], "sha256": item["sha256"],
-                 "size": item["size"], "parse_error": err}
+                 "size": item["size"], "parse_error": err, "has_issues": False, "crons": [], "permissions_top": None}
         if doc is not None:
             file_jobs, file_errors = extract_jobs(doc, mcq_repo)
             entry["role"] = _file_role(file_jobs)
+            entry.update(_file_facts(doc))
+            for job in file_jobs:
+                job["has_issues"] = entry["has_issues"]
             _add_jobs(item["name"], file_jobs, jobs, unknown)
             errors.extend(dict(error, file=item["name"]) for error in file_errors)
-            schedule.extend(_schedule_of(doc))
+            schedule.extend(entry["crons"])
         files.append(entry)
     jobs.sort(key=lambda job: (job["file"], job["job"]))
     ctx = RepoCtx(
         repo=row["repo"], status=_row_status(row, files, policy_r),
         read_error=row["error"] if row["status"] == "read_failed" else None,
         policy=policy_r, files=files, jobs=jobs, unknown_entries=unknown, field_errors=errors, behind=behind,
+        template=template,
     )
     return ctx, schedule
 
@@ -460,8 +513,24 @@ def _waiver_reason(finding: dict, waivers: list):
     return None
 
 
-def _emit(raw: dict, clean: dict, waivers: list) -> dict:
-    reason = _waiver_reason(raw, waivers)
+def _digest_reason(finding: dict, digests: list):
+    """The reason of an if_digests entry that matches a gate_nonstandard finding's if_sha256 (§2.4.2)."""
+    if finding["code"] != "gate_nonstandard":
+        return None
+    for digest in digests:
+        if digest["sha256"] == finding["detail"].get("if_sha256"):
+            return digest["reason"]
+    return None
+
+
+def _emit(raw: dict, clean: dict, ctx: RepoCtx, hits: list) -> dict:
+    """Mark one finding waived by a generic waiver, or else by a digest (recorded in hits, C-11)."""
+    reason = _waiver_reason(raw, ctx.policy["waivers"])
+    if reason is None:
+        reason = _digest_reason(raw, ctx.policy["if_digests"])
+        if reason is not None:
+            hits.append({"repo": ctx.repo, "file": clean["file"], "job": clean["job"],
+                         "if_sha256": raw["detail"]["if_sha256"], "reason": reason})
     clean["waived"] = reason is not None
     clean["waiver_reason"] = reason
     return clean
@@ -480,15 +549,26 @@ def _run_rules(ctx: RepoCtx, rules) -> list:
     return out
 
 
-def check_repo(ctx: RepoCtx, rules=DEFAULT_RULES) -> list:
+def check_repo(ctx: RepoCtx, rules=DEFAULT_RULES, hits=None) -> list:
     """Findings for one repo: rules run, values sanitised, waivers applied. Unsorted."""
-    waivers = ctx.policy["waivers"]
+    hits = [] if hits is None else hits
     out = []
     for raw in _run_rules(ctx, rules):
         clean, extras = _sanitize_finding(raw)
-        out.append(_emit(raw, clean, waivers))
+        out.append(_emit(raw, clean, ctx, hits))
         for extra in extras:
-            out.append(_emit(extra, _sanitize_finding(extra)[0], waivers))
+            out.append(_emit(extra, _sanitize_finding(extra)[0], ctx, hits))
+    return out
+
+
+def _dedupe(findings: list) -> list:
+    """Identical findings are reported once (L4: an invalid job id produces the same unparseable from two places)."""
+    seen, out = set(), []
+    for finding in findings:
+        key = json.dumps({k: finding[k] for k in ("code", "severity", "file", "job", "detail")}, sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            out.append(finding)
     return out
 
 
@@ -502,7 +582,7 @@ def _finding_key(finding: dict):
 # ---- output fields for files, jobs and schedule -----------------------------------------------------
 
 
-def _job_output(job: dict, behind: dict):
+def _job_output(job: dict, behind: dict, gate):
     """One job in the output with its fields sanitised. Returns (dict, extra unparseable findings).
 
     uses_ref and qmetrics_ref invalid values are already reported by the pin_invalid rule, so no extra
@@ -526,7 +606,7 @@ def _job_output(job: dict, behind: dict):
         "qmetrics_ref": None if qmetrics is None else check_ref(qmetrics),
         "behind": entry.get("behind_by") if entry else None,
         "behind_status": entry["status"] if entry else "unknown",
-        "gate": None,
+        "gate": gate,
         "runs_on": None if runs_on is None else check_runner(runs_on),
         "permissions": perms,
     }
@@ -552,12 +632,12 @@ def _files_output(files: list) -> list:
 
 
 def _pins_summary(jobs_out: list, behind: dict) -> list:
-    """Distinct full-SHA pins, sorted by ref; `jobs` counts the jobs that pin it by uses or qmetrics."""
+    """Distinct full-SHA pins, sorted by ref; `jobs` counts the jobs (per repo, file and job) that pin it by uses or qmetrics."""
     users = {}
     for job in jobs_out:
         for ref in (job["uses_ref"], job["qmetrics_ref"]):
             if ref is not None and FULL_SHA_RE.fullmatch(ref):
-                users.setdefault(ref, set()).add((job["file"], job["job"]))
+                users.setdefault(ref, set()).add((job["repo"], job["file"], job["job"]))
     out = []
     for ref in sorted(users):
         entry = behind.get(ref)
@@ -568,19 +648,19 @@ def _pins_summary(jobs_out: list, behind: dict) -> list:
 # ---- repo and report assembly -----------------------------------------------------------------------
 
 
-def _check_one_repo(row, policy: dict, behind: dict, rules):
-    """(repo output dict, job outputs, findings) for one snapshot row."""
+def _check_one_repo(row, policy: dict, behind: dict, rules, template: dict, hits: list):
+    """(repo output dict, job outputs) for one snapshot row. Digest waivers are appended to hits."""
     policy_r = resolve(policy, row["repo"])
-    ctx, schedule = _build_ctx(row, policy_r, policy["mcq_repo"], behind)
-    findings = check_repo(ctx, rules)
+    ctx, schedule = _build_ctx(row, policy_r, policy["mcq_repo"], behind, template)
+    findings = check_repo(ctx, rules, hits)
     jobs_out = []
-    waivers = policy_r["waivers"]
     for job in ctx.jobs:
-        out, extras = _job_output(job, behind)
+        out, extras = _job_output(job, behind, gate_output(ctx, job))
         jobs_out.append(out)
-        findings.extend(_emit(extra, _sanitize_finding(extra)[0], waivers) for extra in extras)
+        findings.extend(_emit(extra, _sanitize_finding(extra)[0], ctx, hits) for extra in extras)
     crons, cron_extras = _schedule_output(schedule)
-    findings.extend(_emit(extra, _sanitize_finding(extra)[0], waivers) for extra in cron_extras)
+    findings.extend(_emit(extra, _sanitize_finding(extra)[0], ctx, hits) for extra in cron_extras)
+    findings = _dedupe(findings)
     findings.sort(key=_finding_key)
     repo_out = {
         "repo": row["repo"], "status": ctx.status, "files": _files_output(ctx.files),
@@ -596,7 +676,7 @@ def _check_policy_repos(policy: dict, rows: list) -> None:
             raise ToolError("bad_policy", "policy repos has a key that is not in the snapshot")
 
 
-def _summary(repos_out: list, findings_all: list, pins: list) -> dict:
+def _summary(repos_out: list, findings_all: list, pins: list, digest_hits: list) -> dict:
     """Counts. by_code and by_severity count every emitted finding, waived ones included; waived is separate."""
     by_code = {code: 0 for code in KNOWN_CODES}
     by_severity = {ERROR: 0, WARN: 0, INFO: 0}
@@ -615,7 +695,7 @@ def _summary(repos_out: list, findings_all: list, pins: list) -> dict:
         "by_code": by_code,
         "by_severity": by_severity,
         "waived": sum(1 for f in findings_all if f["waived"]),
-        "waived_digests": [],
+        "waived_digests": sorted(digest_hits, key=lambda h: (h["repo"].lower(), h["file"] or "", h["job"] or "")),
         "skipped_files": sum(1 for f in findings_all if f["code"] == "file_skipped"),
         "incomplete": "read_failed" in statuses,
     }
@@ -634,17 +714,17 @@ def build_drift(snapshot_dir: str, policy: dict, *, policy_sha256: str, template
         raise ToolError("bad_arguments", "--fail-on must be warn or error")
     snap = load_snapshot(snapshot_dir, policy["mcq_repo"])
     caller = template_bytes if template_bytes is not None else snap["template"]["caller"]
-    check_template_parses(snap["template"], caller)
+    template = build_template(caller, snap["template"], policy["mcq_repo"])
     _check_policy_repos(policy, snap["repos"])
     behind = snap["behind"]
-    repos_out, jobs_all = [], []
+    repos_out, jobs_all, digest_hits = [], [], []
     for row in snap["repos"]:
-        repo_out, jobs_out = _check_one_repo(row, policy, behind, rules)
+        repo_out, jobs_out = _check_one_repo(row, policy, behind, rules, template, digest_hits)
         repos_out.append(repo_out)
-        jobs_all.extend(jobs_out)
+        jobs_all.extend(dict(job, repo=repo_out["repo"]) for job in jobs_out)
     findings_all = [finding for repo in repos_out for finding in repo["findings"]]
     pins = _pins_summary(jobs_all, behind)
-    summary = _summary(repos_out, findings_all, pins)
+    summary = _summary(repos_out, findings_all, pins, digest_hits)
     summary["with_drift"] = sum(1 for repo in repos_out if any(_counts_as_drift(f, fail_on) for f in repo["findings"]))
     return {
         "kind": KIND, "schema_version": SCHEMA_VERSION, "mcq_repo": policy["mcq_repo"],
@@ -683,6 +763,11 @@ def render_md(report: dict) -> str:
         "", "| code | count |", "|---|---|",
     ]
     lines.extend(f"| {code} | {count} |" for code, count in summary["by_code"].items())
+    lines.extend(["", "| pin | jobs | behind |", "|---|---|---|"])
+    lines.extend(
+        f"| {_cell(pin['ref'])} | {pin['jobs']} | {_cell('-' if pin['behind'] is None else pin['behind'])} |"
+        for pin in summary["pins"]
+    )
     lines.append("")
     for repo in report["repos"]:
         lines.extend(_repo_md(repo))

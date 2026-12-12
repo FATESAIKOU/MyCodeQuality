@@ -10,6 +10,8 @@ jobs:
         uses: acme/quality-tool/.github/workflows/code-quality-report.yml@1111111111111111111111111111111111111111
         with:
             qmetrics-ref: "1111111111111111111111111111111111111111"
+        permissions:
+            contents: read
     task:
         if: >-
             (github.event_name == 'issues' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.issue.author_association))
@@ -18,3 +20,6 @@ jobs:
         uses: acme/quality-tool/.github/workflows/task-quality-report.yml@1111111111111111111111111111111111111111
         with:
             qmetrics-ref: "1111111111111111111111111111111111111111"
+        permissions:
+            contents: read
+            issues: read
