@@ -584,6 +584,12 @@ def gate_step(doc):
     return step_named(doc, "qmetrics", "Gate (Q1)")
 
 
+def test_c6_quality_inputs_are_exactly_the_designed_set():
+    # design 141 section 4.4: a new or renamed input is an interface change and must be deliberate
+    inputs = trigger(load(QUALITY))["workflow_call"]["inputs"]
+    assert set(inputs) == {"python-version", "src", "tests", "qmetrics-ref", "fail-on", "allow-label", "runs-on"}
+
+
 def test_c6_allow_label_input_is_a_string_defaulting_to_quality_arch_ok():
     spec = trigger(load(QUALITY))["workflow_call"]["inputs"]["allow-label"]
     assert spec["type"] == "string"
