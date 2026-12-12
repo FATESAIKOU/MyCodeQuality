@@ -3,6 +3,11 @@
 Used by tests/test_arch_weekly_v2.py and by the one-time generator that wrote
 tests/golden/*.json from the v1 implementation. Deliberately imports nothing from
 mcqreport.arch_weekly, so the generator can run it against the v1 source.
+
+Golden freeze rule: tests/golden/arch_weekly_v1_*.json is the C-7 frozen baseline
+(single-target equivalence with v1). Update it only when the single-target semantics
+are deliberately changed (giving up equivalence), and the updater must get PM approval.
+Ordinary v2 field additions must not touch the golden files.
 """
 
 import json

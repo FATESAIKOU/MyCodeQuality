@@ -398,3 +398,57 @@ def test_c14_collect_code_manifest_reaches_arch_weekly_rows(tmp_path):
     report = build_arch_weekly([CR1], loaded, parse_iso_week(WEEK))
     targets = sorted(r["target"] for r in report["repos"] if r["repo"] == CR1)
     assert targets == ["core", "plugins"]
+
+
+# Review 174c2 中-1: repo absent this week, previous week had TWO targets -> no borrowing (D-6: only a single previous row is used)
+def test_c18_repo_absent_with_two_prev_targets_takes_no_prev_score(tmp_path):
+    def w48(arts):
+        return [
+            _art(arts, "c48", R, _cname("core", W48_DAY), W48_DAY, 70.0),
+            _art(arts, "p48", R, _cname("plugins", W48_DAY), W48_DAY, 50.0),
+        ]
+
+    prev_doc, _ = _run(tmp_path / "prev", w48, W48)
+    prev_p = tmp_path / "prev.json"
+    _write_json(prev_p, prev_doc)
+
+    doc, _ = _run(tmp_path / "cur", lambda arts: [], W49, prev=prev_p)
+    row = _rows(doc)[(R, None)]
+    assert row["status"] == "missing_artifact"
+    assert row["prev_week_score"] is None
+
+
+# Review 174c2 中-2: summary counts distinct repos (total_repos) separately from rows (total_rows)
+def test_c19_multi_target_summary_counts_distinct_repos_and_rows(tmp_path):
+    def specs(arts):
+        return [
+            _art(arts, "c", R, _cname("core", W49_DAY1), W49_DAY1, 80.0),
+            _art(arts, "p", R, _cname("plugins", W49_DAY2), W49_DAY2, 60.0),
+        ]
+
+    doc, _ = _run(tmp_path, specs, W49)
+    assert doc["summary"]["total_repos"] == 1
+    assert doc["summary"]["total_rows"] == 2
+    assert doc["summary"]["scored_rows"] == 2
+
+
+# Review 174c2 低-1: v1 prev row with provenance null (target None) must not appear in dropped_targets
+def test_c20_v1_prev_null_target_is_not_listed_as_dropped(tmp_path):
+    prev = tmp_path / "prev.json"
+    _write_json(prev, {
+        "kind": "mcq-arch-weekly", "schema_version": 1,
+        "window": {"iso_week": W48, "from": "2026-11-23T00:00:00Z", "to": "2026-11-30T00:00:00Z"},
+        "repos": [{"repo": R, "status": "invalid_artifact", "score": None, "raw_score": None,
+                   "components": None, "weights": None, "provenance": None}],
+    })
+
+    def specs(arts):
+        return [
+            _art(arts, "c", R, _cname("core", W49_DAY1), W49_DAY1, 80.0),
+            _art(arts, "p", R, _cname("plugins", W49_DAY2), W49_DAY2, 60.0),
+        ]
+
+    doc, _ = _run(tmp_path / "cur", specs, W49, prev=prev)
+    assert doc["summary"]["dropped_targets"] == []
+    assert doc["migration"]["from_schema_version"] == 1
+    assert [(r["target"], r["status"]) for r in doc["repos"]] == [("core", "ok"), ("plugins", "ok")]
