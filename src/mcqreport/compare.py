@@ -15,9 +15,9 @@ from mcqreport.common import ToolError, render_json
 
 TABLE_KIND = "mcq-weekly-table"
 COMPARE_KIND = "mcq-weekly-compare"
-# Input tables: 1 or 2; the two inputs must be the same version (D-14). Output format stays 1 (§7.4).
+# Input tables: 1 or 2; the two inputs must be the same version (D-14). Output format is 2 (metrics list is the contract).
 TABLE_SCHEMA_VERSIONS = (1, 2)
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # output; v2 = the 21 metrics below, names and order are the contract (docs/weekly-compare.md)
 MIN_SAMPLE = 20
 DECIMALS = 4
 SAMPLE_NOTE = "樣本不足，不下結論"

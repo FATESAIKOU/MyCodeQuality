@@ -391,7 +391,7 @@ def test_N10d_compare_object_has_kind_versions_windows_and_counts():
                   window=("2030-01-08T00:00:00Z", "2030-01-15T00:00:00Z"))
     out = compare_tables(before, after)
     assert out["kind"] == "mcq-weekly-compare"
-    assert out["schema_version"] == 1  # compare output format stays 1 (§7.4)
+    assert out["schema_version"] == 2  # compare output format is 2 (21 metrics, docs/weekly-compare.md)
     assert out["tool_version"] == __version__
     assert out["before"] == {"window": before["window"], "tickets": 20, "schema_version": 1}
     assert out["after"] == {"window": after["window"], "tickets": 20, "schema_version": 1}
@@ -404,7 +404,7 @@ def test_N10d_same_version_tables_compare_and_record_the_input_version(version):
     out = compare_tables(before, after)
     assert out["before"]["schema_version"] == version
     assert out["after"]["schema_version"] == version
-    assert out["schema_version"] == 1
+    assert out["schema_version"] == 2
     assert "report_schema_version_differs" not in out["warnings"]
 
 
@@ -506,7 +506,7 @@ def test_i101_compare_optional_cost_columns():
     )
     names = [m["name"] for m in out["metrics"]]
     assert names[names.index("fix_prs_within_7d") + 1:names.index("review_first_pass")] == COST_NAMES
-    assert out["schema_version"] == 1
+    assert out["schema_version"] == 2
     for name, before, after in (
         ("ci_runner_seconds", 100, 150),
         ("ci_billable_minutes", 10, 12),
@@ -643,6 +643,9 @@ def test_i101_old_compare_output_bytes_unchanged():
     old_json = (DATA_DIR / "i101_pre_compare_output.json").read_bytes()
     # The fixture was written by the 0.8.0 tool; the release PR bumps only tool_version.
     stripped["tool_version"] = json.loads(old_json)["tool_version"]
+    # The golden is a v1 output (18 metrics once CI cost columns are stripped); only the version field is aligned.
+    assert json.loads(old_json)["schema_version"] == 1
+    stripped["schema_version"] = 1
     assert render_json(stripped).encode("utf-8") == old_json
     md_lines = [line for line in render_md(out).splitlines() if not any(line.startswith(f"| {name} |") for name in COST_NAMES)]
     old_md = (DATA_DIR / "i101_pre_compare_output.md").read_text(encoding="utf-8")
