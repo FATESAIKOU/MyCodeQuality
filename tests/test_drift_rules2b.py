@@ -417,3 +417,88 @@ def test_template_hash_stays_the_fixture_template(tmp_path):
     report = run(tmp_path, {REPO: {"quality-report.yml": caller()}})
     assert report["template_sha256"] == sha256((TEMPLATE / "quality-report.yml").read_bytes())
     assert report["mcq_repo"] == MCQ
+
+
+# ---- #154: digest waivers, non-string `if`, and matches_template beyond the template's own text -------------
+
+
+def test_c11_digest_waiver_never_reaches_if_differs(tmp_path):
+    """Only gate_nonstandard can be waived by a digest; an ok gate with other text keeps its own finding."""
+    from hashlib import sha256 as digest
+    subset = TASK_IF.replace(',"CONTRIBUTOR"', "")
+    hexsha = digest(normalize_if(subset).n1.encode("utf-8")).hexdigest()
+    report = run(tmp_path, {REPO: {"quality-report.yml": caller(task=task_job(if_text=subset))}},
+                 repo_overrides=_digest_policy(hexsha))
+    assert [f["waived"] for f in only(report, "if_differs")] == [False]
+    assert report["summary"]["waived_digests"] == []
+
+
+@pytest.mark.parametrize("value", ["['a']", "{x: 1}", "[]", "null"])
+def test_c11_non_string_if_is_only_unparseable_not_gate_missing(tmp_path, value):
+    task = task_job(if_text=None).replace("    uses:", f"    if: {value}\n    uses:", 1)
+    report = run(tmp_path, {REPO: {"quality-report.yml": caller(task=task)}})
+    assert only(report, "gate_missing") == []
+    assert [f["detail"].get("field") for f in only(report, "unparseable")] == ["if"]
+
+
+@pytest.mark.parametrize("if_text", [
+    TASK_IF.replace(',"CONTRIBUTOR"', ""),
+    TASK_IF + " || github.event_name == 'push'",
+])
+def test_c11_jobs_gate_matches_template_is_false_when_the_if_differs(tmp_path, if_text):
+    report = run(tmp_path, {REPO: {"quality-report.yml": caller(task=task_job(if_text=if_text))}})
+    task = [j for j in report["repos"][0]["jobs"] if j["job"] == "task"][0]
+    assert task["gate"]["matches_template"] is False
+
+
+def test_c11_waived_digests_are_sorted_by_lowercase_repo_then_file_then_job(tmp_path):
+    from hashlib import sha256 as digest
+    odd = TASK_IF + " || github.event_name == 'push'"
+    hexsha = digest(normalize_if(odd).n1.encode("utf-8")).hexdigest()
+    two_jobs = task_job(if_text=odd, name="zeta") + task_job(if_text=odd, name="alpha")
+    repos = {
+        "Zeta/w": {"quality-report.yml": caller(task=two_jobs)},
+        "acme/w": {"quality-report.yml": caller(task=task_job(if_text=odd))},
+    }
+    overrides = {name: {"if_digests": [{"sha256": hexsha, "reason": "reviewed"}]} for name in repos}
+    report = run(tmp_path, repos, repo_overrides=overrides)
+    hits = [(h["repo"], h["file"], h["job"]) for h in report["summary"]["waived_digests"]]
+    assert hits == [
+        ("acme/w", "quality-report.yml", "task"),
+        ("Zeta/w", "quality-report.yml", "alpha"),
+        ("Zeta/w", "quality-report.yml", "zeta"),
+    ]
+
+
+def test_c11_waived_digests_sort_on_the_cleaned_job_id_not_the_raw_one(tmp_path):
+    """#154 ④: hits are produced in raw (file, job) order but the sort key is the cleaned job. `0 bad` is not a
+    valid job id (cleaned to <invalid>), so the raw order ['0 bad', '1abc'] must still come out as ['1abc', <invalid>].
+    Without the sort the report would list [<invalid>, 1abc].
+    The file key has no counterexample from an invalid name (the snapshot rejects one outright, ToolError
+    "file name is not allowed", drift.py _check_file_entry); it is pinned by the two-file test below instead.
+    """
+    from hashlib import sha256 as digest
+    odd = TASK_IF + " || github.event_name == 'push'"
+    hexsha = digest(normalize_if(odd).n1.encode("utf-8")).hexdigest()
+    two_jobs = task_job(if_text=odd, name="0 bad") + task_job(if_text=odd, name="1abc")
+    report = run(tmp_path, {REPO: {"quality-report.yml": caller(task=two_jobs)}},
+                 repo_overrides=_digest_policy(hexsha))
+    hits = [(h["file"], h["job"]) for h in report["summary"]["waived_digests"]]
+    assert hits == [("quality-report.yml", "1abc"), ("quality-report.yml", "<invalid>")]
+
+
+def test_c11_waived_digests_sort_by_file_before_job_across_two_legal_files(tmp_path):
+    """#154 ④ (second pass): the file key is pinned by two legal file names in one repo. a-report.yml holds job `zed`,
+    b-report.yml holds job `abe`; both if clauses match the digest. Hits are produced in (file, job) order, so the
+    expected order is [a-report/zed, b-report/abe]. A sort on the job alone (or without the file key) would put abe first.
+    """
+    from hashlib import sha256 as digest
+    odd = TASK_IF + " || github.event_name == 'push'"
+    hexsha = digest(normalize_if(odd).n1.encode("utf-8")).hexdigest()
+    repos = {REPO: {
+        "a-report.yml": caller(task=task_job(if_text=odd, name="zed")),
+        "b-report.yml": caller(task=task_job(if_text=odd, name="abe")),
+    }}
+    report = run(tmp_path, repos, repo_overrides=_digest_policy(hexsha))
+    hits = [(h["file"], h["job"]) for h in report["summary"]["waived_digests"]]
+    assert hits == [("a-report.yml", "zed"), ("b-report.yml", "abe")]
