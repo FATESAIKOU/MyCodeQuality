@@ -113,6 +113,8 @@ jobs:
       fail-on: q1
 ```
 
+In the reusable workflow the same label is set with the `allow-label` input (default `quality:arch-ok`). A non-default value needs `qmetrics-ref` v0.11.0 or later, because older qmetrics does not accept `--allow-label`.
+
 The decision is also a CLI: `qmetrics gate --file qmetrics.json --event <push|pull_request> --labels-json '["quality:arch-ok"]' [--allow-label=LABEL ...]` (the allow label defaults to `quality:arch-ok`; use the `=` form for a label that starts with `-`; a blank label is a tool error). Exit 0 = pass (or event not judged), 1 = gate failed, 2 = tool error (report file missing, not JSON, wrong shape, bad labels JSON; stderr has a code and a message). It reads only the given file: no network, same input gives the same output. `qmetrics diff` and its JSON schema are unchanged.
 
 In this repo's own `ci.yml`, `qmetrics-ref` is the PR head SHA (or the pushed SHA): the repo measures itself with the version under test. Other repos should still pin a tag or commit.
