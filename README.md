@@ -31,9 +31,13 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
-#### Unreleased
+#### 0.11.0
 
+- `qmetrics gate --allow-label` (repeatable, exact match; default `quality:arch-ok`, so existing callers are unchanged). An empty or all-blank value exits 2 before the event is checked.
+- Config `schema_version` 3 with four optional keys: `structure_note_markers`, `arch_role_prefixes`, `arch_role_suffix`, `arch_verdict_pattern`. They are not part of `DEFAULT_CONFIG`; without them, outputs, digests and the review-line vectors are byte-identical. Version 1/2 configs that carry a new key are rejected. A repo that uses config version 3 must upgrade its aggregator (`mcq-weekly`) first, or the artifact is refused.
+- New `mcq-report drift` and `mcq-weekly collect-callers`: read-only detection of caller drift (pins, job shape, legacy entry, permissions, schedule, `runs-on`, `with`), built on a minimal workflow-YAML parser. Exit codes 0/2/3/4.
 - `mcq-report compare` output `schema_version` 1→2; the 21 metrics are unchanged, but their names and order are now documented as the contract. v1 (18 metrics) is no longer produced. Downstream readers should accept exactly {1: 18 metrics, 2: 21 metrics}.
+- `tool_version` is `0.11.0`. Downstream: pin to the `v0.11.0` tag, not a commit.
 
 #### 0.10.0
 
