@@ -152,6 +152,8 @@ Refs #<N>            ← 只是相關（多 PR 的單、不想自動關單時）
 
 `mcq-report` 只用標準函式庫，不連網，也不讀時鐘；時刻都由參數給。
 
+母體（哪些單進週表）與層級 label 的慣例（寫死、不提供旗標）見 [docs/weekly-driver.md](weekly-driver.md)「母體（population）怎麼選」。
+
 - `mcq-report index`：寫出 `index.json`。
 
   ```bash
