@@ -1,8 +1,8 @@
 # #156 任務品質的程式碼分數納入架構品質：設計
 
-- 作者：架構師（作者模式；需非作者審查者照 §9 架構清單審過，並由 PMO 向本人說明後才實作）
-- 狀態：設計第 6 版（依下游架構師對第 2 版的結構審查與對第 3、4、5 版的確認審查修訂，§13～§16），**未核准**。D-1 已決（本人 12-12 選甲）；還有 2 項要本人決定（§8 的 D-2、D-3），它們不決定就不能開工。
-- 依據：`FATESAIKOU/MyCodeQuality#156`；本人 12-12 的答覆（原話經 PMO 轉述）：
+- 作者：架構師（作者模式；需非作者審查者照 §9 架構清單審過，並由 協調者 向使用者說明後才實作）
+- 狀態：設計第 7 版（依下游架構師對第 2 版的結構審查與對第 3、4、5、6 版的確認審查修訂，§13～§17），**未核准**。D-1、D-2、D-3 均已決（使用者 12-12：D-1 選甲、D-2 選項一、D-3 選項一）；設計仍須非作者審查者照 §9 審過。
+- 依據：`FATESAIKOU/MyCodeQuality#156`；使用者 12-12 的答覆（原話經 協調者 轉述）：
   「每個任務的任務品質的程式碼分數變動也要包含架構分數（任務分數＝xxxx＋(After 程式碼品質－Before 程式碼品質)，程式碼品質＝(原本的那串)＋(架構品質)；數字越大品質越好，架構品質影響成數大概是整個程式碼品質數的一半）」；另「全體架構分數盡量在成本週報前出」。
 - 現行基線：`origin/main` `77fe7eb`（`qmetrics` `REPO_SCHEMA_VERSION = 1`、`arch-score-v1`、`taskquality-report` `schema_version = 2`、`mcq-weekly-table` `schema_version = 2`）。
 - 相關設計：[109 架構分數](109-architecture-score.md)、[11 任務品質](11-task-quality.md)、[120 collect-code](120-collect-code.md)。
@@ -10,10 +10,10 @@
 
 ## 0. 結論（先講）
 
-1. **「任務分數」與「程式碼品質（原本的那串）」今天在 MCQ 沒有定義，下游讀取端也沒有。**（§1.1 逐項列出查過的位置。）今天存在的只有：taskquality 每票的 `clean`（布林或 `null`）與一組分項指標、`qmetrics repo` 的計數與比率、`arch_score`（0–100）。沒有任何一處把它們合成「一個數字」。**D-1 已決（本人 12-12 選甲）**：「原本那串」＝`legacy-quality-v1`（由 `qmetrics repo` 既有六個比率等權合成的 0–100 分，§3.2）；本單只輸出 `code_quality`，**不輸出 `task_score`**（`xxxx` 不在本單）。
+1. **「任務分數」與「程式碼品質（原本的那串）」今天在 MCQ 沒有定義，下游讀取端也沒有。**（§1.1 逐項列出查過的位置。）今天存在的只有：taskquality 每票的 `clean`（布林或 `null`）與一組分項指標、`qmetrics repo` 的計數與比率、`arch_score`（0–100）。沒有任何一處把它們合成「一個數字」。**D-1 已決（使用者 12-12 選甲）**：「原本那串」＝`legacy-quality-v1`（由 `qmetrics repo` 既有六個比率等權合成的 0–100 分，§3.2）；本單只輸出 `code_quality`，**不輸出 `task_score`**（`xxxx` 不在本單）。
 2. 程式碼品質＝`code-quality-v1`＝兩者加權（§4）；`task_score` 另案才定（§4.5）。
 3. 每票的 Before／After：**逐個已合併 PR 取「合併 commit 的第一親」與「合併 commit」各一份 `qmetrics repo`（優先重用既有 `mcq-code--…` artifact，沒有才補算），逐 PR 的 Δ 相加**（§2.1）。不用「第一個 base 到最後一個 merge」：期間其他票的合併會混進來。
-4. 數值：建議**候選 F3（以固定量綱常數把兩個 Δ 標準化後各占 0.5）**，不是把兩個原始 Δ 直接各乘 0.5（F1）。理由：arch 的 Δ 通常比 legacy 的 Δ 大、而且是整塊跳（一個循環拆掉就是一整格），F1 會讓架構實際占約七成而不是一半（§4.3 的合成數字）。**v1 用 k＝1、不夾值**（PM 裁定；D-1 甲之後不組任務分數，k 與夾值失去依據，task_score 另案時才定）。D-2 因而只剩「F3 或 F1」與「`sL`、`sA` 凍結值由驗收實算定出」。
+4. 數值：建議**候選 F3（以固定量綱常數把兩個 Δ 標準化後各占 0.5）**，不是把兩個原始 Δ 直接各乘 0.5（F1）。理由：arch 的 Δ 通常比 legacy 的 Δ 大、而且是整塊跳（一個循環拆掉就是一整格），F1 會讓架構實際占約七成而不是一半（§4.3 的合成數字）。**v1 用 k＝1、不夾值**（PM 裁定；D-1 甲之後不組任務分數，k 與夾值失去依據，task_score 另案時才定）。D-2 已決（使用者 12-12 選項一＝F3）；剩「`sL`、`sA` 凍結值由驗收實算定出」。D-3 已決（使用者 12-12 選項一）：結構性算不出 → 架構項 0 並標註，暫時性缺資料 → `partial`（§2.3）。
 5. 介面：**只加不改**。不動 `taskquality-report`（它保持離線、純函式）；新增獨立檔 `mcq-task-arch-delta`（v1），`mcq-report table --arch-delta` 讀進來，週表（給了該旗標時）每列加選填鍵 `code_quality`；週表 `schema_version` 維持 2。**v1 不動 `mcq-weekly-compare`**：不新增指標、不改其 `schema_version`，`compare` 不納入 `code_quality`（§5.5；原因是對目前已知讀取端的觀察，該端的比較讀取以固定的指標名清單驗證，新增指標會被拒；§5.5、D-7、Q-9）。週表的新增鍵，對目前已知讀取端的觀察是多餘鍵被忽略（§1.1 末、§5.4）；升版到 3 則會被它的版本檢查拒絕（§6）。
 6. 本單推翻 109 §7「不合併進任務品質分數」「不改既有 schema」兩條；§7 列出要同步修訂的文字。
 7. 排程：兩條硬相依——全體架構週報早於成本週報；`collect` → `collect-arch-delta` → `table --arch-delta` 早於成本週報（§7）。這是對下游成本週報排程單的需求，不替它定時間。
@@ -39,7 +39,7 @@
 - 另有尚在設計中的下游文件，會讀週表的一組列層欄位與簡報用的品質欄（下游讀取欄位，略）。新增選填鍵對它們都不構成破壞（觀察）；但它們的範圍以其文件為準，不以本表為準。
 - compare：目前已知讀取程式以固定的指標名稱清單與順序驗證 metrics（清單數量見 Q-9），缺、多、重複、順序不同一律拒絕，且註明增刪指標要升 `schema_version`。**MCQ 現行 `mcq-weekly-compare` 輸出已有 21 個指標**（#101 加入三個 CI 成本欄，`src/mcqreport/compare.py`）。所以「該端對 MCQ 現行 compare 輸出是否已不相容」是**未決事實**：可能是它讀的是較舊版的輸出、它並不實際讀 compare、或它已不相容。**這要由下游確認（Q-9）**，本設計不能把 #101 當作「新增指標不會壞」的證據。
 
-**結論：這是推論（沒有看到本人原話以外的來源）**：「xxxx」與「原本那串」可能尚未寫成文件（下游未定義）。**D-1 已由本人 12-12 決定（甲）**：§3.2 的 `legacy-quality-v1` 為已決定義，本單不輸出 `task_score`。
+**結論：這是推論（沒有看到使用者原話以外的來源）**：「xxxx」與「原本那串」可能尚未寫成文件（下游未定義）。**D-1 已由使用者 12-12 決定（甲）**：§3.2 的 `legacy-quality-v1` 為已決定義，本單不輸出 `task_score`。
 
 ### 1.2 取得 Before／After 所需的資料今天在哪
 
@@ -96,7 +96,7 @@
 優先序（每個 commit 各自套用，結果記 `source`）：
 
 1. **重用 code artifact**：用 `gh api` 列出 repo 的 artifact，名稱預篩 `…--<rev7>`，下載後只信 `index.json`（沿用 `120` §3.2 的 `verify_code_artifact`）。同一個 commit 同時是「前一個 PR 的 After」與「後一個 PR 的 Before」時只算一次（鏈：`after(P_k)` 常等於 `before(P_{k+1})`）。
-2. **補算（第二階段，選配旗標，v1 不含）**：沒有 artifact → 以 `git fetch --depth 2`（取該 commit 與第一親）後在本機跑 `qmetrics repo --rev <sha>`。需要對目標 repo 的 `contents: read`；**這一點今天的中央排程唯讀 App 是否具備未驗**（`120` §7 只確認 `commits` API；列 §11 Q-2）。v1 只用 artifact（依下游架構師對 Q-2 的建議）；補算以選配旗標 `--compute-missing` 在第二階段加入，預設關。
+2. **補算（第二階段，選配旗標，v1 不含）**：沒有 artifact → 以 `git fetch --depth 2`（取該 commit 與第一親）後在本機跑 `qmetrics repo --rev <sha>`。需要對目標 repo 的 `contents: read`；**這一點今天的排程的唯讀憑證 是否具備未驗**（`120` §7 只確認 `commits` API；列 §11 Q-2）。v1 只用 artifact（依下游架構師對 Q-2 的建議）；補算以選配旗標 `--compute-missing` 在第二階段加入，預設關。
 3. 取不到 → 該 PR 的 Δ 為 `null`，原因 `no_artifact`／`fetch_failed`。
 
 **可比性守衛（必要）**：兩個點的 `qmetrics-repo.json` 必須 `tool_version`、`schema_version` 與 `arch_score.formula_version` 全相同，否則 Δ 不可比。處理：v1（只用 artifact）→ 該 PR `null`，原因 `not_comparable`；有 `--compute-missing`（第二階段）時，不同版本的點用目前版本重算，仍無法才 `null`／`not_comparable`。artifact 是不同時間、不同 `qmetrics_ref` 產的，這個守衛不能省。**每個 PR 的 `tool_version` 記在該 PR 上**（兩個點相同；`not_comparable` 時為 `null`），不同 PR 可以是不同版本（§5.3）。
@@ -107,13 +107,24 @@
 
 ### 2.3 不可算的情形（一律 `null`，不當 0，不進分母偽裝）
 
-**先分兩類原因（H-1）**：**缺資料**（暫時性或環境造成，換個時間重跑可能算得出）＝PR `status` 為 `fetch_failed`（含限流中止）、`no_artifact`；**結構性不可算**（該 commit 本身就沒有那個分數）＝`not_applicable`、`no_modules`、`src_failures`，以及不可比、無法歸因的 `not_comparable`、`rebase_merged`。只有結構性不可算可以讓架構項貢獻 0（下面第三條）；**缺資料一律使整票 `partial`、`code_quality: None`**（不是 0、不是 `ok`），否則限流後的票會靜默變成 `ok` 加架構項 0，與 §2.1、§2.4 矛盾。
+**先分兩類原因（H-1，PM 依 D-3 裁定）**：分界在「重試或補收資料後，結果會不會變」。**(i) 結構性、重試也不會變**：照 D-3，架構項貢獻 0，但**必須標註、不得靜默**。**(ii) 暫時性、重試可能變**：整票 `partial`、`code_quality: None`（不是 0、不是 `ok`），否則限流後的票會靜默變成 `ok` 加架構項 0，與 §2.1、§2.4 矛盾。
 
-每個點的 `arch_score.score` 為 `null` 時（`not_applicable`＝無 Python／無 `src`、`src_failures`、`arch.modules == 0`，見 `arch_score.py:136-137`），該 PR 的 `arch_delta` 為 `null`，原因照搬；`legacy_delta` 同理（`counts`／`ratios` 為 `null`）。**票層逐維度（legacy、arch 各自）判定**，只看該維度在各已合併 PR 的 Δ：
+| PR `status` | 類別 | 理由 | 票層結果（該維度全部 PR 皆此類時） |
+|---|---|---|---|
+| `no_modules`、`not_applicable` | (i) 結構性 | 該 commit 本來就沒有架構分數 | arch 維度：架構項 0、`arch_status`＝原因、票 `status` 可為 `ok`（legacy 可算時） |
+| `src_failures` | (i) | 同上（legacy 也不可算） | 兩維度皆不可算 → `code_quality: None`，票 `status`＝原因 |
+| `not_comparable` | (i) | qmetrics 版本不同，v1 不補算（補算屬第二階段）；重跑 v1 結果不變 | 兩個 Δ 皆 `None` → `code_quality: None`，票 `status`＝`not_comparable`（legacy 維度也不可算，所以架構項 0 不會單獨出現；票層 `status` 即標註） |
+| `rebase_merged` | (i) | Δ 被刻意設為 `None`（不可信）；重跑不變 | 同上，票 `status`＝`rebase_merged` |
+| `rebase_unchecked` | (i) 但 Δ 照算 | N > `N_max` 不檢查；Δ 用第一親差、視同可算（可能少算） | 不影響可算性；票層加 `flags: ["rebase_unchecked"]`、summary 計數，不得靜默（見下） |
+| `fetch_failed`（含限流中止、其後未處理的 PR）、`no_artifact` | (ii) 暫時性 | 缺資料；補收或重跑後會變 | 整票 `partial`、`code_quality: None`、`partial_sum` |
+
+**標註規則（結構性，不得靜默）**：票層 `arch_status` 為原因（非 `ok`）；`arch-delta.json` 與週表的 `summary.arch_unavailable_by_reason`（鍵＝原因字串，值＝票數；只列計數大於 0 的原因，無則 `{}`；鍵排序）統計「`code_quality` 非 `None` 但架構項為 0」的票，因此 md／summary 一眼可見有幾張票的架構項是 0 及原因。`code_quality` 為 `None` 的票（legacy 也不可算）由票層 `status`（原因）與 `code_quality_delta_null_rows` 呈現。`rebase_unchecked` 的 Δ 照算，所以不是架構項 0；票層加選填鍵 `flags`（字串陣列，無則省略；目前只有 `rebase_unchecked`），週表 md 在該票的 `code_quality` 儲存格後加註 `[rebase_unchecked]`。
+
+每個點的 `arch_score.score` 為 `null` 時（`not_applicable`＝無 Python／無 `src`、`src_failures`、`arch.modules == 0`，見 `arch_score.py:147`），該 PR 的 `arch_delta` 為 `null`，原因照搬；`legacy_delta` 同理（`counts`／`ratios` 為 `null`）。**票層逐維度（legacy、arch 各自）判定**，只看該維度在各已合併 PR 的 Δ：
 
 - **全可算**（每個已合併 PR 的該維度 Δ 都非 `null`）→ 該維度票 Δ＝總和。
 - **同維度部分可算**（有的 PR 可算、有的 `null`）→ 該維度票 Δ 為 `null`，票 `status: "partial"`、`code_quality: null`，可算 PR 的和列於 `partial_sum`（供人看，不進分數）。理由：缺一段會讓分數偏向「沒看到的那段」，與其半對不如明說缺。
-- **同維度全不可算，且原因都是結構性**（每個已合併 PR 的該維度 Δ 都 `null`，且沒有任何 PR 屬缺資料）→ 該維度票 Δ 為 `null`，原因取第一個 PR 的原因，處理照 §4.4：arch 維度 → 架構項貢獻 0、輸出 `arch_status`（票 `status` 仍可為 `ok`，這是 T4）；legacy 維度 → 整票 `code_quality: null`，票 `status` 同該原因。
+- **同維度全不可算，且原因都是結構性**（每個已合併 PR 的該維度 Δ 都 `null`，且沒有任何 PR 屬暫時性缺資料；原因見上表）→ 該維度票 Δ 為 `null`，原因取第一個 PR 的原因，處理照 §4.4：arch 維度 → 架構項貢獻 0、輸出 `arch_status`（票 `status` 仍可為 `ok`，這是 T4）；legacy 維度 → 整票 `code_quality: null`，票 `status` 同該原因。
 - **任一已合併 PR 屬缺資料**（`fetch_failed`／`no_artifact`）→ 整票 `partial`、`code_quality: null`（不論其他 PR 是否可算、不論該維度是否全不可算）；可算 PR 的和列於 `partial_sum`（沒有可算 PR 則為 `null`）。這條優先於上面的「全不可算」條。
 - 任一維度為「同維度部分可算」時整票 `partial`（優先於「全不可算」條）。
 - 缺少時分數怎麼辦：§4.4。
@@ -137,9 +148,9 @@
 
 `arch_quality(commit)` ＝ 該 commit 的 `arch_score.score`（`arch-score-v1`，0–100，數字越大越好，`null` 時不可算）。架構 Δ（每票）＝ §2 的逐 PR 差之和，單位是「分」。**不用水準（After 的分數本身）**：水準是 repo 全體的，同一個 repo 的每張票都會得到同一個大數，無法區分票的貢獻；用戶的公式也是 After−Before。
 
-### 3.2 「原本那串」：`legacy-quality-v1`（D-1 已決，本人 12-12 選甲）
+### 3.2 「原本那串」：`legacy-quality-v1`（D-1 已決，使用者 12-12 選甲）
 
-本人的「原本的那串」沒有文件，最接近的是 `qmetrics repo` 既有的六個比率（`repo.py:229-236`）：`long_files`、`long_functions`、`deep_functions`、`ast_dup_functions`、`complex_functions`、`dup_lines`，每個是 `{num, den}`，越小越好。
+使用者的「原本的那串」沒有文件，最接近的是 `qmetrics repo` 既有的六個比率（`repo.py:229-236`）：`long_files`、`long_functions`、`deep_functions`、`ast_dup_functions`、`complex_functions`、`dup_lines`，每個是 `{num, den}`，越小越好。
 
 ```
 可算集合 S = { i | ratio_i 非 null 且 den_i > 0 }
@@ -149,7 +160,7 @@ ratio_i = num_i / den_i
 
 以 C-1 為準：六項等權（實際為可算項的簡單平均）；den 為 0 或比率為 null 的項目不計，剩餘項目的平均即自動重新正規化。（`ratio_i ∈ [0,1]` 依賴 `num ≤ den`，實作的單元測試以斷言守住，並在 C-1 對越界輸入夾到 `[0,100]`。）
 
-數字越大越好、範圍 0–100；與 `arch_score` 同方向與同量綱。**替代假設（Q-1）不採**：「那串」指 `qmetrics diff` 的閘門計數（`crossing_1000`、`ast_dup`）或 `smell_events` 的做法，已由 D-1 選甲排除；若本人日後另給定義，`legacy_quality` 換成它並升版本字串（`legacy-quality-v2`），其餘（§4 的組合）不變。
+數字越大越好、範圍 0–100；與 `arch_score` 同方向與同量綱。**替代假設（Q-1）不採**：「那串」指 `qmetrics diff` 的閘門計數（`crossing_1000`、`ast_dup`）或 `smell_events` 的做法，已由 D-1 選甲排除；若使用者日後另給定義，`legacy_quality` 換成它並升版本字串（`legacy-quality-v2`），其餘（§4 的組合）不變。
 
 ### 3.3 為什麼 legacy 與 arch 用同一個 artifact
 
@@ -173,7 +184,7 @@ ratio_i = num_i / den_i
 ΔCQ = k × ( wL × ΔL / sL  +  wA × ΔA / sA ),   k = 1,  wL = wA = 0.5
 ```
 
-`sL`、`sA` 是**寫死的量綱常數**（單位：分）：其**取值**來自一次性的驗收實算（「一張典型票的 Δ 絕對值中位數」，只在 §10.3 的實算中出現，之後凍結成常數寫進程式；`combine` 永遠不從輸入批次計算中位數），且**有下限**：`s = max(s_frozen, floor)`，`floor` 為固定常數（建議 `floor_L = 0.05`、`floor_A = 0.10` 分，各約為對應分數 0–100 量綱上「可感知的最小變動」的量級；數值為建議，於 §10.3 實算後由本人確認並凍結）。理由：多數票不改 ratios、也不動架構，實測中位數可以恰為 0（凍結值 0 合法，由 `max` 接住），無下限時 F3 會除以 0；下限同時避免「中位數極小導致單一小變動被放大成巨幅」。`sL`、`sA` 與 `floor` 都寫入輸出的 `formula`（§5.3）。「占一半」解讀為「典型票上兩邊貢獻的大小各占一半」。常數由本單的驗收實算（兩個真實 repo、一季的票）定一次，然後**凍結**，改常數＝升 `formula_version`。
+`sL`、`sA` 是**寫死的量綱常數**（單位：分）：其**取值**來自一次性的驗收實算（「一張典型票的 Δ 絕對值中位數」，只在 §10.3 的實算中出現，之後凍結成常數寫進程式；`combine` 永遠不從輸入批次計算中位數），且**有下限**：`s = max(s_frozen, floor)`，`floor` 為固定常數（建議 `floor_L = 0.05`、`floor_A = 0.10` 分，各約為對應分數 0–100 量綱上「可感知的最小變動」的量級；數值為建議，於 §10.3 實算後由使用者確認並凍結）。理由：多數票不改 ratios、也不動架構，實測中位數可以恰為 0（凍結值 0 合法，由 `max` 接住），無下限時 F3 會除以 0；下限同時避免「中位數極小導致單一小變動被放大成巨幅」。`sL`、`sA` 與 `floor` 都寫入輸出的 `formula`（§5.3）。「占一半」解讀為「典型票上兩邊貢獻的大小各占一半」。常數由本單的驗收實算（兩個真實 repo、一季的票）定一次，然後**凍結**，改常數＝升 `formula_version`。
 
 - 為什麼不是歷史滾動校正（F2：每週按近 N 週的中位數重算 `sL`、`sA`）：同一張票今天算與下週算會不同分，週與週不能比，且不具決定性（輸入多了一個來源）。F2 不採用。
 - **k 與夾值（PM 裁定）**：v1 用 `k = 1`、**不夾值**，取消原先的 `cap` 與 `clipped`（輸出與 C-4 都不再有）。原因：k 與 cap 的理由（把結果放到任務分數量級、防止一次大型整理壓倒任務分數）都建立在「會組成任務分數」上；D-1 已決為本單不輸出 `task_score`，它們失去依據，而日後改 k 或 cap 會升 `formula_version` 讓前後資料不能比。`formula.k` 保留並固定為 `1`，且**確實乘進公式**（`ΔCQ = k × (…)`；讓版本化的常數集合完整；非 1 就是另一個公式版本）。`task_score` 另案時，才在組合層定 k 與 cap。
@@ -185,17 +196,17 @@ ratio_i = num_i / den_i
 | T1 兩邊都小幅進步 | +0.30 | +0.80 | +0.55 | 73% | +1.0 |
 | T2 legacy 進步、arch 退步 | +0.30 | −0.80 | −0.25 | 160%（符號相反） | 0.0 |
 | T3 拆掉一個循環 | 0.00 | +4.00 | +2.00 | 100% | +2.5 |
-| T4 legacy 退步、arch 結構性不可算（全部 PR 的 arch 都 `null`，原因為 `no_modules`／`not_applicable`，C-5 (3)） | −0.60 | `null` | −0.30（arch 貢獻 0） | — | −1.0（arch 貢獻 0） |
+| T4 legacy 退步、arch 結構性不可算（全部 PR 的 arch 都 `null`，原因為 `no_modules`／`not_applicable`，C-5 (b)） | −0.60 | `null` | −0.30（arch 貢獻 0） | — | −1.0（arch 貢獻 0） |
 | T5 沒有變化 | 0.00 | 0.00 | 0.00 | — | 0.0 |
 | T6 一次大型整理（不夾值，大值照實輸出） | +1.20 | +8.00 | +4.60 | 87% | +7.0 |
-| T7 限流中止：票的所有 PR 都 `fetch_failed`（缺資料，C-5 (4)） | `null` | `null` | `null`（票 `partial`） | — | `null`（票 `partial`，**不是**只算 legacy 的值，也不是 0） |
+| T7 限流中止：票的所有 PR 都 `fetch_failed`（缺資料，C-5 (c)） | `null` | `null` | `null`（票 `partial`） | — | `null`（票 `partial`，**不是**只算 legacy 的值，也不是 0） |
 
-讀法：T1 在 F1 下架構占 0.40/0.55＝73%，不是一半；F3 下 T1 的兩項各貢獻 +0.5，剛好一半。T2 顯示 F1 把「一個進步一個退步」算成淨退步，F3 算成持平（兩邊標準化後等大）。T4 顯示 `null` 的行為（§4.4）：它是 C-5 (3)（同維度全為**結構性**不可算）與 C-4 的測試案例；T7 是對照：同樣「算不出」，但原因是缺資料，所以整票 `partial`、`code_quality` 為 `null`，不走架構項 0（C-5 (4)）。T6 顯示不夾值：F3＝0.5×1.2/0.3＋0.5×8/0.8＝2.0＋5.0＝7.0，照實輸出。
+讀法：T1 在 F1 下架構占 0.40/0.55＝73%，不是一半；F3 下 T1 的兩項各貢獻 +0.5，剛好一半。T2 顯示 F1 把「一個進步一個退步」算成淨退步，F3 算成持平（兩邊標準化後等大）。T4 顯示 `null` 的行為（§4.4）：它是 C-5 (b)（同維度全為**結構性**不可算）與 C-4 的測試案例；T7 是對照：同樣「算不出」，但原因是缺資料，所以整票 `partial`、`code_quality` 為 `null`，不走架構項 0（C-5 (c)）。T6 顯示不夾值：F3＝0.5×1.2/0.3＋0.5×8/0.8＝2.0＋5.0＝7.0，照實輸出。
 
 ### 4.4 `null`、零與缺值（建議）
 
 - 兩個 Δ 都算得出：照上式。
-- `ΔA` 為 `null` 且原因為結構性（§2.3；缺資料不在此列，那是整票 `partial`）：**架構項貢獻 0，不改權重**（不把 `wL` 提到 1），輸出 `arch_status` 說明原因。理由：改權重會讓「架構算不出」的票的分數量級與別票不同，且有獎勵或處罰「算不出」的副作用；貢獻 0 對「算不出」不加獎也不加懲。**注意這不是單向保守**：F3 下 `ΔA` 缺失使這張票的進步幅度與退步幅度**都縮小**（只剩 legacy 一半的貢獻），對稱收縮，而非偏向某一方。**這與 `arch-score-v1` 內部「缺項重新正規化」的做法不同**（那是單一分數內部、為了 0–100 的可比；這裡是 Δ 的加總，沒有 0–100 的要求）。要不要改成重新正規化列為 D-3。
+- `ΔA` 為 `null` 且原因為結構性（§2.3；缺資料不在此列，那是整票 `partial`）：**架構項貢獻 0，不改權重**（不把 `wL` 提到 1），輸出 `arch_status` 說明原因。理由：改權重會讓「架構算不出」的票的分數量級與別票不同，且有獎勵或處罰「算不出」的副作用；貢獻 0 對「算不出」不加獎也不加懲。**注意這不是單向保守**：F3 下 `ΔA` 缺失使這張票的進步幅度與退步幅度**都縮小**（只剩 legacy 一半的貢獻），對稱收縮，而非偏向某一方。**這與 `arch-score-v1` 內部「缺項重新正規化」的做法不同**（那是單一分數內部、為了 0–100 的可比；這裡是 Δ 的加總，沒有 0–100 的要求）。權重不改為 D-3 已決（使用者 12-12 選項一）。
 - `ΔL` 為 `null`（`src_failures`、無 Python，兩項通常同時不可算）：整個 `code_quality` 為 `null`（`status` 同原因）。本單不輸出任務分數（D-1 已決）。
 - **常數守衛**：`sL`、`sA` 取自傳入 `constants` 的已凍結值，再取 `max(s_frozen, floor)`（不從輸入批次計算中位數），輸出的 `formula.scales` 為已套下限後的值。只拒絕 `floor ≤ 0`、凍結值為負數或非有限值（`nan`／`inf`），一律以錯誤拒絕（不產生 `inf`／`nan`）；**凍結值恰為 0 合法**，照 `max` 處理（結果＝`floor`）。
 - `ΔA`＝0 且 `ΔL`＝0：`0`，狀態 `ok`（量到了、沒變，和 `null`（沒量到）不同）。
@@ -203,7 +214,7 @@ ratio_i = num_i / den_i
 
 ### 4.5 與任務分數的接法（D-1）
 
-**D-1 已決（本人 12-12 選甲）**：本單只輸出 `code_quality`，不輸出 `task_score`。本人的式子是 `任務分數 = xxxx + (After程式碼品質 − Before程式碼品質)`；MCQ 提供括號那一項（`code_quality.delta`），`xxxx` 沒有定義、不在本單。`task_score` 另案：由定義 `xxxx` 的那一方組合，或另開單定義（可能的來源：`clean` 與各分項指標）；本設計的輸出介面不需改（只多一個頂層組合欄），屆時才定 k 與夾值。
+**D-1 已決（使用者 12-12 選甲）**：本單只輸出 `code_quality`，不輸出 `task_score`。使用者的式子是 `任務分數 = xxxx + (After程式碼品質 − Before程式碼品質)`；MCQ 提供括號那一項（`code_quality.delta`），`xxxx` 沒有定義、不在本單。`task_score` 另案：由定義 `xxxx` 的那一方組合，或另開單定義（可能的來源：`clean` 與各分項指標）；本設計的輸出介面不需改（只多一個頂層組合欄），屆時才定 k 與夾值。
 
 ## 5. 決定 C：介面與版本
 
@@ -237,7 +248,7 @@ ratio_i = num_i / den_i
     "k": 1
   },
   "qmetrics": {"tool_versions": ["0.9.0"]},
-  "summary": {"rebase_unchecked_prs": 0},
+  "summary": {"arch_unavailable_by_reason": {}, "rebase_unchecked_prs": 0},
   "tickets": [
     {
       "ticket": "acme/widgets#310",
@@ -260,18 +271,20 @@ ratio_i = num_i / den_i
 - `base` 是合併 commit 的第一親，`head` 是合併 commit（完整 40 碼小寫十六進位）；`formula` 區塊記下所有常數（含 `scales`、`scale_floors`、`weights`、`k`），**讀的人不需要看程式就知道怎麼算的**。
 - **`tool_version` 在每個 PR 上**（兩個點相同，§2.2 守衛保證；`not_comparable` 時為 `null`）；頂層 `qmetrics.tool_versions` 是檔內各 PR 非 `null` 的 `tool_version` 去重後排序的集合（供人看，不做判斷）。
 - 頂層 `summary.rebase_unchecked_prs`：檔內 `status` 為 `rebase_unchecked` 的 PR 數（整數，無則 0；§2.1 ④）。
-- PR 層 `status`：`ok`、`no_artifact`、`fetch_failed`、`not_comparable`、`src_failures`、`no_modules`、`not_applicable`、`rebase_merged`、`rebase_unchecked`（§2.1、C-6；`rebase_unchecked` 的 Δ 照算、視同可算）。票層 `status`：`ok`、`partial`、`no_merged_pr`，或 legacy 維度全為結構性不可算時取該 PR 層原因。任何 PR 為缺資料（`fetch_failed`／`no_artifact`）→ 票 `partial`（§2.3）。票層 `code_quality` 於票層 `status != ok` 時為 `null`；票層 `status == ok` 而 `arch_status != ok`（arch 全不可算，§2.3 第三條）時，`code_quality` 有值、架構項貢獻 0。
+- 頂層 `summary.arch_unavailable_by_reason`：物件，鍵＝票層 `arch_status`（非 `ok`）的原因、值＝`code_quality` 非 `null` 而架構項為 0 的票數；只列大於 0 者，無則 `{}`（§2.3，D-3 的標註）。
+- 票層選填鍵 `flags`（字串陣列）：目前只有 `rebase_unchecked`（該票有 PR 的 `status` 為 `rebase_unchecked`）；無則省略。
+- PR 層 `status`：`ok`、`no_artifact`、`fetch_failed`、`not_comparable`、`src_failures`、`no_modules`、`not_applicable`、`rebase_merged`、`rebase_unchecked`（§2.1、C-6；`rebase_unchecked` 的 Δ 照算、視同可算）。票層 `status`：`ok`、`partial`、`no_merged_pr`，或 legacy 維度全為結構性不可算時取該 PR 層原因（含 `not_comparable`、`rebase_merged`）。任何 PR 為暫時性缺資料（`fetch_failed`／`no_artifact`）→ 票 `partial`（§2.3）。票層 `code_quality` 於票層 `status != ok` 時為 `null`；票層 `status == ok` 而 `arch_status != ok`（arch 全不可算，§2.3 第三條）時，`code_quality` 有值、架構項貢獻 0。
 - 數值輸出：沿用既有 JSON 數字（`arch_score` 已是浮點、`round_half_up(..., 2)`）；`delta` 取 `round_half_up(x, 2)`，`legacy_delta`／`arch_delta` 取 4 位，避免 `-0.0`（輸出 `0.0`）。
 
 ### 5.4 週表（`mcq-weekly-table`，`schema_version` 維持 2）
 
-**條件式鍵（決定，D-4 的一部分）**：沒給 `--arch-delta` 時，輸出與今天**位元組完全相同**（無 `code_quality`、無新的 summary 鍵、無 `formula`、`render_md` 無新欄）。給了之後：每列新增 `code_quality`（取自 `arch-delta.json` 的票層物件；該票不在檔內 → `null`）；`render_md` 多一欄，欄名固定為 `code_quality`；`summary` 新增 `code_quality_delta`、`code_quality_delta_null_rows`、`arch_delta_sum`、`legacy_delta_sum`；頂層新增 `formula`（取自檔內，一律存在）。**`--arch-delta` 的 `window` 與週表的 `window` 不同 → exit 2，不輸出**（防止併入別週的檔）。所以頂層鍵集合是「兩種固定形」，由旗標決定，同一個旗標下集合固定；這與 #80 驅動加的條件式頂層鍵（`failed_tickets` 等）同型。
+**條件式鍵（決定，D-4 的一部分）**：沒給 `--arch-delta` 時，輸出與今天**位元組完全相同**（無 `code_quality`、無新的 summary 鍵、無 `formula`、`render_md` 無新欄）。給了之後：每列新增 `code_quality`（取自 `arch-delta.json` 的票層物件；該票不在檔內 → `null`）；`render_md` 多一欄，欄名固定為 `code_quality`；`summary` 新增 `code_quality_delta`、`code_quality_delta_null_rows`、`arch_delta_sum`、`legacy_delta_sum`、`arch_unavailable_by_reason`（由各列 `code_quality.arch_status` 非 `ok` 者計數，格式同 §5.3）；`render_md` 的 `code_quality` 儲存格於 `arch_status` 非 `ok` 時加註 `[arch0:<原因>]`，有 `flags` 時加註 `[<flag>]`；頂層新增 `formula`（取自檔內，一律存在）。**`--arch-delta` 的 `window` 與週表的 `window` 不同 → exit 2，不輸出**（防止併入別週的檔）。所以頂層鍵集合是「兩種固定形」，由旗標決定，同一個旗標下集合固定；這與 #80 驅動加的條件式頂層鍵（`failed_tickets` 等）同型。
 
 **`summary` 加總規則（固定，同輸入位元組相同）**：`code_quality_delta`、`arch_delta_sum`、`legacy_delta_sum` 都只加總 **`code_quality` 非 `null` 的列**（`arch_delta` 於 `arch_status != ok` 的列為 `null`，不計入 `arch_delta_sum`）；`code_quality_delta_null_rows` ＝ `code_quality` 為 `null` 的列數。加總以十進位精確運算加總各列已輸出的值（`delta` 為 2 位、`legacy_delta`／`arch_delta` 為 4 位），最後各自 `round_half_up` 到 2、4、4 位；不夾值，所以三者之間沒有夾值造成的不一致（逐列捨入的差異除外，不要求 `code_quality_delta` 等於另兩者的加權組合）。
 
 **為什麼不採「`formula` 一律存在、無檔時為 null」**：那會改變既有黃金檔與所有未用新旗標的輸出位元組，與 C-8 及 §5.6 的「舊輸出位元組不變」衝突；因此二選一取條件式，並在 §6 列入 `docs/weekly-table.md`（頂層鍵集合描述：「v1→v2 頂層鍵集合相同」一條與頂層鍵說明）的修訂。
 
-**不升版理由（建議，D-4）**：(1) 只加選填鍵，既有鍵與語意不動；先例是 #101（三個 CI 成本欄以選填方式加入同一版）；(2) 對目前已知讀取端的觀察（§1.1 末，不是契約）：它不拒多餘鍵，且只收 `schema_version` 1 與 2——**升到 3 會讓它整批拒絕，需要它先改程式並換 pin**；(3) `compare` 對混版直接拒絕，升版會切斷與歷史週表的前後對照。**代價**：「同一版」不再保證欄位集合相同，所以可比性要靠輸出內 `formula` 的完整相等判斷（§5.6；compare 本版不做，見 §5.5）。若本人要升版，需先與下游架構師排好「讀取端先收 3、再換 pin」的順序（比照該端處理 v2 的方式）。
+**不升版理由（建議，D-4）**：(1) 只加選填鍵，既有鍵與語意不動；先例是 #101（三個 CI 成本欄以選填方式加入同一版）；(2) 對目前已知讀取端的觀察（§1.1 末，不是契約）：它不拒多餘鍵，且只收 `schema_version` 1 與 2——**升到 3 會讓它整批拒絕，需要它先改程式並換 pin**；(3) `compare` 對混版直接拒絕，升版會切斷與歷史週表的前後對照。**代價**：「同一版」不再保證欄位集合相同，所以可比性要靠輸出內 `formula` 的完整相等判斷（§5.6；compare 本版不做，見 §5.5）。若使用者要升版，需先與下游架構師排好「讀取端先收 3、再換 pin」的順序（比照該端處理 v2 的方式）。
 
 ### 5.5 `mcq-report compare`：v1 不納入 `code_quality`（H-1）
 
@@ -281,7 +294,7 @@ ratio_i = num_i / den_i
 
 **後續另案（需與下游同步升版）**：compare 要納入 `code_quality_delta`／`arch_delta_sum`，須另開單，觸發條件為 (a) 下游確認其讀取端對 compare 的處理方式（實際讀取、版本、指標清單）且 (b) 與它排好「讀取端先收新指標清單／新 `schema_version`，再換 MCQ 輸出」的順序。屆時的形狀草案（不在本單做）：兩邊 summary 都有值、`*_null_rows` 皆 0、兩邊 `formula` 完全相同才給 `delta`，否則 `delta: null` 並帶 `formula_mismatch`；並升 `mcq-weekly-compare` 的 `schema_version`。見 D-7。
 
-**PR-3 與下游的關係**：本修訂後 PR-3（§10.1）只改 `mcq-report table`（與文件、範例），**不涉及 compare，也不需要任何跨 repo 順序**；週表新增鍵對目前已知讀取端的觀察是被忽略（§1.1、§5.4）。若本人改決定升週表到 3 或納入 compare，才需要跨 repo 順序（讀取端先、MCQ 後，比照該端處理 v2 的方式）。
+**PR-3 與下游的關係**：本修訂後 PR-3（§10.1）只改 `mcq-report table`（與文件、範例），**不涉及 compare，也不需要任何跨 repo 順序**；週表新增鍵對目前已知讀取端的觀察是被忽略（§1.1、§5.4）。若使用者改決定升週表到 3 或納入 compare，才需要跨 repo 順序（讀取端先、MCQ 後，比照該端處理 v2 的方式）。
 
 ### 5.6 版本標記
 
@@ -319,11 +332,11 @@ ratio_i = num_i / den_i
 
 ## 8. 需要決定的事
 
-**要本人（經 PMO）決定：**
+**要使用者（經 協調者）決定：**
 
-- **D-1：`xxxx` 與「原本那串」的定義——已決（本人 12-12 選甲）**：`legacy-quality-v1` 為六比率等權的 0–100 分；本單只輸出 `code_quality`，不輸出 `task_score`（§1.1、§3.2、§4.5）。
-- **D-2：公式與量綱**（§4）。選項：F1（直接 0.5／0.5）／**F3 標準化（建議）**。k 與夾值已由 PM 裁定（v1：k＝1、不夾值，§4.2），**D-2 只剩兩件事**：(1) 公式 F3 或 F1；「約一半」解讀為「典型票上兩項貢獻各占一半」（F3，建議）還是「權重名義上各 0.5」（F1）；(2) `sL`、`sA` 的凍結值由驗收實算定出（兩個真實 repo 一季票的 Δ 絕對值中位數），然後凍結；`task_score` 另案時才定 k 與夾值。
-- **D-3：`ΔA` 的所有 PR 都為 `null`（同維度全不可算，結構性原因）時**（§2.3、§4.4）。缺資料（如限流）造成的不可算不在此題內：一律整票 `partial`，不取貢獻 0。選項：**貢獻 0、權重不變（建議）**／把權重重新正規化到 legacy 上／整個 `code_quality` 為 `null`。
+- **D-1：`xxxx` 與「原本那串」的定義——已決（使用者 12-12 選甲）**：`legacy-quality-v1` 為六比率等權的 0–100 分；本單只輸出 `code_quality`，不輸出 `task_score`（§1.1、§3.2、§4.5）。
+- **D-2：公式與量綱——已決（使用者 12-12，選項一）**：「先換算成同一把尺再各占一半」＝F3 標準化（§4.2）；k＝1、不夾值（PM 裁定）；`sL`、`sA` 的凍結值由驗收實算定出（兩個真實 repo 一季票的 Δ 絕對值中位數），然後凍結；`task_score` 另案時才定 k 與夾值。
+- **D-3：架構項算不出時——已決（使用者 12-12，選項一）**：「架構那一半當 0、其餘照算並標註原因」。適用範圍依原因分兩類（§2.3 表）：結構性、重試也不會變的原因 → 架構項貢獻 0、權重不變，且必須在票層（`arch_status`）與 summary（`arch_unavailable_by_reason`）標註；暫時性、重試可能變的原因（`fetch_failed`、限流中止、`no_artifact`）→ 整票 `partial`、`code_quality: None`（不取貢獻 0）。
 
 **架構師的判斷點（需 PM 逐條決定）：**
 
@@ -370,12 +383,12 @@ ratio_i = num_i / den_i
 - **C-2**：`arch_quality(report)`：回 `arch_score.score`；`arch_score.score` 為 `null` → `None`。*改壞例*：`null` 時回 0 → 「null 傳遞」測試轉紅。
 - **C-3**：`pr_delta(before, after)`：兩份報告的 `tool_version`、`schema_version`、`arch_score.formula_version` 任一不同 → `status: "not_comparable"`、兩個 Δ 皆 `None`；否則 `legacy_delta = L(after)−L(before)`、`arch_delta = A(after)−A(before)`，任一邊 `None` → 該 Δ `None` 並帶原因。*改壞例*：拿掉 `tool_version` 比對 → 「版本不同不可比」測試轉紅。
 - **C-4**：`combine(deltas, constants)`（F3，k＝1，不夾值）：`s_L = max(constants.sL, floor_L)`、`s_A = max(constants.sA, floor_A)`（`sL`、`sA` 為凍結常數，不由輸入批次計算；同一張票的結果與同批其他票無關）；`floor ≤ 0`，或凍結值為負數或非有限值 → 以錯誤拒絕（不輸出 `inf`／`nan`）；**凍結值恰為 0 → 不拒絕，`s＝floor`**；`delta = k × (wL×ΔL/s_L + wA×ΔA/s_A)`（`k＝formula.k＝1`；不夾值，輸出無 `clipped`）；`ΔA` 為 `None` 時架構項為 0（權重不變）、`arch_status` 為原因；`ΔL` 為 `None` → `code_quality` 為 `None`；`ΔL`＝`ΔA`＝0 → `0.0`、`status: ok`（不是 `null`）。對應 §4.3：T1＝+1.0、T2＝0.0、T3＝+2.5、T4＝−1.0（arch 貢獻 0）、T6＝+7.0（不夾）。*改壞例*：凍結值 0 時直接用 0 當分母 → 「凍結值 0 → 以 floor 計」測試轉紅；`ΔA` 為 `None` 時把權重改給 legacy（T4 變 −2.0）→ T4 測試轉紅。
-- **C-5**：票層合成，逐維度（legacy、arch）各自判定，四條可測（優先序：(4) 先於 (3)；任一維度「部分可算」即 (2)）：(1) **全可算**：每個已合併 PR 的該維度 Δ 都非 `None` → 票 Δ＝各 PR 之和；(2) **同維度部分可算**：有 PR 可算、有 PR 為 `None` → 票 `status: "partial"`、`code_quality: None`、`partial_sum` 列可算 PR 之和；(3) **同維度全為結構性不可算**（所有 PR 的該維度 Δ 都 `None`，且原因都屬結構性：`not_applicable`、`no_modules`、`src_failures`、`not_comparable`、`rebase_merged`）→ arch 維度：票 Δ `None`、`arch_status` 為第一個 PR 的原因、`combine` 令架構項為 0（票 `status` 仍 `ok`，即 T4）；legacy 維度：`code_quality: None`、票 `status` 同該原因；(4) **缺資料**：任一已合併 PR 的 `status` 為 `fetch_failed` 或 `no_artifact`（含限流中止後尚未處理而記為 `fetch_failed` 者）→ 票 `status: "partial"`、`code_quality: None`（**不是 0**）、`partial_sum` 為可算 PR 之和（無則 `None`），**不得走 (3) 的架構項 0**。沒有已合併 PR → `no_merged_pr`、`None`。未合併 PR 不計。測試：整票所有 PR 皆 `fetch_failed`（限流中止）→ 票 `partial`、`code_quality: None`；一個 PR `no_artifact`、另一個 `ok` → `partial`；arch 全 `no_modules` 且 legacy 可算 → `ok`＋架構項 0（T4）；T7。*改壞例*：任一 PR 的 Δ 為 `None` 就一律 `partial`（第 2 版的寫法）→ (3) 與 T4 測試轉紅；「全不可算」也當 0 加總 → (2) 測試轉紅；**把 `fetch_failed`／`no_artifact` 也當結構性不可算（走架構項 0）→ 「限流中止後的票 → `partial`」與 T7 測試轉紅（票會變成 `ok`、`code_quality` 只含 legacy 半邊）**。
+- **C-5**：票層合成，逐維度（legacy、arch）各自判定；原因分類以 §2.3 表為準（(i) 結構性：`not_applicable`、`no_modules`、`src_failures`、`not_comparable`、`rebase_merged`；(ii) 暫時性：`fetch_failed`〔含限流中止〕、`no_artifact`）。可測行為三條，加通用規則：**(a) 全可算**：每個已合併 PR 的該維度 Δ 都非 `None` → 票 Δ＝各 PR 之和（`rebase_unchecked` 視同可算，票加 `flags`）。**(b) 結構性不可算 → 架構項 0＋標註**：該維度所有 PR 的 Δ 都 `None`、原因皆 (i)、且無 (ii) → arch 維度：票 Δ `None`、`arch_status`＝第一個 PR 的原因、`combine` 令架構項為 0、票 `status` 仍 `ok`（T4）、計入 `summary.arch_unavailable_by_reason`；legacy 維度：`code_quality: None`、票 `status`＝該原因（`not_comparable`／`rebase_merged` 兩個 Δ 同時 `None`，走此路，票 `status` 即標註）。**(c) 暫時性缺資料 → partial**：任一已合併 PR 屬 (ii)（不論其他 PR）→ 票 `status: "partial"`、`code_quality: None`（**不是 0**）、`partial_sum` 為可算 PR 之和（無則 `None`），**不得走 (b)**。通用：同維度部分可算（有的 PR 可算、有的為 `None`）→ `partial`、`code_quality: None`、`partial_sum`；優先序 (c) 先於 (b)，「部分可算」先於 (b)。沒有已合併 PR → `no_merged_pr`、`None`；未合併 PR 不計。測試：arch 全 `no_modules`、legacy 可算 → `ok`＋架構項 0＋`arch_unavailable_by_reason` 計 1（T4）；單一 PR 為 `not_comparable` → 票 `status: "not_comparable"`、`code_quality: None`；單一 PR 為 `rebase_merged` → 同；一個 PR `not_comparable`、另一個 `ok` → `partial`；整票所有 PR 皆 `fetch_failed`（限流中止）→ `partial`、`code_quality: None`（T7）；一個 PR `no_artifact`、另一個 `ok` → `partial`；`rebase_unchecked` → Δ 照算、`flags` 含 `rebase_unchecked`。*改壞例*：任一 PR 的 Δ 為 `None` 就一律 `partial`（第 2 版的寫法）→ (b) 與 T4 測試轉紅；「全不可算」也當 0 加總 → 「部分可算 → partial」測試轉紅；**把 `fetch_failed`／`no_artifact` 當結構性（走架構項 0）→ 「限流中止 → `partial`」與 T7 測試轉紅**；**把 `not_comparable`／`rebase_merged` 當暫時性（票 `partial`）→ 兩條單 PR 測試轉紅（票 `status` 應為原因）**；(b) 路徑不寫 `arch_unavailable_by_reason`（靜默 0）→ T4 的 summary 斷言轉紅；`rebase_unchecked` 不加 `flags` → 對應測試轉紅。
 - **C-6**：Before／After 的點取自 snapshot 的 `merge_commit_sha` 與其第一親；鏈式相同 commit 只取一次；每個 PR 的 `source` 逐點記錄。**v1 模式（預設，只用 artifact）**：取不到 artifact → `no_artifact`；`not_comparable` 直接輸出 `null`（Δ `None`、原因 `not_comparable`）；**零 git 操作、零補算**（只有 `gh api` 呼叫；rebase 偵測的 API 呼叫屬於 v1，見下）。**補算模式（第二階段，選配旗標 `--compute-missing`，預設關）**：取得順序 artifact → 補算 → `no_artifact`／`fetch_failed`；`tool_version` 不同的點用目前版本重算。**rebase-merge 偵測（結構法，§2.1）**：①合併 commit 的 `parents` 數 ≠ 1（merge commit）→ `ok`，零額外鏈查詢；②`parents` 數 = 1 且 PR commit 數 N > 1 → 第一親鏈以「從合併 commit 起每步 `commits/<sha>` 取 `parents[0]`，共 N 步」取得，與 PR 的 N 個 commit 的 (author, author date, subject) **反轉其一對齊後**逐項完全相同 → `status: "rebase_merged"`、Δ `None`（鏈為新→舊、`pulls/<n>/commits` 為舊→新，§2.1「比對方向」）；不相同（squash）→ `ok`；鏈在 N 步內走到無親 → 非 rebase、`ok`；③N＝1 不偵測；④N > `N_max`（50）→ 不檢查（零鏈查詢）、`status: "rebase_unchecked"`、Δ 照算、`summary.rebase_unchecked_prs` 計數。快轉合併與 rebase 同形，同路徑判 `rebase_merged`。資料來源為 GitHub API（`pulls/<n>/commits`、`commits/<sha>`），任一步取不到 → `fetch_failed`、Δ `None`，不得當 `ok`。測試：merge commit（2 親、N＝2、main 未動）→ `ok` 且鏈查詢次數為 0；單親 N>1 squash → `ok`；單親 rebase（**測試資料的鏈與列表必為互逆順序**，例如 3 個 commit、鏈 `c3,c2,c1`、列表 `c1,c2,c3`）→ `rebase_merged`；快轉（單親、N＝2）→ `rebase_merged`；N＝51 → `rebase_unchecked`、鏈查詢次數為 0、`summary.rebase_unchecked_prs` 為 1；N＝50 → 照常偵測；鏈查詢失敗 → `fetch_failed`；鏈走到無親 → `ok`。*改壞例*：**比對時鏈與列表不反轉（照字面同方向「依序」比對）→ 「單親 rebase（鏈與列表互逆）→ `rebase_merged`」測試轉紅（所有 rebase 會被判 `ok`，漏判）**；**拿掉 `N_max` 或 `N_max` 後仍做鏈查詢 → 「N＝51 → `rebase_unchecked` 且零鏈查詢」測試轉紅**；v1 預設模式下呼叫了 `git` 或補算 → 「預設零 git 操作」測試轉紅；把 squash 也標 `rebase_merged` → 「squash 單親多 commit 仍 ok」測試轉紅；把 merge commit 也標 `rebase_merged` → 「merge commit 仍 ok」測試轉紅；不偵測 → 「rebase-merge 多 commit → `rebase_merged`」測試轉紅；**改回統計法（比對 numstat／PR 總和）→ 「2 個 commit、同一行連續改寫、rebase → `rebase_merged`」測試轉紅**；偵測資料取不到仍當 `ok` → 「偵測 API 失敗 → `fetch_failed`」測試轉紅；**merge commit 也去做鏈查詢或把「鏈對不上」當 `fetch_failed` → 「merge commit（2 親）→ `ok` 且零額外鏈查詢」測試轉紅；用 `commits?sha=` 列表順序代替逐步取 `parents[0]` → 「單親 rebase → `rebase_merged`」與鏈查詢呼叫序列測試轉紅**。
-- **C-7**：`arch-delta.json`：頂層鍵集合固定：`kind`、`schema_version`、`window`、`formula`、`qmetrics`（內為排序後的 `tool_versions` 集合）、`summary`（內為 `rebase_unchecked_prs`，整數）、`tickets`；每個 PR 有自己的 `tool_version`；`formula` 區塊含全部常數（`weights`、`scales`、`scale_floors`、`k`；`scales` 為套下限後的值）；無時間戳；鍵排序、縮排 2、結尾換行；同輸入位元組相同。*改壞例*：頂層放單一 `tool_version`、或漏 `window` → 黃金檔測試轉紅；輸出加時間戳 → 「同輸入位元組相同」轉紅。
-- **C-8**：`mcq-report table`：沒給 `--arch-delta` → 輸出（JSON 與 `table.md`）位元組與升級前完全相同（無 `code_quality`、無新 summary 鍵、無 `formula`、md 無新欄）；給了 → 每列 `code_quality`（缺票 → `null`）、summary 四個新鍵（只加總 `code_quality` 非 `null` 的列；十進位精確加總已輸出的值後 `round_half_up` 到 2、4、4 位；`*_null_rows` 計數）、頂層 `formula`（一律存在）、`table.md` 多一欄且欄名固定為 `code_quality`；**`--arch-delta` 的 `window` 與週表的 `window` 不同 → exit 2，不輸出任何檔**；`schema_version` 仍 2；`taskquality-report` 不是 `schema_version` 2 → 仍 exit 2（不變）。*改壞例*：拿掉條件式、讓 `formula` 一律輸出 → 黃金檔（無旗標）測試轉紅；不檢查 `window` → 「別週的檔 → exit 2」測試轉紅；`table.md` 欄名改動 → 欄名測試轉紅。
+- **C-7**：`arch-delta.json`：頂層鍵集合固定：`kind`、`schema_version`、`window`、`formula`、`qmetrics`（內為排序後的 `tool_versions` 集合）、`summary`（內為 `arch_unavailable_by_reason`〔物件，§5.3〕與 `rebase_unchecked_prs`〔整數〕）、`tickets`；每個 PR 有自己的 `tool_version`；`formula` 區塊含全部常數（`weights`、`scales`、`scale_floors`、`k`；`scales` 為套下限後的值）；無時間戳；鍵排序、縮排 2、結尾換行；同輸入位元組相同。*改壞例*：頂層放單一 `tool_version`、或漏 `window` → 黃金檔測試轉紅；輸出加時間戳 → 「同輸入位元組相同」轉紅。
+- **C-8**：`mcq-report table`：沒給 `--arch-delta` → 輸出（JSON 與 `table.md`）位元組與升級前完全相同（無 `code_quality`、無新 summary 鍵、無 `formula`、md 無新欄）；給了 → 每列 `code_quality`（缺票 → `null`）、summary 五個新鍵（含 `arch_unavailable_by_reason`，由各列 `arch_status` 非 `ok` 者計數；其餘四個只加總 `code_quality` 非 `null` 的列；十進位精確加總已輸出的值後 `round_half_up` 到 2、4、4 位；`*_null_rows` 計數）、頂層 `formula`（一律存在）、`table.md` 多一欄且欄名固定為 `code_quality`（`arch_status` 非 `ok` 的儲存格加註 `[arch0:<原因>]`、有 `flags` 加註 `[<flag>]`）；**`--arch-delta` 的 `window` 與週表的 `window` 不同 → exit 2，不輸出任何檔**；`schema_version` 仍 2；`taskquality-report` 不是 `schema_version` 2 → 仍 exit 2（不變）。*改壞例*：`arch_status` 非 `ok` 的列不加註或不計入 `arch_unavailable_by_reason` → 對應測試轉紅；拿掉條件式、讓 `formula` 一律輸出 → 黃金檔（無旗標）測試轉紅；不檢查 `window` → 「別週的檔 → exit 2」測試轉紅；`table.md` 欄名改動 → 欄名測試轉紅。
 - **C-9**：`mcq-report compare` 不變：對既有的黃金檔與範例輸出位元組不變，`metrics` 指標清單與 `schema_version`（1）不變；對含 `code_quality` 鍵與頂層 `formula` 的週表輸入（新）照常比較、新鍵被忽略、指標清單仍同現行；不因新鍵而 `bad_table`。*改壞例*：compare 多輸出一個指標 → 黃金檔／指標清單測試轉紅。
-- **C-10**：`collect-arch-delta` 額度與離線：與 `collect-code` 同旗標與語意（`--min-interval`、`--min-remaining`、`--offline` 零 `gh` 呼叫、限流立即中止並記 `rate_limited`）；失敗隔離（一個 PR 失敗不中斷其他票）；exit code 沿用 `120` §4.1；必須與 `collect` 在同一個 `--work` 才能讀到任務快照，讀不到 → 明確錯誤（不靜默輸出空檔）。*改壞例*：`--offline` 仍呼叫 `gh` → 零呼叫測試轉紅；一個 PR 失敗就中止 → 失敗隔離測試轉紅。
+- **C-10**：`collect-arch-delta` 額度與離線：與 `collect-code` 同旗標與語意（`--min-interval`、`--min-remaining`、`--offline` 零 `gh` 呼叫、限流立即中止；`rate_limited` 只是執行層級的記錄〔日誌與 exit code〕，**不是 PR `status` 列舉的值**，被中止而未處理的 PR 其 `status` 為 `fetch_failed`，C-5 (c)）；失敗隔離（一個 PR 失敗不中斷其他票）；exit code 沿用 `120` §4.1；必須與 `collect` 在同一個 `--work` 才能讀到任務快照，讀不到 → 明確錯誤（不靜默輸出空檔）。*改壞例*：`--offline` 仍呼叫 `gh` → 零呼叫測試轉紅；一個 PR 失敗就中止 → 失敗隔離測試轉紅。
 - **C-11**：隱私：輸出與日誌不含 token、私人路徑；公開範例與測試資料全為合成；`tests/test_public_names.py` 通過。*改壞例*：範例檔放入私有名稱或路徑 → `test_public_names` 轉紅。
 - **C-12**：`taskquality` 套件不 import `qmetrics.code_quality`、`taskquality-report` 的輸出位元組不變。*改壞例*：`taskquality` import `qmetrics.code_quality` → 匯入檢查轉紅。
 
@@ -401,7 +414,7 @@ ratio_i = num_i / den_i
 
 ### 10.2 `formula` 常數的取得（PR-2 之前的前置）
 
-`sL`、`sA` 要在 D-2 決定後才能寫入（k 固定 1、不夾值，已裁定）。若本人要先看數字：先以「只輸出 `legacy_delta`、`arch_delta` 兩個原始 Δ」的版本（F1/F3 的輸入）跑兩個真實 repo 一季的票，得到 Δ 分布，再決定常數（這個「先量」也是驗收的一部分）。
+`sL`、`sA` 要在 D-2 決定後才能寫入（k 固定 1、不夾值，已裁定）。若使用者要先看數字：先以「只輸出 `legacy_delta`、`arch_delta` 兩個原始 Δ」的版本（F1/F3 的輸入）跑兩個真實 repo 一季的票，得到 Δ 分布，再決定常數（這個「先量」也是驗收的一部分）。
 
 ### 10.3 驗收
 
@@ -414,8 +427,8 @@ ratio_i = num_i / den_i
 
 | # | 問題 | 建議預設 |
 |---|---|---|
-| Q-1 | 「任務分數＝xxxx＋(After 程式碼品質−Before 程式碼品質)」中的 `xxxx`、以及「原本那串」，下游有沒有已存在的定義？ | **已答（D-1 甲，本人 12-12）**：用 §3.2 的 `legacy-quality-v1`；本單不輸出 `task_score` |
-| Q-2 | 任務 Δ 的補算需要讀目標 repo 的 commit 與內容（`git fetch --depth 2`）。中央排程使用的唯讀憑證是否具備？ | **v1 只用 artifact**（採下游架構師建議）：缺的記 `no_artifact`、`not_comparable` 輸出 `null`；補算是第二階段選配旗標 |
+| Q-1 | 「任務分數＝xxxx＋(After 程式碼品質−Before 程式碼品質)」中的 `xxxx`、以及「原本那串」，下游有沒有已存在的定義？ | **已答（D-1 甲，使用者 12-12）**：用 §3.2 的 `legacy-quality-v1`；本單不輸出 `task_score` |
+| Q-2 | 任務 Δ 的補算需要讀目標 repo 的 commit 與內容（`git fetch --depth 2`）。排程使用的唯讀憑證是否具備？ | **v1 只用 artifact**（採下游架構師建議）：缺的記 `no_artifact`、`not_comparable` 輸出 `null`；補算是第二階段選配旗標 |
 | Q-3 | 各目標 repo 的合併方式是 squash／merge commit，還是有 rebase-merge？是否有 PR 會直接 push 到 main 而不經 PR？ | 依下游審查，下游某 repo 允許 rebase-merge（其他 repo 未查）：多 commit 的 rebase-merge 以結構法偵測並標 `rebase_merged`（C-6）；假設都經 PR；不符的票在實算中以 `status` 標出 |
 | Q-4 | 讀取端是否打算讀週表新增的 `code_quality` 鍵？若是，**誰**組合最終任務分數、承載在週表哪個欄位或另一個檔？是否接受「週表不升版、新鍵為選填且只在給了 `--arch-delta` 時出現、`formula` 在頂層」？ | 接受；讀取端另開單時只加選填讀取，不改既有檢查 |
 | Q-5 | 讀取端若要比較兩週的 `code_quality_delta`（v1 compare 不提供，D-7），是否接受「兩邊 `formula` 完全相同才可比」的規則？ | 接受 |
@@ -495,3 +508,14 @@ ratio_i = num_i / den_i
 | 低-3 過期 owner summary | 低 | 不屬公開 repo；於報告提醒 PM 歸檔 | — |
 | 低-4 §2.4 用語 | 低 | 改為「多 commit 的 PR」並重算 | §2.4 |
 | 低-5 快轉合併未列 | 低 | §2.1 判定表加一列，歸入 rebase 同路徑；C-6 加測試 | §2.1、C-6 |
+
+## 17. 審查回應表（第六輪：確認審查，head `0b350e9`；D-2／D-3 已決）
+
+| 審查發現 | 嚴重度 | 處理 | 章節 |
+|---|---|---|---|
+| D-2、D-3 使用者已決（12-12，皆選項一） | — | §8 改「已決」、§0／標頭同步；公式與規則未變，只改標記與文字 | §0、§8 |
+| 高-A `not_comparable`／`rebase_merged` 被歸結構性後會靜默成 ok＋架構項 0 | 高（PM 裁定依 D-3） | 維持結構性（重試不會變），但必須標註：票 `arch_status`、`summary.arch_unavailable_by_reason`、票 `flags`、md 加註；並指出這兩者的 Δ 兩維度同時為 `None`，實際走 `code_quality: None`＋票 `status`＝原因，不會靜默得到 0；原因分類與歸屬寫成 §2.3 表；C-5 改為三條可測（全可算／結構性→0＋標註／暫時性→partial）與改壞例 | §2.3、§5.3、§5.4、C-5、C-7、C-8 |
+| 低 引用 `arch_score.py:136-137` | 低 | 改 `:147`（已對 origin/main 核對） | §2.3 |
+| 低 C-10 `rate_limited` 不在列舉 | 低 | 明寫為執行層級記錄，PR `status` 為 `fetch_failed`（不加進列舉） | C-10 |
+| 低 `rebase_unchecked` 票層不可見 | 低 | Δ 照算；票層選填 `flags`、md 加註、summary 計數 | §2.3、§5.3 |
+| 低 公開檔措辭 | 低 | 「使用者」「協調者」「排程的唯讀憑證」改中性（使用者、協調者、排程的唯讀憑證）；全檔 grep | 全檔 |
