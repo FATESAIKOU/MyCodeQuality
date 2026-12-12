@@ -17,10 +17,9 @@ from pathlib import Path
 
 from mcqreport.common import ToolError, render_json
 from mcqreport.drift import (
-    MAX_REPO_FILES, SCHEMA_VERSION, SNAPSHOT_KIND, build_drift, check_template_parses, exit_code, extract_jobs, render_md,
+    FULL_SHA_RE, INVALID, MAX_INT, MAX_REPO_FILES, SCHEMA_VERSION, SNAPSHOT_KIND, build_drift, build_template, check_file,
+    check_ref, exit_code, extract_jobs, read_policy, render_md, repo_names,
 )
-from mcqreport.drift_policy import read_policy, repo_names
-from mcqreport.drift_rules import FULL_SHA_RE, INVALID, MAX_INT, check_file, check_ref
 from mcqreport.wfparse import MAX_BYTES, ParseError, parse_workflow
 from mcqweekly.fsio import ensure_private_dir, fsync_dir, render, replace_atomically, write_new_bytes
 from mcqweekly.pacing import Pacer, QuotaStop, RateLimitStop, default_bytes_runner
@@ -36,6 +35,7 @@ MIN_MAX_BYTES = 1024
 WORKFLOWS = ".github/workflows"
 RAW_ACCEPT = "Accept: application/vnd.github.raw+json"
 BLOB_SHA_RE = re.compile(r"[0-9a-f]{40}")
+HEX_ONLY_RE = re.compile(r"[0-9a-f]+")
 TEMPLATE_NAMES = {"caller": "quality-report.yml", "code": "code-quality-report.yml", "task": "task-quality-report.yml"}
 UNAVAILABLE = {"status": "unavailable", "behind_by": None}
 
@@ -87,7 +87,15 @@ def _check_limits(max_files: int, max_bytes: int, fail_on: str) -> None:
 
 
 def _check_latest_arg(latest_ref: str) -> None:
-    if latest_ref.startswith("-") or ".." in latest_ref or check_ref(latest_ref) == INVALID:
+    """A 40-character lowercase SHA, or a tag name. A bare hex token of any other length is refused: it could be a
+    short SHA, which the design does not accept (design #139 §4.3, §5)."""
+    if FULL_SHA_RE.fullmatch(latest_ref):
+        return
+    refused = (
+        check_ref(latest_ref) == INVALID or HEX_ONLY_RE.fullmatch(latest_ref) or latest_ref.startswith("-")
+        or ".." in latest_ref
+    )
+    if refused:
         raise ToolError("bad_latest_ref", "--latest-ref must be a tag name or a 40-character lowercase SHA")
 
 
@@ -137,7 +145,7 @@ def _fetch_template(counting, mcq_repo: str, latest_sha: str) -> dict[str, bytes
         if data is None:
             raise ToolError("bad_template", f"cannot read the template workflow {name}")
         template[key] = data
-    check_template_parses({"code": template["code"], "task": template["task"]}, template["caller"])
+    build_template(template["caller"], {"code": template["code"], "task": template["task"]}, mcq_repo)
     return template
 
 

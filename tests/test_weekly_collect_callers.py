@@ -23,11 +23,19 @@ OLD = "2" * 40
 RAW = "Accept: application/vnd.github.raw+json"
 NAME_RE = r"[A-Za-z0-9_-]+/[A-Za-z0-9._-]+"
 
+# The design's standard task gate (§2.4): the template must carry it, or the reading layer refuses the template.
+GATE = (
+    "(github.event_name == 'issues' && contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\",\"CONTRIBUTOR\"]'), "
+    "github.event.issue.author_association)) || github.event.schedule == '41 2 * * *' || "
+    "(github.event_name == 'workflow_dispatch' && inputs.tickets != '')"
+)
 CALLER = textwrap.dedent(f"""\
     name: quality-report
     on:
       issues:
         types: [opened]
+      schedule:
+        - cron: '41 2 * * *'
       workflow_dispatch: {{}}
     permissions: {{}}
     jobs:
@@ -36,6 +44,7 @@ CALLER = textwrap.dedent(f"""\
         with:
           qmetrics-ref: {LATEST}
       task:
+        if: {GATE}
         uses: {MCQ}/.github/workflows/task-quality-report.yml@{LATEST}
         with:
           qmetrics-ref: {LATEST}
@@ -181,6 +190,9 @@ def pinned_caller(uses_ref: str, qmetrics: str) -> bytes:
         on:
           issues:
             types: [opened]
+          schedule:
+            - cron: '41 2 * * *'
+          workflow_dispatch: {{}}
         permissions: {{}}
         jobs:
           code:
@@ -188,6 +200,7 @@ def pinned_caller(uses_ref: str, qmetrics: str) -> bytes:
             with:
               qmetrics-ref: {qmetrics}
           task:
+            if: {GATE}
             uses: {MCQ}/.github/workflows/task-quality-report.yml@{uses_ref}
             with:
               qmetrics-ref: {qmetrics}
@@ -343,7 +356,7 @@ def test_c24_policy_repo_key_outside_repos_is_refused_before_gh(inputs):
     assert fake.calls == []
 
 
-@pytest.mark.parametrize("ref", ["-x", "../etc", "bad ref", "x" * 80])
+@pytest.mark.parametrize("ref", ["-x", "../etc", "bad ref", "x" * 80, "1111111", "1" * 39, "abc1234"])
 def test_c24_bad_latest_ref_makes_no_gh_call(inputs, ref):
     fake = FakeGh(clean_repos())
     with pytest.raises(TOOL_ERRORS) as err:
@@ -674,3 +687,18 @@ def test_c24_staged_file_is_never_overwritten(tmp_path):
         fsio.write_new_bytes(target, b"second")
     assert err.value.code == "write_failed"
     assert target.read_bytes() == b"first"
+
+
+NONSTANDARD_GATE = GATE + " || github.event_name == 'push'"
+
+
+def test_c24_template_with_a_nonstandard_task_gate_is_refused_before_repo_reads(inputs):
+    template = dict(TEMPLATE)
+    template["quality-report.yml"] = CALLER.replace(GATE.encode(), NONSTANDARD_GATE.encode())
+    fake = FakeGh(clean_repos(), template=template)
+    with pytest.raises(TOOL_ERRORS) as err:
+        run(inputs, fake)
+    assert err.value.code == "bad_template"
+    assert len(fake.calls) <= 4  # resolve + the three template files; no repo is listed or fetched
+    assert not [argv for argv in fake.calls if "acme/widgets" in " ".join(argv) or "acme/gadgets" in " ".join(argv)]
+    assert not (inputs["tmp"] / "work" / "runs" / "001").exists()
