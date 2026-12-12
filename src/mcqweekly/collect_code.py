@@ -4,7 +4,6 @@ import datetime
 import hashlib
 import json
 import os
-import re
 import shutil
 import sys
 import time
@@ -19,7 +18,7 @@ from mcqreport.arch_weekly import (
     render_md,
 )
 from mcqreport.common import ToolError, parse_utc, read_json_bytes
-from mcqreport.names import REV_RE, check_target, repo_slug
+from mcqreport.names import REV_RE, check_target, code_artifact_pattern, repo_slug
 from mcqweekly._artifacts import (
     SAFE_FILE_RE,
     ArtifactFail,
@@ -62,13 +61,6 @@ def _validate_max_targets_per_repo(value: int) -> int:
             f"--max-targets-per-repo must be an integer between 1 and {MAX_TARGETS_PER_REPO_CAP}",
         )
     return value
-
-
-def code_artifact_pattern(repo: str) -> re.Pattern:
-    """Regex matching `mcq-code--<slug>--<target>--<YYYYMMDD>--<rev7>`."""
-    return re.compile(
-        rf"mcq-code--{re.escape(repo_slug(repo))}--([A-Za-z0-9._-]+)--([0-9]{{8}})--([0-9a-f]{{7}})"
-    )
 
 
 def _parse_code_day(yyyymmdd: str, lo_date: datetime.date, hi_date: datetime.date) -> str | None:
