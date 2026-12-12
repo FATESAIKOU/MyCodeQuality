@@ -42,7 +42,7 @@ def test_N97_top_level_keys_and_versions(name):
     assert table["schema_version"] == 2
     assert table["tool_version"] == mcqreport.__version__
     assert table["window"] == {"from": "2026-11-21T00:00:00Z", "to": "2026-11-28T00:00:00Z"}
-    assert all(row["tool_version"] == "0.10.0" for row in table["rows"])
+    assert all(row["tool_version"] == "0.11.0" for row in table["rows"])
 
 
 def test_N97_big_example_is_incomplete_with_a_failed_ticket_and_a_provisional():
