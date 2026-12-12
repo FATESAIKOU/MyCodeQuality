@@ -53,7 +53,7 @@
 - 驗證：每個 label **trim 後必須非空**（label 可含空白與冒號，比對仍用原字串、完全相等）；空字串或全空白 → `ToolError("bad_arguments", "--allow-label must be a non-empty string")`，exit 2（沿用 `cli.py` 既有 tool-error 路徑，stderr 一行）。**實作須把 allow-label 驗證移到 `gate.py:43` 的事件判斷之前**（現行非 `pull_request` 事件在 `:43–44` 直接回傳），否則非 PR 事件的空值不會失敗。拒絕空／空白是因為 workflow 若把空 input 傳進來，應大聲失敗，不是退回預設或讓空 label 配到空 label（fail-closed）。
 - 與環境變數的關係：**不新增環境變數**。CLI 是唯一決定點；workflow 以 input 傳入，再由 step 的 `env` 轉成旗標（既有的 `LABELS` 做法同型）。
 - argparse 陷阱：GitHub label 可以 `-` 開頭，`--allow-label -x` 會被 argparse 當選項而報 argparse 自己的錯誤（非 `qmetrics: error bad_arguments` 格式）。因此文件與 workflow 範例一律寫成 `--allow-label="$VAR"`（等號連寫）。
-- workflow input（PMO 推，僅列修改，見 §8）：`allow-label`，字串，預設 `quality:arch-ok`；Gate step 加 `ALLOW_LABEL: ${{ inputs.allow-label }}` 與 `--allow-label="$ALLOW_LABEL"`。workflow input 只能單一字串；要多個 label 走 CLI 直接呼叫。
+- workflow input（PMO 推，僅列修改，見 §8）：`allow-label`，字串，預設 `quality:arch-ok`；Gate step 加 `ALLOW_LABEL: ${{ inputs.allow-label }}` 與（僅非預設值時附上的）`--allow-label="$ALLOW_LABEL"`（見 §8、`141-legacy-entry.md` §4.1）。workflow input 只能單一字串；要多個 label 走 CLI 直接呼叫。
 - 輸出訊息：**隨 label 名**。預設時字串位元組相同：
   - `notice: {detail}; allowed by label {matched}`（`matched`＝labels 中第一個命中的 allow label，依 `allow_labels` 給定順序）；
   - `gate: FAIL {detail}; an architect may allow it with label {allow_labels[0]}`；多個時改寫為 `…with one of the labels: A, B`（只在 ≥2 個時；單一時維持現行字串）。
@@ -190,8 +190,8 @@ PR-B 觸碰結構（版本與用語解析），屬必經審查；PR-A 的 gate �
 
 **需 PMO 推的 `.github/workflows/quality.yml` 修改**：
 1. 新增 input `allow-label`（`type: string`、`default: quality:arch-ok`、description 說明精確比對）。
-2. `fail-on` 的 description（`:30–31`）把「the label quality:arch-ok」改為「the allow label (input allow-label, default quality:arch-ok)」。
-3. Gate step（`:110–111`）：`env` 加 `ALLOW_LABEL: ${{ inputs.allow-label }}`；指令改為 `qmetrics gate --file qmetrics.json --event pull_request --labels-json "$LABELS" --allow-label="$ALLOW_LABEL"`。
+2. `fail-on` 的 description（`:28–31`，文字在 `:30–31`）把「the label quality:arch-ok」改為「the allow label (input allow-label, default quality:arch-ok)」，使非預設 label 時不失真。
+3. Gate step（`:110–111`）：`env` 加 `ALLOW_LABEL: ${{ inputs.allow-label }}`；指令**只在 `ALLOW_LABEL` 不等於預設值 `quality:arch-ok` 時**才附 `--allow-label="$ALLOW_LABEL"`，預設時維持現行指令（不傳旗標）；理由與寫法以 `141-legacy-entry.md` §4.1 為準（舊 CLI 與新 workflow 錯配時不 exit 2）。
 4. 注意：此 step 安裝的是 `qmetrics-ref` 指定的版本；呼叫端若 pin 到舊 tag、卻用新 workflow，會因舊 CLI 無此旗標而 exit 2。workflow 的 merge 需排在含 PR-A 的 tag 之後，或在 release note 註明（R-2）。
 
 ## 9. 風險與未決
