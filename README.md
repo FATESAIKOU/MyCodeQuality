@@ -31,6 +31,10 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### Unreleased
+
+- `mcq-report compare` output `schema_version` 1→2; the 21 metrics are unchanged, but their names and order are now documented as the contract. v1 (18 metrics) is no longer produced. Downstream readers should accept exactly {1: 18 metrics, 2: 21 metrics}.
+
 #### 0.10.0
 
 - `qmetrics repo --json` gains an additive field `arch_score` (a composite of LCOM4 cohesion, cycles, fan-out coupling and a complexity guardrail; formula `arch-score-v1`), plus `worst_modules`; `--top-modules` sets how many are listed (default 5). `REPO_SCHEMA_VERSION` stays 1; readers that predate the field ignore it.

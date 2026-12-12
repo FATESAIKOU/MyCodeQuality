@@ -30,7 +30,7 @@ mcq-report compare <before.json> <after.json> --out <compare.json> [--md <compar
 }
 ```
 
-- `before`／`after` 的 `schema_version` 記下輸入週表的版號（同版，1 或 2）。輸出 `schema_version` 仍是 1（輸出格式沒變）。
+- `before`／`after` 的 `schema_version` 記下輸入週表的版號（同版，1 或 2）。輸出 `schema_version` 是 2（見下面「輸出版本與指標名單」）。
 - `tool_version`＝mcq-report 版本（產生這份比較的工具，不是兩份週表的版本；兩份週表各自的版本在 `before`／`after` 的 `schema_version` 裡，見「新舊不可直接比」）。
 - `tickets` 同時在 `before`／`after` 與 `metrics` 的計數欄，兩處同值；`metrics` 那一筆是為了和其他計數欄一起逐欄比。
 
@@ -45,6 +45,35 @@ mcq-report compare <before.json> <after.json> --out <compare.json> [--md <compar
 | flags | `flags.merged_without_review`、`flags.merged_without_ci`、`flags.verdict_format_mismatch`、`flags_null_prs` | 計數欄；清單值是筆數（不比內容）；`flags_null_prs` 是 verdicts 為 null 的 PR 數 |
 
 三個 CI 成本欄排在 `fix_prs_within_7d` 之後、`review_first_pass` 之前，不是整個 `metrics` 陣列的尾端。
+
+## 輸出版本與指標名單
+
+- **v2（21 個，現行）**：`metrics` 依序是下面這 21 個名稱。
+  1. `tickets`
+  2. `prs_merged`
+  3. `review_rounds`
+  4. `fix_rounds`
+  5. `unreviewed_merged_prs`
+  6. `prs_without_ci`
+  7. `unparsed_verdict_lines`
+  8. `post_merge_verdicts`
+  9. `first_review_head_stale_prs`
+  10. `fix_prs_within_7d`
+  11. `ci_runner_seconds`
+  12. `ci_billable_minutes`
+  13. `ci_jobs_incomplete`
+  14. `review_first_pass`
+  15. `ci_first_green`
+  16. `review_rounds_dist`
+  17. `cycle_seconds_dist`
+  18. `flags.merged_without_review`
+  19. `flags.merged_without_ci`
+  20. `flags.verdict_format_mismatch`
+  21. `flags_null_prs`
+- **v1（18 個，歷史，已不再產生）**：v2 去掉 `ci_runner_seconds`、`ci_billable_minutes`、`ci_jobs_incomplete` 三個 CI 欄，其餘 18 個名稱與順序相同。
+- **規則**：`metrics` 的清單（名稱與順序）是契約；任何增、刪、改序都必須升輸出 `schema_version`。
+- 下游讀取端只接受已知版本：`schema_version` 1 必須恰好 18 個指標、2 必須恰好 21 個指標；不做「≥2 自動放行」。
+- 已輸出「標 1 卻有 21 個指標」的舊檔不合格式，需用 v2 重跑。
 
 ## 規則
 
