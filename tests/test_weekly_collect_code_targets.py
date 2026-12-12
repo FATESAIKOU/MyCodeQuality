@@ -139,7 +139,10 @@ def test_c19_targets_over_limit_are_skipped_by_name_order_and_exit_3(tmp_path, c
     )
     assert rc == 3
     report = json.loads((work / "runs" / "001" / "arch-weekly.json").read_text())
-    assert [r["status"] for r in report["repos"]] == ["ok"]  # exit 3 comes from the target cap alone
+    # #174 v2: one row per (repo, target); the 8 kept targets are all ok; the cap alone gives exit 3.
+    assert sorted((r["repo"], r["target"], r["status"]) for r in report["repos"]) == [
+        (R1, f"t{i:02d}", "ok") for i in range(1, 9)
+    ]
     meta = _run_meta(work)
     assert meta["targets_skipped"] == {R1: ["t09", "t10"]}
     assert meta["exit_code"] == 3
@@ -179,8 +182,11 @@ def test_c12_multi_target_all_ok_exit_0_and_missing_download_exit_3(tmp_path):
     )
     assert rc == 0
     report = json.loads((work / "runs" / "001" / "arch-weekly.json").read_text())
-    # v1 arch-weekly still emits one row per repo (PR-2 changes that); the exit must be 0 with all candidates ok.
-    assert [r["status"] for r in report["repos"]] == ["ok"]
+    # #174 v2: one row per (repo, target); both targets ok, so exit 0.
+    assert sorted((r["repo"], r["target"], r["status"]) for r in report["repos"]) == [
+        (R1, "core", "ok"),
+        (R1, "plugins", "ok"),
+    ]
     assert "targets_skipped" not in _run_meta(work)
 
     # A candidate whose zip cannot be downloaded is an incomplete run (exit 3), as before.

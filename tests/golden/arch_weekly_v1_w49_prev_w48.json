@@ -1,0 +1,179 @@
+{
+  "kind": "mcq-arch-weekly",
+  "repos": [
+    {
+      "components": {
+        "cohesion": 82.5,
+        "complexity": 65.0,
+        "coupling": 62.5,
+        "cycle": 100.0
+      },
+      "delta_reason": [],
+      "delta_status": "comparable",
+      "delta_vs_prev_week": 10.0,
+      "null_reason": null,
+      "prev_week_score": 70.0,
+      "provenance": {
+        "artifact_name": "mcq-code--acme.a--main--20261202--abcdef1",
+        "committed_at": "2026-12-02T10:00:00Z",
+        "formula_version": "arch-score-v1",
+        "python_version": "3.12",
+        "qmetrics_ref": "1111111111111111111111111111111111111111",
+        "rev": "abcdef1234567890abcdef1234567890abcdef12"
+      },
+      "raw_score": 80.0,
+      "repo": "acme/a",
+      "score": 80.0,
+      "status": "ok",
+      "weights": {
+        "cohesion": 0.4,
+        "complexity": 0.2,
+        "coupling": 0.2,
+        "cycle": 0.2
+      },
+      "worst_modules": [
+        {
+          "complex_functions": 1,
+          "fan_out": 2,
+          "lcom4_max": 3,
+          "path": "m.py",
+          "reasons": [
+            "lcom4"
+          ],
+          "score": 60.0
+        }
+      ]
+    },
+    {
+      "components": null,
+      "delta_reason": [
+        "curr_score_null"
+      ],
+      "delta_status": "not_comparable",
+      "delta_vs_prev_week": null,
+      "null_reason": "missing_artifact",
+      "prev_week_score": 75.0,
+      "provenance": null,
+      "raw_score": null,
+      "repo": "acme/b",
+      "score": null,
+      "status": "missing_artifact",
+      "weights": null,
+      "worst_modules": []
+    },
+    {
+      "components": {
+        "cohesion": 82.5,
+        "complexity": 65.0,
+        "coupling": 62.5,
+        "cycle": 100.0
+      },
+      "delta_reason": [],
+      "delta_status": "missing_prev_week",
+      "delta_vs_prev_week": null,
+      "null_reason": null,
+      "prev_week_score": null,
+      "provenance": {
+        "artifact_name": "mcq-code--acme.c--main--20261202--abcdef1",
+        "committed_at": "2026-12-02T10:00:00Z",
+        "formula_version": "arch-score-v1",
+        "python_version": "3.12",
+        "qmetrics_ref": "1111111111111111111111111111111111111111",
+        "rev": "abcdef1234567890abcdef1234567890abcdef12"
+      },
+      "raw_score": 60.0,
+      "repo": "acme/c",
+      "score": 60.0,
+      "status": "ok",
+      "weights": {
+        "cohesion": 0.4,
+        "complexity": 0.2,
+        "coupling": 0.2,
+        "cycle": 0.2
+      },
+      "worst_modules": []
+    },
+    {
+      "components": null,
+      "delta_reason": [
+        "curr_score_null"
+      ],
+      "delta_status": "not_comparable",
+      "delta_vs_prev_week": null,
+      "null_reason": "no_modules",
+      "prev_week_score": 70.0,
+      "provenance": {
+        "artifact_name": "mcq-code--acme.d--main--20261202--abcdef1",
+        "committed_at": "2026-12-02T10:00:00Z",
+        "formula_version": "arch-score-v1",
+        "python_version": "3.12",
+        "qmetrics_ref": "1111111111111111111111111111111111111111",
+        "rev": "abcdef1234567890abcdef1234567890abcdef12"
+      },
+      "raw_score": null,
+      "repo": "acme/d",
+      "score": null,
+      "status": "no_modules",
+      "weights": null,
+      "worst_modules": []
+    },
+    {
+      "components": {
+        "cohesion": 82.5,
+        "complexity": 65.0,
+        "coupling": 62.5,
+        "cycle": 100.0
+      },
+      "delta_reason": [
+        "qmetrics_ref_differs"
+      ],
+      "delta_status": "not_comparable",
+      "delta_vs_prev_week": null,
+      "null_reason": null,
+      "prev_week_score": 70.0,
+      "provenance": {
+        "artifact_name": "mcq-code--acme.e--main--20261202--abcdef1",
+        "committed_at": "2026-12-02T10:00:00Z",
+        "formula_version": "arch-score-v1",
+        "python_version": "3.12",
+        "qmetrics_ref": "2222222222222222222222222222222222222222",
+        "rev": "abcdef1234567890abcdef1234567890abcdef12"
+      },
+      "raw_score": 70.0,
+      "repo": "acme/e",
+      "score": 70.0,
+      "status": "ok",
+      "weights": {
+        "cohesion": 0.4,
+        "complexity": 0.2,
+        "coupling": 0.2,
+        "cycle": 0.2
+      },
+      "worst_modules": []
+    }
+  ],
+  "schema_version": 1,
+  "summary": {
+    "comparable_deltas": 1,
+    "incomplete": true,
+    "max_score": 80.0,
+    "mean_score": 70.0,
+    "min_score": 60.0,
+    "null_by_reason": {
+      "invalid_artifact": 0,
+      "missing_artifact": 1,
+      "no_modules": 1,
+      "not_applicable": 0,
+      "src_failures": 0
+    },
+    "null_repos": 2,
+    "scored_repos": 3,
+    "total_repos": 5
+  },
+  "tool_version": "0.12.0",
+  "window": {
+    "from": "2026-11-30T00:00:00Z",
+    "iso_week": "2026-W49",
+    "to": "2026-12-07T00:00:00Z"
+  }
+}

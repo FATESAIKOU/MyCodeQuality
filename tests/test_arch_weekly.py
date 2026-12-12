@@ -248,7 +248,7 @@ def test_c5_five_null_reasons_and_all_null_summary(tmp_path: Path):
         assert r["weights"] is None
         assert r["worst_modules"] == []
     s = doc["summary"]
-    assert s["scored_repos"] == 0
+    assert s["scored_rows"] == 0
     assert s["mean_score"] is None
     assert s["min_score"] is None
     assert s["max_score"] is None
@@ -501,8 +501,8 @@ def test_delta_guards_comparable_count_and_prev_score_null(tmp_path: Path):
     # Summary fields & Markdown 2-decimal formatting
     summary = data["summary"]
     assert summary["total_repos"] == 3
-    assert summary["scored_repos"] == 3
-    assert summary["null_repos"] == 0
+    assert summary["scored_rows"] == 3
+    assert summary["null_rows"] == 0
     assert summary["incomplete"] is False
     assert summary["mean_score"] == by_repo["owner/ok"]["score"]
     assert summary["min_score"] == by_repo["owner/ok"]["score"]
@@ -733,8 +733,8 @@ def test_summary_min_max_mean_and_incomplete_boundary(tmp_path: Path):
     assert rc == 0, err
     s = json.loads(out_p.read_text(encoding="utf-8"))["summary"]
     assert s["total_repos"] == 4
-    assert s["scored_repos"] == 3
-    assert s["null_repos"] == 1
+    assert s["scored_rows"] == 3
+    assert s["null_rows"] == 1
     assert s["mean_score"] == 80.0
     assert s["min_score"] == 70.0
     assert s["max_score"] == 90.0

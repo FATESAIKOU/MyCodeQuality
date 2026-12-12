@@ -183,7 +183,7 @@ mcq-weekly collect-code \
     artifacts/
       artifacts.json               # kind: "mcq-code-artifacts", schema_version: 1
       <id>/                        # 已驗證檔案副本（禁止 symlink）
-    arch-weekly.json               # mcq-arch-weekly v1（--collect-only 省略）
+    arch-weekly.json               # mcq-arch-weekly v2，每列一個 (repo, target)（--collect-only 省略）
     arch-weekly.md                 # Markdown 週報（--collect-only 省略）
     run.json                       # 診斷統計
   out.json                         # {"current": "runs/<NNN>"}（--collect-only 不切換）
