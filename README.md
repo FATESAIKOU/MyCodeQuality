@@ -31,9 +31,11 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
-#### Unreleased
+#### 0.12.0
 
 - `mcq-report drift` and `mcq-weekly collect-callers` (#165): a `quality.yml` caller that passes `with.qmetrics-ref` is now kind `quality` and is checked against the quality reusable's inputs, `runs-on`, and permissions (no `legacy_entry`). `legacy` now means a `quality.yml` caller without `qmetrics-ref` that has not been migrated. The drift output `schema_version` goes 1→2; the snapshot and run record stay at 1. Downstream readers should accept drift `schema_version` {1, 2} and the kind values {code, task, legacy, quality}. Consumers outside this repository were not checked.
+- `quality.yml` (the PR diff and gate entry) now follows the same rules as the report entries: `qmetrics-ref` is required with no default, `runs-on` and `allow-label` are inputs, third-party actions are pinned by full SHA, every `run` starts with `set -euo pipefail`, and the job token is read-only. A caller that passes `qmetrics-ref` must also bump `uses:` in the same change. The Gate step only passes `--allow-label` when the label is not the default, so callers on an older `qmetrics-ref` keep working.
+- `tool_version` is `0.12.0`. Downstream: pin to the `v0.12.0` tag, not a commit.
 
 #### 0.11.0
 

@@ -74,7 +74,7 @@ def _report(ticket, prs, *, usage="absent", cycle=None, old=False, ci=None):
     report = {
         "kind": "taskquality-report",
         "schema_version": 2,
-        "tool_version": "0.11.0",
+        "tool_version": "0.12.0",
         "config_digest": "sha256:" + "0" * 64,
         "ticket": ticket,
         "status": "complete" if merged and not any(p["state"] == "open" for p in prs) else "in_progress",

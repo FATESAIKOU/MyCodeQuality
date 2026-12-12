@@ -38,7 +38,7 @@
       "review_rounds": 1,
       "status": "complete",
       "ticket": "acme/widgets#201",
-      "tool_version": "0.11.0",
+      "tool_version": "0.12.0",
       "unparsed_verdict_lines": 0,
       "unreviewed_merged_prs": 0,
       "usage": [
@@ -92,7 +92,7 @@
       "review_rounds": 1,
       "status": "complete",
       "ticket": "acme/widgets#202",
-      "tool_version": "0.11.0",
+      "tool_version": "0.12.0",
       "unparsed_verdict_lines": 0,
       "unreviewed_merged_prs": 0,
       "usage": null
@@ -177,7 +177,7 @@
     ],
     "usage_null_rows": 1
   },
-  "tool_version": "0.11.0",
+  "tool_version": "0.12.0",
   "window": {
     "from": "2026-11-21T00:00:00Z",
     "to": "2026-11-28T00:00:00Z"
