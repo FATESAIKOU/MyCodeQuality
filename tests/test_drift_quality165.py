@@ -171,6 +171,27 @@ def test_c6_toplevel_warn_stays_for_a_legacy_file(tmp_path):
     assert [f["detail"]["reason"] for f in only(report, "permissions_drift")] == ["toplevel"]
 
 
+def test_c6_toplevel_warn_stays_for_a_file_that_names_mcq_but_has_no_mcq_job(tmp_path):
+    # classified as a caller (it names MCQ in a comment) but no job uses MCQ: `bool(jobs)` keeps the WARN
+    text = f"# {MCQ}\nname: other\non: issues\n{TOP_READ}jobs:\n  build:\n    uses: other/repo/.github/workflows/x.yml@v1\n"
+    report = run(tmp_path, {REPO: {"quality.yml": text}})
+    assert job_kinds(report) == []
+    assert [f["severity"] for f in only(report, "permissions_drift")] == ["warn"]
+
+
+def test_c6_malformed_toplevel_permissions_report_current_composition(tmp_path):
+    # `permissions: [a]` is not a mapping or scalar: the file and the job each report unparseable, and the
+    # top-level finding stays. The duplicate is accepted current behavior (#165 review low-2), pinned here.
+    text = (
+        "name: quality\non: issues\npermissions: [a]\njobs:\n  quality:\n"
+        f"    uses: {QUALITY_USES}@{LATEST}\n" + WITH_OK
+    )
+    report = run(tmp_path, {REPO: {"quality.yml": text}})
+    assert sorted(f["code"] for f in findings(report) if f["code"] in ("unparseable", "permissions_drift")) == [
+        "permissions_drift", "unparseable", "unparseable"]
+    assert [f["detail"]["reason"] for f in only(report, "permissions_drift")] == ["toplevel"]
+
+
 # ---- C-7: the existing pin rules apply to the quality kind -------------------------------------------------
 
 
