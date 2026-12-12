@@ -150,6 +150,8 @@ def choose_code_artifacts_detailed(
     non_expired = [row for row in non_expired if row["target"] in kept_targets]
 
     chosen, skipped = _keep_newest_per_week(non_expired, max_candidates_per_week)
+    # `target` 只供分組用；manifest 列形狀與 #174 之前相同（設計 §0 項 4、C-15）
+    chosen = [{k: v for k, v in row.items() if k != "target"} for row in chosen]
     return chosen, False, skipped, skipped_targets
 
 
@@ -160,7 +162,11 @@ def choose_code_artifacts(
     hi: datetime.datetime,
     max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
 ) -> tuple[list[dict], bool, int]:
-    """Three-value form of `choose_code_artifacts_detailed` (no target cap; kept for existing callers)."""
+    """Three-value form of `choose_code_artifacts_detailed` (no target cap; kept for existing callers).
+
+    注意：僅供既有測試使用。target 數 > 50 時會被 `MAX_TARGETS_PER_REPO_CAP` 截斷，
+    與「無上限」的語意不符；正式程式碼請用 `choose_code_artifacts_detailed`。
+    """
     chosen, all_expired, skipped, _skipped_targets = choose_code_artifacts_detailed(
         repo, items, lo, hi, max_candidates_per_week=max_candidates_per_week, max_targets_per_repo=MAX_TARGETS_PER_REPO_CAP
     )

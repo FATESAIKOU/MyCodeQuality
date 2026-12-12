@@ -240,3 +240,67 @@ def test_c19_detailed_returns_sorted_skipped_targets():
     assert skipped == 0
     assert skipped_targets == ["t09", "t10"]
     assert sorted({c["name"].split("--")[2] for c in chosen}) == [f"t{i:02d}" for i in range(1, 9)]
+
+
+# --- 高-1 guard: candidate rows keep the pre-#174 shape (design §0 項 4, C-15) -----------------------
+
+def _manifest_candidates(work) -> dict:
+    (path,) = (work / "manifests").glob("code-*.json")
+    return json.loads(path.read_text())["candidates"]
+
+
+def test_c15_single_target_row_matches_pre_174_shape_literal():
+    items = [_item(1, "main", "0000001", "2026-11-18T10:00:00Z")]
+    chosen, _, _, _ = choose_code_artifacts_detailed(R1, items, LO, HI)
+    assert chosen == [
+        {
+            "id": 1,
+            "name": f"mcq-code--{repo_slug(R1)}--main--{DAY}--0000001",
+            "created_at": "2026-11-18T10:00:00Z",
+            "expired": False,
+            "day": DAY,
+        }
+    ]
+
+
+def test_c15_manifest_rows_have_no_target_key_single_and_multi(tmp_path):
+    specs = [(1, "main", "0000001", "2026-11-18T10:00:00Z", COMMIT)]
+    repos_file, work, gh = _e2e(tmp_path, specs)
+    assert _run_cli(
+        ["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"],
+        gh,
+    ) == 0
+    rows = _manifest_candidates(work)[R1]
+    assert [sorted(r) for r in rows] == [["created_at", "day", "expired", "id", "name"]]
+
+    specs = [(1, "core", "0000001", "2026-11-18T10:00:00Z", COMMIT), (2, "plugins", "0000002", "2026-11-18T11:00:00Z", COMMIT)]
+    (tmp_path / "multi").mkdir()
+    repos_file, work2, gh = _e2e(tmp_path / "multi", specs)
+    assert _run_cli(
+        ["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work2), "--collect-only", "--min-interval", "0"],
+        gh,
+    ) == 0
+    rows = _manifest_candidates(work2)[R1]
+    assert len(rows) == 2
+    assert all("target" not in r for r in rows)
+
+
+# --- 中-1: non-default --max-targets-per-repo must reach _collect_online end-to-end -----------------
+
+def test_c19_non_default_target_cap_e2e_keeps_first_two_and_exit_3(tmp_path, capsys):
+    specs = [(i, f"t{i:02d}", f"{i:07x}", "2026-11-18T10:00:00Z", COMMIT) for i in range(1, 4)]
+    repos_file, work, gh = _e2e(tmp_path, specs)
+    rc = _run_cli(
+        [
+            "collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work),
+            "--max-targets-per-repo", "2", "--min-interval", "0",
+        ],
+        gh,
+    )
+    assert rc == 3
+    meta = _run_meta(work)
+    assert meta["targets_skipped"] == {R1: ["t03"]}
+    assert meta["exit_code"] == 3
+    names = _manifest_names(work)
+    assert names == sorted(f"mcq-code--{repo_slug(R1)}--{t}--{DAY}--{i:07x}" for i, t in ((1, "t01"), (2, "t02")))
+    assert "warning: " + R1 + " targets skipped by --max-targets-per-repo=2: t03" in capsys.readouterr().err
