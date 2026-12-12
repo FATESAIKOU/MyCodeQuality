@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   quality:
-    uses: FATESAIKOU/MyCodeQuality/.github/workflows/quality.yml@main
+    uses: FATESAIKOU/MyCodeQuality/.github/workflows/quality.yml@<ref>  # tag or full commit SHA, same as qmetrics-ref
     with:
       python-version: "3.12"   # pin: AST output can differ between minor versions
       src: src
