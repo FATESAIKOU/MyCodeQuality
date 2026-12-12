@@ -1,6 +1,6 @@
 # 141 舊入口 `quality.yml` 的處置與 README 範例
 
-狀態：設計草案 r2（審查意見已修；待複審與 PM 決定）。基準：`origin/main` 826fa7e（已含 v0.11.0）。引用皆為對該 commit 重新讀過的檔案，格式「路徑:行號」；行號以 `git show origin/main:<path>` 核對。
+狀態：設計草案 r3（第二輪審查 N1、L1–L3 已修；待複審與 PM 決定）。基準：`origin/main` 826fa7e（已含 v0.11.0）。引用皆為對該 commit 重新讀過的檔案，格式「路徑:行號」；行號以 `git show origin/main:<path>` 核對。
 
 ## 1. 問題與一個關鍵發現
 
@@ -51,7 +51,7 @@ A1（先建替代入口，再退役）：替代入口＝一個新的差異量測
 3. 三個 action 改完整 SHA＋版本註解（值與 `test_workflows.py:182–186` 的 `PINNED` 表相同）。
 4. 每個 `run` 開頭 `set -euo pipefail`（Install、Gate 兩個 step 補上）。
 5. `allow-label` input（140 PR-A 已排定，同一次 workflow 變更一併做）。
-6. `fail-on` description 不再說「the default main moves」之類的字句（`quality.yml:21–26` 該段落改寫）。
+6. 兩處 description 改寫：(i) `qmetrics-ref` 的 description（`quality.yml:21–26`；`:24` 的 "the default \"main\" moves" 隨預設值移除而改寫）；(ii) `fail-on` 的 description（`quality.yml:27–33`，文字在 `:28–31`）：「unless the PR has the label quality:arch-ok」在非預設 label 時失真，改為「unless the PR has the allow label (input allow-label, default quality:arch-ok)」（與 `140` §8 第 2 點的改寫相同）。
 
 與 code-quality-report 的**刻意差異**（保留）：事件限 push／pull_request；`fetch-depth: 0`（diff 需完整歷史，`quality.yml:45` 該行註解）；沒有 `target`／`rev`／`retention-days`／outputs（沒有 index artifact；artifact 名固定 `qmetrics`）。檔名與 `name: quality` 不改（改名會破壞所有 pin 在舊路徑的 caller 與 139 的 `ENTRY_KIND`）。
 
@@ -95,7 +95,7 @@ quality.yml 內 `uses:` 新入口。問題：
   qmetrics gate --file qmetrics.json --event pull_request --labels-json "$LABELS" ${args[@]+"${args[@]}"}
   ```
 
-  理由（M5 決定）：預設值時不傳旗標，則 `uses:` 已升、但 `qmetrics-ref` 仍 < v0.11.0 的 `fail-on: q1` caller 的 Gate 行為與現在完全相同（舊 CLI 不認旗標也不會被呼叫到），不因錯配而 exit 2；只有主動改用非預設 label 的 caller 才需要 `qmetrics-ref ≥ v0.11.0`。預設值在 workflow 內出現兩處（input default 與比較字串），以測試（C-6）鎖住兩者相等。空白 input 不等於預設，會被傳出並由 CLI exit 2 拒絕（`README.md:116`「a blank label is a tool error」；`README.md:36`「empty or all-blank value exits 2」）。與 `140` §8 的 PMO 修改清單一致，不重複定義。
+  理由（M5 決定）：預設值時不傳旗標，則 `uses:` 已升、但 `qmetrics-ref` 仍 < v0.11.0 的 `fail-on: q1` caller 的 Gate 行為與現在完全相同（舊 CLI 不認旗標也不會被呼叫到），不因錯配而 exit 2；只有主動改用非預設 label 的 caller 才需要 `qmetrics-ref ≥ v0.11.0`。預設值在 workflow 內出現兩處（input default 與比較字串），以測試（C-6）鎖住兩者相等。空白 input 不等於預設，會被傳出並由 CLI exit 2 拒絕（`README.md:116`「a blank label is a tool error」；`README.md:36`「empty or all-blank value exits 2」）。**這是刻意偏離 `140` §8 第 3 點（M5）**：該點原寫為無條件傳 `--allow-label="$ALLOW_LABEL"`，會讓上述錯配的 caller 因舊 CLI 不認旗標而 exit 2；本設計以條件式取代，並在同一 PR 一併修正 `140` §8 第 3 點與第 2 點（見 §6-4），兩份文件不再矛盾。
 - workflow input 是單一字串（N-2 已定：單值）；CLI 雖可重複（`README.md:116`「repeatable」；`:103`），input 一個 label 夠用；多 label 需求另提（不在本單）。
 - 與 `qmetrics-ref` 的相依：v0.11.0 已發佈，PR-W 可直接以它為升版目標；非預設 `allow-label` 需 `qmetrics-ref ≥ v0.11.0`，release note 與 workflow 的 input description 都寫明。B 讓 `qmetrics-ref` 必填，caller 必須自選版本。
 
@@ -103,7 +103,7 @@ quality.yml 內 `uses:` 新入口。問題：
 
 - 已傳 `qmetrics-ref`，不受「必填」影響。傳入的運算式 fork 回退 `'main'`（`ci.yml:59`）：這是 caller 自己的選擇，與 reusable 的契約無關；本設計不改（fork PR 的 SHA 可能抓不到，註解已說明）。
 - 未傳 `runs-on` → 預設 `ubuntu-latest`，行為不變。
-- 本 repo 的 `uses: ./.github/workflows/quality.yml` 讓 PR 的 workflow 與 CLI 同一個 commit，**升版錯配不會發生在本 repo**；因此這一支 PR 的 CI 就是 B 的第一個真機驗證（只能在 PMO 推上去後才跑得出來）。
+- 本 repo 的 `uses: ./.github/workflows/quality.yml` 讓 PR 的 workflow 與 CLI 取自同一個 commit：同一 repo 的 PR 與 push 不會錯配；fork PR 因 `qmetrics-ref` 回退 `main`，可能不同（風險低，見 `ci.yml:59` 註解）。這一支 PR 的 CI 就是 B 的第一個真機驗證，發生在 PMO 的 workflow commit 與 team 的測試 commit 同時到位（單一 PR 轉 ready）之後；draft 不跑 CI，所以轉 ready 前不會有結果（§6-4）。
 
 ### 4.3 與 #139 的關係
 
@@ -141,10 +141,11 @@ quality.yml 內 `uses:` 新入口。問題：
 1. **PR-1（本 repo，一般，team 推）**：README（`:18`、`:103` 附近）、`docs/periodic.md` 一句；C-8 的 README 文字測試（`tests/` 下，不在 `.github/`）也在此 PR。可立即 merge。
 2. ~~發佈 v0.11.0~~ **已完成**：v0.11.0 已發（含 #140 PR-A／PR-B，`README.md:36`）。PR-W 直接以它為升版目標；release note 補一行：`quality.yml` 之後 `qmetrics-ref` 必填。
 3. **前置（PR-W 之前，必做）**：確認並通知唯一已知 caller：它以 40 碼 SHA pin 在 `quality.yml`（落後約 70 個 commit）且未傳 `qmetrics-ref`（用預設 `main`）。PR-W 之後新 workflow 要求 `qmetrics-ref`，所以該 caller 必須**同一個 PR 同時升 `uses:`（到含 PR-W 的 commit SHA）並加 `qmetrics-ref`**。由 PM 經 PMO 通知該 caller 的維護者並取得確認；其 pin 在舊 SHA，PR-W merge 本身不會讓它壞，壞的時機是它升 `uses:` 卻漏傳 `qmetrics-ref`（R-1）。N-1 的單號也要在此時已開（§4.3）。
-4. **PR-W（`.github/workflows/` 部分由 PMO 推；其餘由 team 推）**：
-   - PMO 推：`quality.yml`（§3 B 的 1–6，加 N-3 job 層 `permissions`，Gate step 依 §4.1）、`ci.yml` 的 actionlint 檔案清單（`ci.yml:46`）。
-   - team 推（不在 `.github/` 下）：`tests/test_workflows.py` 的新契約與 `:160,309` 的字串更新。
-   - **同時 merge 的方式**：兩個 PR 互相依賴（新契約對舊 `quality.yml` 失敗；字串又與 `ci.yml` 綁定），故 team 的測試 PR 以 draft 預先開好並指向 PMO 的 workflow PR；PMO 先把 workflow PR 的 head 推到同一個 base 之上，PM 確認兩者合併後的組合 CI 綠（以暫時合併分支驗證），再由 PM 與 PMO 在同一輪連續 merge（先 workflow、緊接測試），不在兩者之間留下對 main 的其他 merge。若 PMO 選擇整包推（測試也由 PMO 推）亦可，則為單一 PR。
+4. **PR-W（單一 PR，PM 已裁定）**：整包為一個 PR，PMO 合併一次；`.github/workflows/` 的 commit 由 PMO 推，其餘由 team 推。
+   - PMO 推（commit 1）：`quality.yml`（§3 B 的 1–6，加 N-3 job 層 `permissions`，Gate step 依 §4.1）、`ci.yml` 的 actionlint 檔案清單（`ci.yml:46`）。
+   - team 推（commit 2，不在 `.github/` 下）：`tests/test_workflows.py` 的新契約與 `:160,309` 的字串更新；另外同一 PR 修 `docs/design-notes/140-parametrize-conventions.md`：§8 第 3 點（Gate step 改為只在非預設值時傳 `--allow-label=`，與 §4.1 一致）、第 2 點 `fail-on` description（非預設 label 時不失真）、§3.1 中複述無條件旗標處。**以 141 §4.1 為準**，`140` §8 第 3 點原文作廢。
+   - 單一 PR 讓新契約、`ci.yml` 字串與 `quality.yml` 同一次 merge，不存在中間狀態使 main 的 CI 變紅。
+   - 真機驗證：PR 轉 ready（draft 不跑 CI）且兩個 commit 皆已在 PR 上之後，CI 才實際跑到 B 的 workflow（§4.2）。
 5. **外部 caller 遷移**：PR-W merge 後，caller 在**一個 PR** 中把 `uses:` 改為 `quality.yml@<含 PR-W 的完整 SHA>` 並加 `qmetrics-ref: <同一 SHA>`。因 Gate 只在非預設 `allow-label` 時傳旗標（§4.1），即使該 caller 暫時錯配 `qmetrics-ref`，`fail-on: q1` 行為也不變。
 6. **drift**：N-1 另單、與 PR-W 同批發佈（§4.3）；兩者落地前週期性 drift 對該 caller 仍報 `legacy_entry`。
 
@@ -177,10 +178,9 @@ quality.yml 內 `uses:` 新入口。問題：
 - **未驗**：`PINNED` 的三個 SHA 套到 quality.yml 後 actionlint 是否有新警告（需 CI）；`quality.yml` 的 `upload-artifact@v4` 對應的 SHA 與 `code-quality-report.yml:123` 相同版本（v4.6.2）為推論，實作時以 `PINNED` 表為準。
 - **R-1**：`qmetrics-ref` 變必填後，任何沒傳它的 caller 升 `uses:` 到 PR-W 之後的 commit 即失敗。已知 caller 即屬此類（pin 在舊 SHA、未傳 `qmetrics-ref`）：PR-W 前置（§6-3）要先通知它，升版時同一個 PR 同時改 `uses:` 與加 `qmetrics-ref`。這是預期行為（浮動 ref 本就是問題），release note 要寫。
 - **R-2**：N-1 未與 PR-W 同批落地時，drift 對該 caller 持續 exit 4（風險「中」）；不以政策 `legacy: "allow"` 降級（會放寬全域）。
-- **R-3**：workflow PR、`ci.yml` 字串與測試必須同時 merge（§6-4）；拆開 merge 會讓 CI 紅。
 
 ## 10. 已定與待決
 
-已定（PM 裁定）：**N-1＝(a)** 另開單，把 `legacy` 的處置改為依範本規則（不用政策 `legacy: "allow"`），與 PR-W 同批；**N-2＝** `allow-label` 單值；**N-3＝** `quality.yml` job 層加 `permissions: contents: read`（C-11）；**N-4＝** v0.11.0 已發佈，先於 PR-W。
+已定（PM 裁定）：**N-1＝(a)** 另開單，把 `legacy` 的處置改為依範本規則（不用政策 `legacy: "allow"`），與 PR-W 同批；**N-2＝** `allow-label` 單值；**N-3＝** `quality.yml` job 層加 `permissions: contents: read`（C-11）；**N-4＝** v0.11.0 已發佈，先於 PR-W；**PR-W 整包為單一 PR**（PMO 推 workflow commit、team 推 tests／140 修正 commit，PMO 合併一次）。
 
-待決：PR-W 由 PMO 整包推或拆成「PMO 推 workflow、team 推測試」兩個同時 merge 的 PR（§6-4，建議後者前先問 PMO 是否便於同輪 merge）。
+待決：無（PR-W 已定為單一 PR，§6-4）。
