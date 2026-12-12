@@ -23,8 +23,7 @@ INFO = "info"
 SEVERITY_RANK = {ERROR: 0, WARN: 1, INFO: 2}
 
 KINDS = ("code", "task", "legacy", "quality")
-# "quality" is provisional: drift.py's _job_of demotes it to "legacy" when the job has no with.qmetrics-ref (#165 D-1).
-ENTRY_KIND = {"code-quality-report": "code", "task-quality-report": "task", "quality": "quality"}
+_ENTRY_BASE = {"code-quality-report": "code", "task-quality-report": "task", "quality": "quality"}
 FIELDS = ("on", "schedule", "permissions", "runs_on", "with", "if", "uses", "jobs")
 PARSE_CODES = (
     "empty_file", "too_large", "too_many_lines", "bad_utf8", "tab_indent", "bad_indent", "duplicate_key",
@@ -220,6 +219,23 @@ def check_kinds(value):
         return INVALID
     checked = [check_kind(item) for item in value]
     return INVALID if INVALID in checked else checked
+
+
+def kind_of(entry_stem: str | None, qmetrics_ref: str | None, with_malformed: bool) -> str | None:
+    """Single source of a job's kind. None for an unknown entry file (unknown_entry).
+
+    code / task follow the file name. quality.yml is "quality" when `qmetrics_ref is not None` (an empty string
+    still counts as present), or when `with` is malformed (unparseable already reports it; no legacy_entry on top);
+    otherwise "legacy" (#165 D-1).
+    """
+    if entry_stem is None:
+        return None
+    base = _ENTRY_BASE[entry_stem]
+    if base != "quality":
+        return base
+    if qmetrics_ref is not None or with_malformed:
+        return "quality"
+    return "legacy"
 
 
 def check_refs(value):

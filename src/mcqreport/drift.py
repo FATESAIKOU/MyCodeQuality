@@ -19,9 +19,9 @@ from mcqreport.common import ToolError
 from mcqreport.drift_policy import read_policy, repo_names, resolve
 from mcqreport.drift_gate import ROLES, analyze_gate, normalize_if
 from mcqreport.drift_rules import (
-    DEFAULT_RULES, ENTRY_KIND, ERROR, FULL_SHA_RE, INFO, INVALID, KNOWN_CODES, MAX_INT, MAX_LIST, QUALITY_TEMPLATE,
+    DEFAULT_RULES, ERROR, FULL_SHA_RE, INFO, INVALID, KNOWN_CODES, MAX_INT, MAX_LIST, QUALITY_TEMPLATE,
     READ_REASONS, SEVERITY_RANK, WARN, RepoCtx, check_cron, check_detail, check_file, check_job, check_permissions,
-    check_ref, check_repo as check_repo_name, check_runner, gate_output, make_finding,
+    check_ref, check_repo as check_repo_name, check_runner, gate_output, kind_of, make_finding,
 )
 from mcqreport.wfparse import MAX_BYTES, ParseError, parse_workflow
 
@@ -388,28 +388,22 @@ def _permissions_of(body: dict, job: dict, top) -> None:
 
 
 def _job_of(job_id: str, body: dict, found, mcq_repo: str, top) -> dict:
-    """One MCQ job. kind is None when the entry file name is not a known one (unknown_entry).
-
-    A quality.yml job is quality when with.qmetrics-ref is present (a malformed with stays quality, D-1 / C-1);
-    otherwise it is the legacy shape the drift reports as legacy_entry.
-    """
+    """One MCQ job. kind comes from drift_rules.kind_of; it is None when the entry file name is not a known one."""
     name, ref = found
     matched = ENTRY_RE.fullmatch(name)
-    kind = ENTRY_KIND[matched.group(1)] if matched else None
     job = {
-        "job": job_id, "kind": kind, "entry": name, "uses_ref": ref, "qmetrics_ref": None,
+        "job": job_id, "kind": None, "entry": name, "uses_ref": ref, "qmetrics_ref": None,
         "runs_on": None, "permissions": {}, "effective_permissions": None,
         "with_keys": [], "malformed": set(), "if": None, "has_issues": False,
     }
-    if kind is None:
+    if matched is None:
         return job
     if isinstance(body.get("if"), str):
         job["if"] = body["if"]
     elif "if" in body:
         job["malformed"].add("if")
     _with_fields(body, job)
-    if kind == "quality" and job["qmetrics_ref"] is None and "with" not in job["malformed"]:
-        job["kind"] = "legacy"
+    job["kind"] = kind_of(matched.group(1), job["qmetrics_ref"], "with" in job["malformed"])
     _permissions_of(body, job, top)
     if job["kind"] == "quality" and not isinstance(job["effective_permissions"], (dict, str, type(None))):
         job["malformed"].add("permissions")
