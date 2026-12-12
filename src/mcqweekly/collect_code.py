@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import time
 from pathlib import Path
 
@@ -41,6 +42,8 @@ MANIFEST_KIND = "mcq-code-manifest"
 ARTIFACTS_KIND = "mcq-code-artifacts"
 DEFAULT_MAX_CANDIDATES_PER_WEEK = 5
 MAX_CANDIDATES_PER_WEEK_CAP = 50
+DEFAULT_MAX_TARGETS_PER_REPO = 8
+MAX_TARGETS_PER_REPO_CAP = 50
 
 
 def _validate_max_candidates_per_week(value: int) -> int:
@@ -48,6 +51,15 @@ def _validate_max_candidates_per_week(value: int) -> int:
         raise ToolError(
             "bad_arguments",
             f"--max-candidates-per-week must be an integer between 1 and {MAX_CANDIDATES_PER_WEEK_CAP}",
+        )
+    return value
+
+
+def _validate_max_targets_per_repo(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not (1 <= value <= MAX_TARGETS_PER_REPO_CAP):
+        raise ToolError(
+            "bad_arguments",
+            f"--max-targets-per-repo must be an integer between 1 and {MAX_TARGETS_PER_REPO_CAP}",
         )
     return value
 
@@ -70,12 +82,12 @@ def _parse_code_day(yyyymmdd: str, lo_date: datetime.date, hi_date: datetime.dat
 
 
 def _keep_newest_per_week(non_expired: list[dict], max_candidates_per_week: int) -> tuple[list[dict], int]:
-    """Group non-expired candidates by ISO week and keep at most `max_candidates_per_week` newest."""
-    by_week: dict[tuple[int, int], list[dict]] = {}
+    """Group non-expired candidates by (target, ISO week) and keep at most `max_candidates_per_week` newest per group."""
+    by_week: dict[tuple[str, int, int], list[dict]] = {}
     for row in non_expired:
         d = row["day"]
         iso = datetime.date(int(d[:4]), int(d[4:6]), int(d[6:8])).isocalendar()
-        by_week.setdefault((iso.year, iso.week), []).append(row)
+        by_week.setdefault((row["target"], iso.year, iso.week), []).append(row)
 
     chosen: list[dict] = []
     skipped = 0
@@ -89,19 +101,22 @@ def _keep_newest_per_week(non_expired: list[dict], max_candidates_per_week: int)
     return chosen, skipped
 
 
-def choose_code_artifacts(
+def choose_code_artifacts_detailed(
     repo: str,
     items: list[dict],
     lo: datetime.datetime,
     hi: datetime.datetime,
     max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
-) -> tuple[list[dict], bool, int]:
+    max_targets_per_repo: int = DEFAULT_MAX_TARGETS_PER_REPO,
+) -> tuple[list[dict], bool, int, list[str]]:
     """Filter by name & date window, deduplicate by artifact_name (newest created_at),
-    drop expired, and keep at most `max_candidates_per_week` newest per ISO week.
+    drop expired, keep at most `max_targets_per_repo` targets (by name order), and keep at most
+    `max_candidates_per_week` newest per (target, ISO week).
 
-    Returns (chosen_list, all_expired_flag, skipped_count).
+    Returns (chosen_list, all_expired_flag, skipped_count, skipped_targets).
     """
     _validate_max_candidates_per_week(max_candidates_per_week)
+    _validate_max_targets_per_repo(max_targets_per_repo)
     pat = code_artifact_pattern(repo)
     lo_date, hi_date = lo.date(), hi.date()
     by_name: dict[str, dict] = {}
@@ -121,16 +136,41 @@ def choose_code_artifacts(
             parse_utc(prev["created_at"], "created_at"),
             prev["id"],
         ):
-            by_name[item["name"]] = {**item, "day": yyyymmdd}
+            by_name[item["name"]] = {**item, "day": yyyymmdd, "target": target}
 
     if not by_name:
-        return [], False, 0
+        return [], False, 0, []
     non_expired = [row for row in by_name.values() if not row["expired"]]
     if not non_expired:
-        return [], True, 0
+        return [], True, 0, []
+
+    targets = sorted({row["target"] for row in non_expired})
+    kept_targets = set(targets[:max_targets_per_repo])
+    skipped_targets = targets[max_targets_per_repo:]
+    non_expired = [row for row in non_expired if row["target"] in kept_targets]
 
     chosen, skipped = _keep_newest_per_week(non_expired, max_candidates_per_week)
-    return chosen, False, skipped
+    # `target` 只供分組用；manifest 列形狀與 #174 之前相同（設計 §0 項 4、C-15）
+    chosen = [{k: v for k, v in row.items() if k != "target"} for row in chosen]
+    return chosen, False, skipped, skipped_targets
+
+
+def choose_code_artifacts(
+    repo: str,
+    items: list[dict],
+    lo: datetime.datetime,
+    hi: datetime.datetime,
+    max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
+) -> tuple[list[dict], bool, int]:
+    """Three-value form of `choose_code_artifacts_detailed` (no target cap; kept for existing callers).
+
+    注意：僅供既有測試使用。target 數 > 50 時會被 `MAX_TARGETS_PER_REPO_CAP` 截斷，
+    與「無上限」的語意不符；正式程式碼請用 `choose_code_artifacts_detailed`。
+    """
+    chosen, all_expired, skipped, _skipped_targets = choose_code_artifacts_detailed(
+        repo, items, lo, hi, max_candidates_per_week=max_candidates_per_week, max_targets_per_repo=MAX_TARGETS_PER_REPO_CAP
+    )
+    return chosen, all_expired, skipped
 
 
 def _read_regular_json(path: Path, code: str) -> dict:
@@ -420,9 +460,11 @@ def _collect_online(
     collector: CodeCollector,
     counting: Counting,
     max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
-) -> tuple[dict[str, list[dict]], dict[str, int], dict[str, str], str | None]:
+    max_targets_per_repo: int = DEFAULT_MAX_TARGETS_PER_REPO,
+) -> tuple[dict[str, list[dict]], dict[str, int], dict[str, str], str | None, dict[str, list[str]]]:
     candidates: dict[str, list[dict]] = {}
     candidates_skipped: dict[str, int] = {repo: 0 for repo in repos}
+    targets_skipped: dict[str, list[str]] = {}
     repo_reasons: dict[str, str] = {}
     abort_reason: str | None = None
     for idx, repo in enumerate(repos):
@@ -432,20 +474,27 @@ def _collect_online(
                 repo_reasons[repo] = err
                 candidates[repo] = []
                 continue
-            chosen, all_expired, skipped = choose_code_artifacts(
-                repo, items, collect_from, collect_to, max_candidates_per_week=max_candidates_per_week
+            chosen, all_expired, skipped, skipped_targets = choose_code_artifacts_detailed(
+                repo,
+                items,
+                collect_from,
+                collect_to,
+                max_candidates_per_week=max_candidates_per_week,
+                max_targets_per_repo=max_targets_per_repo,
             )
             if all_expired:
                 repo_reasons[repo] = "expired"
             candidates[repo] = chosen
             candidates_skipped[repo] = skipped
+            if skipped_targets:
+                targets_skipped[repo] = skipped_targets
         except (RateLimitStop, QuotaStop) as e:
             abort_reason = "rate_limited" if isinstance(e, RateLimitStop) else "quota_unknown"
             for rem in repos[idx:]:
                 repo_reasons[rem] = abort_reason
                 candidates.setdefault(rem, [])
             break
-    return candidates, candidates_skipped, repo_reasons, abort_reason
+    return candidates, candidates_skipped, repo_reasons, abort_reason, targets_skipped
 
 
 def _mark_incomplete_repos(
@@ -505,8 +554,10 @@ def _compute_exit_code(
     repo_reasons: dict[str, str],
     failed: list[dict],
     report: dict | None,
+    targets_skipped: dict[str, list[str]] | None = None,
 ) -> int:
-    if abort_reason is not None or repo_reasons or failed:
+    any_target_skipped = any(bool(skipped) for skipped in (targets_skipped or {}).values())
+    if abort_reason is not None or repo_reasons or failed or any_target_skipped:
         return EXIT_INCOMPLETE
     if report is not None:
         bad_statuses = {"missing_artifact", "invalid_artifact", "src_failures"}
@@ -564,7 +615,8 @@ def _prepare_collection(
     time_func,
     sleeper,
     max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
-) -> tuple[Counting | None, CodeCollector, dict, dict[str, int], dict, str | None]:
+    max_targets_per_repo: int = DEFAULT_MAX_TARGETS_PER_REPO,
+) -> tuple[Counting | None, CodeCollector, dict, dict[str, int], dict, str | None, dict[str, list[str]]]:
     if offline:
         mdata = _load_offline_manifest(manifest_path)
         return (
@@ -574,6 +626,7 @@ def _prepare_collection(
             {repo: 0 for repo in repos},
             dict(mdata.get("repo_reasons") or {}),
             mdata.get("abort_reason"),
+            {},
         )
     t_fn = time_func if time_func is not None else time.time
     s_fn = sleeper if sleeper is not None else time.sleep
@@ -590,10 +643,16 @@ def _prepare_collection(
     )
     counting = Counting(pacer)
     collector = CodeCollector(work_dir, counting, offline=False)
-    candidates, candidates_skipped, repo_reasons, abort_reason = _collect_online(
-        repos, collect_from, collect_to, collector, counting, max_candidates_per_week=max_candidates_per_week
+    candidates, candidates_skipped, repo_reasons, abort_reason, targets_skipped = _collect_online(
+        repos,
+        collect_from,
+        collect_to,
+        collector,
+        counting,
+        max_candidates_per_week=max_candidates_per_week,
+        max_targets_per_repo=max_targets_per_repo,
     )
-    return counting, collector, candidates, candidates_skipped, repo_reasons, abort_reason
+    return counting, collector, candidates, candidates_skipped, repo_reasons, abort_reason, targets_skipped
 
 
 def run_collect_code(
@@ -606,6 +665,7 @@ def run_collect_code(
     collect_only: bool = False,
     offline: bool = False,
     max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
+    max_targets_per_repo: int = DEFAULT_MAX_TARGETS_PER_REPO,
     min_interval: float = DEFAULT_MIN_INTERVAL,
     min_remaining: int = DEFAULT_MIN_REMAINING,
     runner=None,
@@ -615,6 +675,7 @@ def run_collect_code(
 ) -> int:
     """Run `mcq-weekly collect-code` end-to-end. Returns 0 (ok), 2 (tool error), or 3 (incomplete)."""
     _validate_max_candidates_per_week(max_candidates_per_week)
+    _validate_max_targets_per_repo(max_targets_per_repo)
     window = parse_iso_week(week)
     repos = load_repos(repos_path)
     work_dir = private_location(work, "--work")
@@ -629,10 +690,11 @@ def run_collect_code(
         ensure_private_dir(work_dir / sub)
     manifest_path = work_dir / "manifests" / f"code-{manifest_key(collect_from, collect_to, repos)}.json"
 
-    counting, collector, candidates, candidates_skipped, repo_reasons, abort_reason = _prepare_collection(
+    counting, collector, candidates, candidates_skipped, repo_reasons, abort_reason, targets_skipped = _prepare_collection(
         offline, manifest_path, work_dir, repos, collect_from, collect_to,
         runner, bytes_runner, min_interval, min_remaining, time_func, sleeper,
         max_candidates_per_week=max_candidates_per_week,
+        max_targets_per_repo=max_targets_per_repo,
     )
 
     run_dir = next_run_dir(work_dir / "runs")
@@ -655,7 +717,11 @@ def run_collect_code(
         replace_atomically(run_dir / "arch-weekly.json", render(report))
         replace_atomically(run_dir / "arch-weekly.md", md_text)
 
-    exit_code = _compute_exit_code(abort_reason, repo_reasons, failed, report)
+    exit_code = _compute_exit_code(abort_reason, repo_reasons, failed, report, targets_skipped)
+    for repo, skipped_targets in targets_skipped.items():
+        sys.stderr.write(
+            f"warning: {repo} targets skipped by --max-targets-per-repo={max_targets_per_repo}: {','.join(skipped_targets)}\n"
+        )
     run_meta = {
         "kind": "mcq-code-run",
         "schema_version": 1,
@@ -675,6 +741,8 @@ def run_collect_code(
         "abort_reason": abort_reason,
         "exit_code": exit_code,
     }
+    if targets_skipped:
+        run_meta["targets_skipped"] = targets_skipped
     replace_atomically(run_dir / "run.json", render(run_meta))
     _publish_run_and_manifest(
         work_dir, run_dir, manifest_path, window, repos, candidates, repo_reasons, abort_reason, collector, offline, collect_only

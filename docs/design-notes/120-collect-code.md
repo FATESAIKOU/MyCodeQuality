@@ -120,6 +120,7 @@ mcq-weekly collect-code \
   - 若某 repo 在窗內有符合名稱的 artifact 但**全部已過期**，於 `run.json` 記錄為 `expired`（`arch-weekly` 端則呈現 `missing_artifact`）。
   - **修訂（PM 裁決：每週每 repo 候選數上限）**：真實 10 repo 實算顯示單一高頻 push repo 在兩週窗內可達約 156 份 code artifact，全數下載＋查 commits 在 3 秒節流下單一 repo 即超過 15 分鐘。因此改為：**先依 `artifact_name` 去重（同前），再依 `(repo, 名稱日期所屬 ISO 週)` 分組，每組只保留 `created_at` 最新的 `K` 份（`--max-candidates-per-week K`，整數 `1`–`50`，預設 `5`；同分時 `artifact_name` 升冪）**；其餘不下載、不查 commits，計入 `run.json` 的 `candidates_skipped`（每 repo 一個計數）。離線模式直接沿用 manifest 記錄的保留候選，不重新截斷。
     - **取捨與限制**：CI 在 push 時產生 artifact，最新 commit 的 artifact 通常 `created_at` 最新，`arch-weekly` 依 `committed_at DESC` 取代表；`K=5` 對偶發的舊 commit 重跑留有餘裕。但若舊 commit 在同一週內被重跑超過 `K` 次且 `created_at` 比最新 commit 還新，截斷後可能漏掉真正最新 commit 的 artifact。
+    - **#174 修訂**：上限單位改為每 `(repo, target, 名稱日期所屬 ISO 週)`（原為每 `(repo, 週)`），並新增 `--max-targets-per-repo`（預設 `8`；超出者不收集，列入 `run.json.targets_skipped` 且 exit 3）。見 `docs/design-notes/174-multi-target-arch.md` D-0、W-3。
 
 ### 3.2 驗證規則（只信 `index.json`）
 

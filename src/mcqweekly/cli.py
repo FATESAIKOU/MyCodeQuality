@@ -15,7 +15,9 @@ from mcqweekly.collect import run_collect
 from mcqweekly.collect_callers import run_collect_callers
 from mcqweekly.collect_code import (
     DEFAULT_MAX_CANDIDATES_PER_WEEK,
+    DEFAULT_MAX_TARGETS_PER_REPO,
     MAX_CANDIDATES_PER_WEEK_CAP,
+    MAX_TARGETS_PER_REPO_CAP,
     run_collect_code,
 )
 from mcqweekly.errors import TOOL_ERRORS
@@ -93,7 +95,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-candidates-per-week",
         type=int,
         default=DEFAULT_MAX_CANDIDATES_PER_WEEK,
-        help=f"per repo per ISO week, 1..{MAX_CANDIDATES_PER_WEEK_CAP}",
+        help=f"per repo target per ISO week, 1..{MAX_CANDIDATES_PER_WEEK_CAP}",
+    )
+    cc.add_argument(
+        "--max-targets-per-repo",
+        type=int,
+        default=DEFAULT_MAX_TARGETS_PER_REPO,
+        help=f"per repo, collect at most N targets by name order (extra targets are skipped, exit 3), 1..{MAX_TARGETS_PER_REPO_CAP}",
     )
     add_pacing(cc)
 
@@ -155,6 +163,7 @@ def cmd_collect_code(args, deps) -> int:
         prev_path=args.prev, task_table_path=args.task_table,
         collect_only=args.collect_only, offline=args.offline,
         max_candidates_per_week=args.max_candidates_per_week,
+        max_targets_per_repo=args.max_targets_per_repo,
         min_interval=args.min_interval, min_remaining=args.min_remaining,
         runner=deps.runner, bytes_runner=deps.bytes_runner,
         sleeper=deps.sleeper, time_func=deps.time_func,

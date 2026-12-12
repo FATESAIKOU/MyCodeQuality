@@ -160,6 +160,7 @@ mcq-weekly collect-code \
   [--collect-only] \
   [--offline] \
   [--max-candidates-per-week 5] \
+  [--max-targets-per-repo 8] \
   [--min-interval 3] \
   [--min-remaining 2500]
 ```
@@ -167,7 +168,8 @@ mcq-weekly collect-code \
 - 未傳 `--prev` 時，收集窗口自動擴展為 `[prev_week.from, curr_week.to)`（涵蓋前一週與本週），以便在無狀態 CI 環境計算 `delta_vs_prev_week`。
 - `--collect-only` 只組裝 `runs/<NNN>/artifacts/artifacts.json`，不執行 `arch-weekly` 出表、不切換 `out.json`。
 - `--offline` 零 `gh` 呼叫，僅使用已儲存的 `manifests/code-<key>.json`、`<work>/artifacts/<id>/` 與 `<work>/commits/`（不重新截斷）。
-- `--max-candidates-per-week K`（整數 `1`–`50`，預設 `5`；非法 → exit 2 `bad_arguments`）：先依 `artifact_name` 去重，再依 `(repo, 名稱日期所屬 ISO 週)` 分組，每組只保留 `created_at` 最新的 `K` 份（同分時 `artifact_name` 升冪）；其餘不下載、不查 commits，計入 `run.json` 的 `candidates_skipped`。
+- `--max-candidates-per-week K`（整數 `1`–`50`，預設 `5`；非法 → exit 2 `bad_arguments`）：先依 `artifact_name` 去重，再依 `(repo, target, 名稱日期所屬 ISO 週)` 分組，每組只保留 `created_at` 最新的 `K` 份（同分時 `artifact_name` 升冪）；其餘不下載、不查 commits，計入 `run.json` 的 `candidates_skipped`（每 repo 一個計數，為該 repo 所有 target 被丟份數之和）。注意：上限依 `created_at` 截斷，而 arch-weekly 依 `committed_at` 選取；兩者順序不一致，且同一 (repo, target, ISO 週) 的候選數超過上限時，`committed_at` 最新者可能不在收集結果中。
+- `--max-targets-per-repo N`（整數 `1`–`50`，預設 `8`；非法 → exit 2 `bad_arguments`）：每 repo 最多收集 N 個 target（依名稱字典序）；超出者不收集，列入 `run.json` 的 `targets_skipped`（`{repo: [target…]}`，只含非空者）並使 exit 為 3，stderr 每個 repo 印一行 `warning:`。`--offline` 不重新截斷，不計 `targets_skipped`。單 target 或 target 數不超過 N 的 repo 行為與輸出不變。
 - `collect` 與 `collect-code` 各自使用獨立的 `--work` 目錄。
 
 ### `--work` 佈局
