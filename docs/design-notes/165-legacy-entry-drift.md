@@ -1,0 +1,148 @@
+# 165 drift：入口 `quality.yml` 改依範本規則處置
+
+狀態：設計草案 r1（待非作者審查與 PM 決定）。基準：`origin/main` ded9fc0。引用皆為對該 commit 讀過的檔案，格式「路徑:行號」；補丁 `141w-workflows.patch`（#141 PR-W，尚未 merge）以「PR-W」稱之，其內容只引自該補丁與結構審查報告。
+
+## 1. 問題
+
+#141 PR-W 之後，`quality.yml` 與 `code-quality-report.yml` 同規（`qmetrics-ref` 必填無預設、`runs-on`／`allow-label` 選填、inputs 鍵集合 {python-version, src, tests, qmetrics-ref, fail-on, allow-label, runs-on}、job 層 `permissions: contents: read`）。但 drift 引擎仍把每個 `quality.yml` caller 標 `kind == legacy` 並報 `legacy_entry`（error，exit 4）：
+
+- `src/mcqreport/drift_rules.py:26`：`ENTRY_KIND = {…, "quality": "legacy"}`；`:386-388`：`rule_legacy_entry` 對每個 `kind == "legacy"` 的 job 報，政策 `legacy: "allow"` 才降 info。
+- `src/mcqreport/drift_policy.py:33`：預設 `"legacy": "forbid"`。
+- 139 §2.1（`docs/design-notes/139-caller-drift.md:102`）「`quality` → `legacy`（舊入口）」；`:298`「`legacy` 沒有範本，只報 `legacy_entry`」。
+
+#141 N-1 已定（`141-legacy-entry.md` §4.3）：不用政策 `legacy:"allow"`（會放寬全域），改依範本規則處置。本單設計該處置。
+
+## 2. 現況事實（影響設計的）
+
+1. **pin 類規則本來就對所有 kind 的 job 跑，與 kind 無關**：`rule_pin_invalid` 迭代 `ctx.jobs`（`drift_rules.py:410-419`），`_qmetrics_findings` 含 `qmetrics_missing`（error）、`qmetrics_not_sha`（warn）、`ref_mismatch`（error，`uses:` SHA ≠ `qmetrics-ref`）（`:422-430`）；`rule_pin_not_allowed`、`rule_pin_stale` 同（`:458-497`）。所以 legacy job 今天已經會被報 `pin_invalid(qmetrics_missing)`。
+2. **只有 `code`／`task` 有範本**：`build_template` 只從範本 caller 取 `code`／`task` job，`reusable_inputs` 只有兩鍵（`drift.py:283-305`，原文 `"reusable_inputs": {"code": _input_names(docs["code"]), "task": _input_names(docs["task"])}` 在 `:303`）。`rule_runs_on_differs`（`drift_rules.py:607-620`）與 `rule_permissions_drift` 的 job 層（`:667-670`）以 `ctx.template["jobs"].get(job["kind"])` 取範本、取不到就跳過；`rule_unknown_with_key` 明寫 `if job["kind"] not in ("code", "task"): continue`（`:623-633`）。
+3. **kind 在擷取時只由檔名決定**：`_job_of`：`kind = ENTRY_KIND[matched.group(1)] if matched else None`（`drift.py:382-386` 附近；`ENTRY_RE` 在 `:33`）；`_with_fields` 之後才填 `qmetrics_ref`（`:349-380`）。
+4. **檔級 role**：`_file_role` 有任一 legacy job 即 `"legacy"`（`drift.py:430-431`）；`rule_no_caller` 把 caller／legacy／unparseable 都算有 caller（`drift_rules.py:360-365`）。
+5. **toplevel 權限規則**對 role 為 caller／legacy 的檔、頂層 `permissions` 非空即報 warn（`drift_rules.py:654-666`）。README 的 `quality.yml` 範例頂層正是 `permissions: contents: read`、job 層沒有權限（`README.md:8-24`）。若不處理，**文件寫的合規範例會被 drift 報 warn**，預設 `--fail-on warn` 即 exit 4。
+6. **輸出／快照版號共用一個常數**：`SCHEMA_VERSION = 1`（`drift.py:30`），快照驗證（`:248`）、報告輸出（`:731`）、`collect_callers.py:344,420` 都用它；快照 `template.reusables` 嚴格要求鍵集合恰為 `{code, task}`（`drift.py:170-179`），`collect_callers` 的範本只取三檔、`TEMPLATE_NAMES`（`collect_callers.py:39`）、C-24「至多 4 次呼叫」（`:129`、`:147-155`）。
+7. **政策**：`legacy` 為 `"forbid"|"allow"`（`drift_policy.py:22,127-130`）；`expected_jobs`／`pin_groups` 的 kind 只允許 `code`、`task`（`:87-90`）；既有測試要求 `expected_jobs: ["legacy"]` 被拒（`tests/test_drift.py:373`）。
+8. 範本之外，`legacy_entry` 的 detail 為空（`drift_rules.py:261`）。
+
+## 3. 決定與替代案
+
+### D-1 kind 的命名：依形狀分流，新增 kind `quality`，`legacy` 只留給「尚未遷移的形狀」（建議）
+
+`quality.yml` 的 job：**有 `with.qmetrics-ref`（非 `None`）→ `kind = "quality"`；沒有 → `kind = "legacy"`**（`with` 型別錯誤時 `qmetrics_ref` 為 `None` 但 `malformed` 含 `with`，此時歸 `quality`，因為已有 `unparseable` 在報，不再疊 `legacy_entry`）。判準理由：PR-W 前後唯一不相容的形狀就是 `qmetrics-ref` 變必填（舊版預設 `main`）；舊 inputs 是新 inputs 的子集（PR-W 只新增 `allow-label`、`runs-on`，結構審查 ⑤），所以「用舊 inputs」不構成可偵測的過時訊號，缺 `qmetrics-ref` 才是。
+
+- 替代案 K-A：kind 維持 `legacy`，在規則裡以形狀決定是否報。缺點：合規入口仍叫 legacy，`with`／`runs-on`／權限規則要為 legacy 特判，kind 名與事實相反；政策與輸出長期帶著誤導名稱。
+- 替代案 K-B：全部 `quality.yml` job 改名 `quality`，`legacy_entry` 改在規則內以形狀判斷。缺點：`jobs[].kind`、`files[].role` 的 `legacy` 值消失，`tests/test_drift.py:157`（C-6 kind 對應）、`:312-327`（C-13）、`tests/test_drift_review139p2a.py:176`（role）都要改預期，違反「既有測試不弱化」且 diff 大。
+- 選 K-C（本節建議）的理由：既有測試的 legacy fixture 全部沒有 `qmetrics-ref`（`tests/test_drift.py:152`、`tests/test_drift_rules2b.py:293-322`），仍是 `legacy`，**既有測試一字不改即通過**；新行為完全是加法。
+
+### D-2 `legacy_entry` 與政策、exit code、finding 代碼
+
+- `legacy_entry` 代碼、嚴重度（error）、空 detail、政策 `legacy` 鍵與值域、`legacy:"allow"`→info 全部**不變**；語意改寫為「`quality.yml` caller 仍是缺 `qmetrics-ref` 的舊形狀（未遷移）」。`pin_invalid(qmetrics_missing)` 同時照舊報（事實 2.1；不去重，行為與今日一致，且兩者回答不同問題：入口過時 vs 缺必填 input）。
+- **不新增 finding 代碼**，所以 `by_code` 名單（139 §4.4「`by_code` 含 §3 的全部代碼並補 0」）不變；exit code 規則（139 §4.5）不變：合規 `quality` caller 沒有 error，不再拉 exit 4；未遷移者仍 exit 4。
+- 政策檔格式不變、不新增鍵；既有政策檔（含 `legacy` 鍵者）逐字相容。`expected_jobs`／`pin_groups` 不接受 `quality`（`quality.yml` 是選配入口，不是「應有 job」；見 §8 待決 Q-3）。
+
+### D-3 輸出契約與 `schema_version`
+
+- 新增的只有 `jobs[].kind` 的一個列舉值 `quality`（以及 `job_shape.missing/unexpected` 的 kind 清單驗證器同步，見 §4）。**建議不升版（維持 1）**：純加法；本 repo 內沒有讀回 `mcq-caller-drift` 輸出的程式（`grep` `src/` 只見寫出端：`drift.py:28,731`、`cli.py:121`；repo 外消費者**未驗**）。139 沒有明寫「列舉擴充是否升版」的規則，本設計補一條並寫進 139 §3.2／§4.4：**新增列舉值＝加法、v1 不升；刪除／改名／改語意／新增必填欄位＝升版**。
+- 替代案 V-2：輸出升 2。成本：`SCHEMA_VERSION` 是快照、輸出、collect-callers 三處共用的單一常數（事實 6），升版須先拆成兩個常數，否則已存的 v1 快照會被 `bad_snapshot` 拒；為一個列舉值不值得。若 PM 認為有 repo 外消費者，改選 V-2（見 Q-1）。
+- 對照 140 的升版理由（舊工具對同一份輸入「靜靜算出不同結果」，`140-parametrize-conventions.md` D-2）：本單輸入（政策、快照）格式不變，舊引擎讀同一份快照與政策算出的是舊行為（全 legacy），不是錯誤結果，所以不適用。
+
+### D-4 範本規則的來源：引擎內常數 `QUALITY_TEMPLATE`＋鎖定測試（建議）
+
+`quality` 的範本事實是三項：合法 `with` 鍵集合、job 層所需權限 `{"contents":"read"}`、預設 runner `ubuntu-latest`。放在 `drift_rules`（或 `drift`）的一個常數，由 `build_template` 併入 `template["reusable_inputs"]["quality"]` 與 `template["jobs"]["quality"] = {"runs_on": None, "permissions": {"contents": "read"}}`，讓既有的 `rule_runs_on_differs`／`rule_permissions_drift` 的查表路徑直接適用（事實 2）。一個**新測試**讀 repo 內真實的 `.github/workflows/quality.yml`（以 `wfparse`，同 `test_drift_rules2b.py:108` 的 C-25 做法），斷言 `on.workflow_call.inputs` 鍵集合等於該常數，使它不會悄悄過時。
+
+- 替代案 T-B：範本 reusable 進快照（`template.reusables.quality`，`collect_callers` 多取一檔）。較忠實於「範本取自最新 ref」（139 §3.3，`:354`），但：快照 `reusables` 鍵集合現為嚴格 `{code, task}`（`drift.py:170-179`），要改成可選才相容舊快照；C-24 呼叫數 4→5；`bad_template` 路徑與快照 sha256 驗證都要擴；而這些成本只為了一個目前只有一個消費者的檔案。**不選**，列為後續（Q-2）：當 `quality.yml` 的 inputs 開始與 repo 內常數分叉、或第二個 reusable 需要同樣處理時再做。
+- 代價（誠實列出）：常數描述的是「本 repo 目前的 `quality.yml`」，而引擎的 `mcq_repo` 是參數；對別的 MCQ fork 以不同 inputs 發佈時會誤報。以鎖定測試與文件說明接受之。
+
+### D-5 `quality` kind 沿用／新增的檢查
+
+| 檢查 | 對 `quality` | 做法 |
+|---|---|---|
+| `uses:` 完整 SHA（`pin_invalid/uses_not_sha`） | 沿用 | 現有規則 kind 無關（事實 1），不改 |
+| `qmetrics-ref` 為 SHA、與 `uses:` 同版（`qmetrics_not_sha`、`ref_mismatch`） | 沿用 | 同上 |
+| `pin_stale`、`pin_not_allowed` | 沿用 | 同上；舊 SHA（PR-W 之前）但有傳 `qmetrics-ref` 的 caller 由 `pin_stale` 抓落後，不另猜 |
+| `pin_split` | 不適用 | `pin_groups` 只含 code／task，不變 |
+| 缺 `qmetrics-ref` | 不屬 `quality`：成為 `legacy`（D-1），報 `legacy_entry`＋`pin_invalid(qmetrics_missing)` | — |
+| `with` 鍵集合（`unknown_with_key`） | **新增** | `rule_unknown_with_key` 的 kind 篩選改為「`ctx.template["reusable_inputs"]` 有該 kind」；`legacy` 仍無（不檢查，C-27 不變） |
+| `runs_on_differs` | **新增（免改規則）** | 範本 job 以 D-4 提供；`runs-on` 可為字串或 JSON 陣列字串，沿用 `drift._with_fields` 既有處理（`drift.py:349-380`） |
+| job 層權限 `excess`／`missing` | **新增，語意與 code／task 不同**（見下） | 見 D-6 |
+| 檔級 `toplevel` 權限 | **新增例外**（見下） | 見 D-6 |
+| `gate_*`、`issue_trigger_missing`、`if_differs`、`cron_*` | 不適用 | `quality` 沒有作者閘門與排程範本；`cron_if_mismatch` 對任何有 `if` 的 job 照舊 |
+| `job_shape`／`no_caller` | 不變 | `quality` 不是 expected job；有 `quality` job 的檔 role 為 `caller`，故 `no_caller` 不報 |
+
+### D-6 `quality` 的權限規則（有效權限）
+
+事實 5 說明：code／task 規則（頂層必為 `{}`、job 層必須明列）與 README 的 quality 範例（頂層 `contents: read`、job 層無）相衝；兩者功能上都合法（呼叫端授權不得小於 reusable 所需；`quality.yml` 需要 `contents: read`）。規則改為：
+
+- **有效權限**＝job 層 `permissions`（有明寫時）否則檔級頂層 `permissions`。
+- `excess`（error）：有效權限含 `contents` 以外的鍵，或任何值為 `write`／`read-all`／`write-all`（沿用 `_job_permission_findings` 的判準，`drift_rules.py:641-651`，傳入 `required={"contents":"read"}`）。
+- `missing`（error）：**有任何明寫的權限宣告**（job 層或頂層為映射）、但有效權限不含 `contents: read`。完全沒有宣告者不報（有效權限取決於 repo 預設，drift 看不到，**未驗**其誤判風險）。
+- `toplevel`（warn）：對檔內 MCQ job **全為 `quality`** 者，頂層恰為 `{"contents": "read"}` 不報；其他值照舊報；含 code／task job 的檔不變（既有測試 `test_drift_rules2b.py:288-298` 不動）。
+- 為區分 job 層 `permissions: {}`（明確無權限）與未寫，擷取層在 job 上加一個布林欄位 `permissions_set`（`_permissions_of`，`drift.py:372-380`）；只供規則讀，不進輸出。
+
+替代案 E-A：`quality` 完全套用 code／task 規則 → README 範例報 warn＋error，**否決**。替代案 E-C：`quality` 不做權限檢查 → 失去對 `write` 授權的偵測，**否決**。
+
+## 4. 依賴與模組界線（改動點）
+
+依賴方向不變：`drift` → `drift_rules` → `drift_gate`；`drift_policy` 不依賴它們；`collect_callers` 只呼叫 `drift` 的公開函式。無環、不新增 import（`tests/test_mcqreport_imports.py` 邊界不動）。
+
+| 檔 | 改動 |
+|---|---|
+| `src/mcqreport/drift_rules.py:25-26` | `KINDS` 加 `"quality"`；`ENTRY_KIND["quality"]` 保持映射到一個「待分流」值（實作可保留 `"legacy"` 為預設、由 `_job_of` 升為 `quality`，或改存中性鍵；以契約為準） |
+| `drift_rules.py:623-633` | `rule_unknown_with_key` 改查 `ctx.template["reusable_inputs"].get(kind)`，為 `None` 時跳過 |
+| `drift_rules.py:654-671` | 權限：toplevel 例外；`quality` 的有效權限分支（D-6）；`code`／`task` 路徑逐字不變 |
+| `drift_rules.py:211-215` | `check_kinds` 隨 `KINDS`（`len(KINDS)` 上限自動為 4） |
+| `drift.py:283-305` | `build_template` 併入 `QUALITY_TEMPLATE`（D-4）；不改 snapshot 與 `template` 參數 |
+| `drift.py:382-400` | `_job_of`：`quality` 檔名依 `qmetrics_ref` 決定 `quality`／`legacy`（D-1）；kind 須在 `_with_fields` 之後決定；`permissions_set` |
+| `drift.py:430-431` | `_file_role` 不變（仍以 `legacy` job 決定） |
+| `drift_policy.py`、`collect_callers.py` | **不動** |
+| `docs/design-notes/139-caller-drift.md` | `:102`、`:283`、`:298`、`:326`（kind 列舉）、`:354`、C-13／C-27 文字，補述 D-1…D-6 與升版規則（D-3）；`docs/weekly-driver.md` 若列代碼語意則同步（**未驗是否列出**，實作時 `grep`） |
+
+SOLID：單一職責（擷取決定形狀與 kind、規則只比對、範本事實集中於一個常數）；開放封閉（規則表只改一列的篩選條件，C-29 的「加規則＝加一列」不破）；介面隔離（不碰政策與快照格式）。違反者：`QUALITY_TEMPLATE` 與 `quality.yml` 有重複事實（D-4 已列代價與鎖定測試）。
+
+## 5. 契約（可驗）
+
+- **C-1**：`quality.yml` job 含 `with.qmetrics-ref` → `jobs[].kind == "quality"`；不含 `with`、或 `with` 沒有該鍵 → `"legacy"`；`with` 為非映射（malformed）→ `"quality"`。
+- **C-2**：kind `legacy` 的所有行為與今日相同：`legacy_entry`（error，`legacy:"allow"`→info）、不檢查 `with` 鍵（C-27）、不檢查 job 層權限、檔級 role `legacy`；`tests/test_drift*.py` 既有測試**不修改且全過**。
+- **C-3**：合規 `quality` caller（完整 SHA 的 `uses:` 與同值 `qmetrics-ref`、鍵集合 ⊂ 七鍵、頂層 `permissions: {contents: read}` 或 job 層同值）→ 無 error／warn（pin 落後在 `max_behind` 內）；**無 `legacy_entry`**；exit 0。
+- **C-4**：`quality` job 有七鍵以外的 `with` 鍵 → `unknown_with_key`（error，每鍵一筆）；七鍵（含 `allow-label`、`runs-on`）皆不報。
+- **C-5**：`quality` job `runs-on` ≠ `ubuntu-latest` 且不在政策 `runs_on` → `runs_on_differs`（warn）；在白名單、或 JSON 陣列字串形式與白名單相符 → 無。
+- **C-6**：`quality` 權限：job 層含 `write` 或 `contents` 以外的鍵 → `permissions_drift(excess)`；有宣告但有效權限無 `contents: read`（含 job 層 `permissions: {}` 而頂層有 `contents: read`）→ `missing`；兩層皆未宣告 → 無；頂層恰 `{contents: read}` 且檔內 MCQ job 全為 `quality` → 無 `toplevel`；頂層為其他值，或檔內含 code／task job → 照舊 `toplevel`（warn）。
+- **C-7**：`quality` job 缺 `qmetrics-ref`→ 同時 `legacy_entry`（error）與 `pin_invalid/qmetrics_missing`（error）；`uses:` SHA ≠ `qmetrics-ref` → `ref_mismatch`（error）；`uses:` 非完整 SHA → `pin_invalid/uses_not_sha`；落後超過 `max_behind` → `pin_stale`（warn）。（皆為既有規則對新 kind 生效的回歸斷言。）
+- **C-8**：政策與快照格式不變：既有政策（含 `legacy` 鍵）與既有快照目錄逐字可用；`expected_jobs: ["quality"]`、`pin_groups` 含 `quality` 仍被拒（`bad_policy`）。
+- **C-9**：輸出 `schema_version` 仍為 1；`summary.by_code` 的鍵集合與既有相同（無新代碼）；`jobs[].kind` 值域為 {code, task, legacy, quality}。
+- **C-10（鎖定）**：repo 內 `.github/workflows/quality.yml` 的 `on.workflow_call.inputs` 鍵集合等於 `QUALITY_TEMPLATE` 的鍵集合；其 job 層 `permissions` 等於 `QUALITY_TEMPLATE` 的權限。（此測試要求 PR-W 已 merge，見 §6。）
+- **C-11**：`uses: ./.github/workflows/quality.yml`（本地路徑，如本 repo 的 `ci.yml:52`）不是 MCQ job（`drift.py:402-420` 的前綴比對 `f"{mcq_repo}{ENTRY_PREFIX}"`），drift 不報。
+- **C-12**：`tests/test_public_names.py` 通過；本文件與改動的文件、fixture 不含私有名稱。
+
+測試層級與替身：C-1…C-9、C-11 為單元層，用 `tests/drift_helpers.py` 的合成快照（`tmp_path`，同 `test_drift_rules2b.py` 的 `run(...)` 寫法），不連網；C-10 讀 repo 檔（同 C-25）；新 fixture 放 `tests/fixtures/callers/drift/repos/` 下，名稱用 `acme/…`。驗收門檻由 PM 定。
+
+## 6. 過渡與 PR 切分
+
+1. **PR-W（#141，已設計、PMO 推 workflow 部分）先 merge**；C-10 依賴其 `quality.yml`。
+2. **PR-1（本單，team 推，一般 PR）**：`drift.py`、`drift_rules.py` 的改動（§4）、新測試（C-1…C-11；既有測試不動）、新 fixture、139 與相關文件更新。單一 PR（改動集中、彼此耦合，拆開會有中間狀態不一致：kind 分流先上而規則未上會讓合規 caller 暫時缺檢查）。
+3. 兩者**同一個 release**：N-1 的「同批」解讀為同一發佈批次（141 §4.3），不要求同一 PR。
+
+**同一 caller 在各階段的行為**（描述性；只以 #141 記載的已知形狀「完整 SHA 釘在舊版 `quality.yml`、落後約 70 個 commit、沒傳 `qmetrics-ref`」為準）：
+
+| 階段 | 結果 |
+|---|---|
+| 今日（引擎舊、workflow 舊） | `legacy_entry`（error）＋`pin_invalid/qmetrics_missing`（error）＋落後的 `pin_stale`；exit 4 |
+| PR-W merge、PR-1 未 merge | 同上（R-2，141 §9） |
+| PR-1 merge、caller 未遷移 | **findings 與今日逐項相同**（kind 仍為 `legacy`）；exit 4，且現在的語意明確：「尚未遷移」 |
+| caller 遷移（同一 PR 升 `uses:` 並加同版 `qmetrics-ref`） | kind `quality`；若權限為頂層 `contents: read`，無 error／warn；exit 0 |
+| caller 只升 `uses:`、漏傳 `qmetrics-ref` | 仍 `legacy`＋`qmetrics_missing`（workflow 實跑也會因必填 input 失敗；drift 先抓到） |
+| caller 只加 `qmetrics-ref`、沒升 `uses:` | `ref_mismatch`（error） |
+
+## 7. 實跑驗收（描述性）
+
+- **回歸**：對同一份快照，PR-1 前後的報告，凡 kind 為 `legacy` 的 repo，findings 逐項相同（含數量與嚴重度）。
+- **已知外部 caller**：遷移前 findings 與今日相同；遷移後（`uses:` 與 `qmetrics-ref` 同為含 PR-W 的完整 SHA、權限為 README 形狀）預期無 error／warn。**這一格需真機實跑才算驗到，設計階段未驗。**
+- 本 repo 自身的 `ci.yml` 以本地路徑呼叫，drift 不掃（C-11，由結構審查 ⑤ 與 `drift.py` 前綴比對推論，未實跑）。
+
+## 8. 風險、未決與未驗
+
+- **Q-1（PM 決定）**：輸出 schema 是否升版。建議不升（D-3）；若 repo 外有 `mcq-caller-drift` 消費者，改升 2（先拆常數）。
+- **Q-2（PM 決定）**：範本來源。建議常數＋鎖定測試（D-4）；後續再評估 T-B（快照帶 `quality` reusable）。
+- **Q-3（PM 決定）**：政策是否要能指名 `quality`（`expected_jobs`、`pin_groups`）。建議本單不做（無需求；既有「`expected_jobs: ["legacy"]` 被拒」測試不動），有需求再開單。
+- **未驗**：D-6「兩層皆未宣告權限不報」的誤判風險（取決於 repo 預設 token 權限，drift 看不到）；repo 外消費者；`weekly-driver.md` 是否列出 kind／代碼語意；已知 caller 遷移後的實際權限寫法。
+- **R-1**：常數與 `quality.yml` 分叉 → 由 C-10 擋（只在本 repo 的 CI，對別的 fork 不保證）。
+- **R-2**：`legacy` 這個名字之後的意思是「缺 `qmetrics-ref` 的舊形狀」，文件須寫清楚；`legacy_entry` 的 detail 仍為空，不說明原因（加 `reason` 會動 §3.2 的 detail 契約，不在本單）。
