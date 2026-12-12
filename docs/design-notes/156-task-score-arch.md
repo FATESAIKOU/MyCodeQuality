@@ -136,7 +136,7 @@ ratio_i = num_i / den_i
 ΔCQ = K × ( wL × ΔL / sL  +  wA × ΔA / sA ),   wL = wA = 0.5
 ```
 
-`sL`、`sA` 是**寫死的量綱常數**（單位：分），代表「一張典型票的 Δ 絕對值中位數」，但**有下限**：`s = max(median_abs, floor)`，`floor` 為固定常數（建議 `floor_L = 0.05`、`floor_A = 0.10` 分，各約為對應分數 0–100 量綱上「可感知的最小變動」的量級；數值為建議，於 §10.3 實算後由本人確認並凍結）。理由：多數票不改 ratios、也不動架構，實測中位數可以恰為 0，無下限時 F3 會除以 0；下限同時避免「中位數極小導致單一小變動被放大成巨幅」。`sL`、`sA` 與 `floor` 都寫入輸出的 `formula`（§5.3）；`K` 把結果放到本人想要的任務分數量級。「占一半」解讀為「典型票上兩邊貢獻的大小各占一半」。常數由本單的驗收實算（兩個真實 repo、一季的票）定一次，然後**凍結**，改常數＝升 `formula_version`。
+`sL`、`sA` 是**寫死的量綱常數**（單位：分）：其**取值**來自一次性的驗收實算（「一張典型票的 Δ 絕對值中位數」，只在 §10.3 的實算中出現，之後凍結成常數寫進程式；`combine` 永遠不從輸入批次計算中位數），且**有下限**：`s = max(s_frozen, floor)`，`floor` 為固定常數（建議 `floor_L = 0.05`、`floor_A = 0.10` 分，各約為對應分數 0–100 量綱上「可感知的最小變動」的量級；數值為建議，於 §10.3 實算後由本人確認並凍結）。理由：多數票不改 ratios、也不動架構，實測中位數可以恰為 0，無下限時 F3 會除以 0；下限同時避免「中位數極小導致單一小變動被放大成巨幅」。`sL`、`sA` 與 `floor` 都寫入輸出的 `formula`（§5.3）；`K` 把結果放到本人想要的任務分數量級。「占一半」解讀為「典型票上兩邊貢獻的大小各占一半」。常數由本單的驗收實算（兩個真實 repo、一季的票）定一次，然後**凍結**，改常數＝升 `formula_version`。
 
 - 為什麼不是歷史滾動校正（F2：每週按近 N 週的中位數重算 `sL`、`sA`）：同一張票今天算與下週算會不同分，週與週不能比，且不具決定性（輸入多了一個來源）。F2 不採用。
 - 上下限（飽和）：`ΔCQ` 夾在 `[−cap, +cap]`（建議 `cap`＝`K × 5`；`K＝10` 時為 50），防止一次大型整理壓倒一切；夾住時輸出 `clipped: true`。是否要夾由本人決定（D-2）。
@@ -159,7 +159,7 @@ ratio_i = num_i / den_i
 - 兩個 Δ 都算得出：照上式。
 - `ΔA` 為 `null`（§2.3）：**架構項貢獻 0，不改權重**（不把 `wL` 提到 1），輸出 `arch_status` 說明原因。理由：改權重會讓「架構算不出」的票的分數量級與別票不同，且有獎勵或處罰「算不出」的副作用；貢獻 0 對「算不出」不加獎也不加懲。**注意這不是單向保守**：F3 下 `ΔA` 缺失使這張票的進步幅度與退步幅度**都縮小**（只剩 legacy 一半的貢獻），對稱收縮，而非偏向某一方。**這與 `arch-score-v1` 內部「缺項重新正規化」的做法不同**（那是單一分數內部、為了 0–100 的可比；這裡是 Δ 的加總，沒有 0–100 的要求）。要不要改成重新正規化列為 D-3。
 - `ΔL` 為 `null`（`src_failures`、無 Python，兩項通常同時不可算）：整個 `code_quality` 為 `null`（`status` 同原因），任務分數不加這一段（見 D-1 對 xxxx 的處理）。
-- **常數守衛**：`sL`、`sA` 一律取 `max(median_abs, floor)`，輸出的 `formula.scales` 為已套下限後的值；`floor` 必須 > 0，否則 `combine` 以錯誤拒絕（不產生 `inf`／`nan`）。
+- **常數守衛**：`sL`、`sA` 取自傳入 `constants` 的已凍結值，再取 `max(s_frozen, floor)`（不從輸入批次計算中位數），輸出的 `formula.scales` 為已套下限後的值；`floor` 必須 > 0，否則 `combine` 以錯誤拒絕（不產生 `inf`／`nan`）。
 - `ΔA`＝0 且 `ΔL`＝0：`0`，狀態 `ok`（量到了、沒變，和 `null`（沒量到）不同）。
 - 方向：數字越大越好；`ΔCQ > 0` 品質變好。
 
@@ -323,7 +323,7 @@ ratio_i = num_i / den_i
 - **C-1**：`legacy_quality(report)`：六個比率中 `den>0` 的項目等權平均後 `100×(1−mean)`，結果 `[0,100]`；全部 `den` 為 0 或比率為 `null` → `None`；`counts`／`ratios` 為 `null`（`src_failures`）→ `None`。
 - **C-2**：`arch_quality(report)`：回 `arch_score.score`；`arch_score.score` 為 `null` → `None`。
 - **C-3**：`pr_delta(before, after)`：兩份報告的 `tool_version`、`schema_version`、`arch_score.formula_version` 任一不同 → `status: "not_comparable"`、兩個 Δ 皆 `None`；否則 `legacy_delta = L(after)−L(before)`、`arch_delta = A(after)−A(before)`，任一邊 `None` → 該 Δ `None` 並帶原因。
-- **C-4**：`combine(deltas, constants)`（F3）：`s_L = max(median_L, floor_L)`、`s_A = max(median_A, floor_A)`（輸入的中位數為 0 時，用 floor，不得除以 0）；`floor` ≤ 0 → 以錯誤拒絕（不輸出 `inf`／`nan`）；`delta = K×(wL×ΔL/s_L + wA×ΔA/s_A)`，`ΔA` 為 `None` 時架構項為 0（權重不變）、`arch_status` 為原因；`ΔL` 為 `None` → `code_quality` 為 `None`；`|delta| > cap` → 夾到 `±cap` 且 `clipped: true`；`ΔL`＝`ΔA`＝0 → `0.0`、`clipped: false`、`status: ok`（不是 `null`）。
+- **C-4**：`combine(deltas, constants)`（F3）：`s_L = max(constants.sL, floor_L)`、`s_A = max(constants.sA, floor_A)`（`sL`、`sA` 為凍結常數，不由輸入批次計算；凍結值或 floor ≤ 0 → 拒絕，不得除以 0；同一張票的結果與同批其他票無關）；`floor` ≤ 0 → 以錯誤拒絕（不輸出 `inf`／`nan`）；`delta = K×(wL×ΔL/s_L + wA×ΔA/s_A)`，`ΔA` 為 `None` 時架構項為 0（權重不變）、`arch_status` 為原因；`ΔL` 為 `None` → `code_quality` 為 `None`；`|delta| > cap` → 夾到 `±cap` 且 `clipped: true`；`ΔL`＝`ΔA`＝0 → `0.0`、`clipped: false`、`status: ok`（不是 `null`）。
 - **C-5**：票層合成：各已合併 PR 的 `legacy_delta`、`arch_delta` 分別相加；任一已合併 PR 的任一 Δ 為 `None` → 該票 `status: "partial"`、`code_quality: None`、`partial_sum` 列可算部分；沒有已合併 PR → `no_merged_pr`、`None`。未合併 PR 不計。
 - **C-6**：Before／After 的點取自 snapshot 的 `merge_commit_sha` 與其第一親；鏈式相同 commit 只取一次；取得順序 artifact → 補算 → `no_artifact`；每個 PR 的 `source` 逐點記錄。
 - **C-7**：`arch-delta.json`：頂層鍵集合固定（見 §5.3）；`formula` 區塊含全部常數（`weights`、`scales`、`scale_floors`、`k`、`cap`；`scales` 為套下限後的值）；無時間戳；鍵排序、縮排 2、結尾換行；同輸入位元組相同。
@@ -383,7 +383,7 @@ ratio_i = num_i / den_i
 |---|---|---|---|
 | compare 新指標會被下游固定指標清單拒絕 | 高 | v1 不動 compare：不加指標、不改 `schema_version`；compare 擴充列後續另案；新增 D-7、Q-9；補觀察事實 | §0-5、§1.1 末、§5.5、§6、§9.3、C-9、D-7、Q-9 |
 | §4.3 夾值示範與建議（cap＝K×5）不一致 | 中 | 示範改用 cap＝50；T3 不夾；新增 T6 示範 cap 觸發 | §4.2、§4.3 |
-| 正規化常數可為 0 | 中 | `s＝max(median_abs, floor)`；`floor` 常數與理由；`floor ≤ 0` 拒絕；寫入 `formula.scale_floors`；C-4 擴充 | §4.2、§4.4、§5.3、C-4、C-7 |
+| 正規化常數可為 0 | 中 | `s＝max(s_frozen, floor)`（常數，不由批次計算）；`floor` 常數與理由；`floor ≤ 0` 拒絕；寫入 `formula.scale_floors`；C-4 擴充 | §4.2、§4.4、§5.3、C-4、C-7 |
 | 頂層鍵固定與條件式 `formula` 矛盾 | 中 | 採條件式（保位元組），明寫兩種固定形；§6 列入 `docs/weekly-table.md` 修訂 | §5.4、§6、C-8 |
 | 「讀取端只取子集」列表不完整 | 中 | 改為對目前已知讀取端的觀察、非契約；補列設計中文件讀的欄位 | §1.1 末 |
 | PR-3 跨 repo 順序 | 中 | PR-3 不涉及 compare 與讀取端，無跨 repo 順序；改決策時才需要 | §5.5、§10.1 |
