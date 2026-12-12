@@ -78,7 +78,7 @@ def _tracked_paths(root=ROOT):
 
 
 def _tracked_entries(root=ROOT):
-    """(mode, name) for each index entry, in the same order as _tracked_paths."""
+    """(mode, sha, name) for each index entry, in the same order as _tracked_paths."""
     out = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-s", "-z"],
         capture_output=True,
@@ -88,24 +88,40 @@ def _tracked_entries(root=ROOT):
     for record in out.split("\0"):
         if record:
             meta, name = record.split("\t", 1)
-            entries.append((meta.split()[0], name))
+            mode, sha, _stage = meta.split()
+            entries.append((mode, sha, name))
     return entries
+
+
+def _blob(root, sha):
+    return subprocess.run(
+        ["git", "-C", str(root), "cat-file", "blob", sha],
+        capture_output=True,
+        check=True,
+    ).stdout
 
 
 def _tracked_text_files(root=ROOT):
     """(path number, name, text) for each text file; the number is the path's place in ls-files.
 
-    Symlinks (mode 120000) and gitlinks (160000, submodules) are not read: a link's target is not
-    the file's own text and may dangle, and a gitlink is not a text file. Their paths still go
-    through _path_hits. An unreadable regular file fails with its number, never its path.
+    A symlink (mode 120000) is scanned by its target string, the blob its index entry names. The
+    link is never followed, so a dangling link is read the same way. A gitlink (160000, submodule)
+    is not read: its commit is not in this repo, and it is not a text file. Every path still goes
+    through _path_hits. An unreadable file fails with its number, never its path.
     """
-    for number, (mode, name) in enumerate(_tracked_entries(root), 1):
-        if name == "uv.lock" or mode in ("120000", "160000"):
+    for number, (mode, sha, name) in enumerate(_tracked_entries(root), 1):
+        if name == "uv.lock" or mode == "160000":
             continue
-        try:
-            data = (root / name).read_bytes()
-        except OSError:
-            raise AssertionError(f"tracked file path#{number} cannot be read") from None
+        if mode == "120000":
+            try:
+                data = _blob(root, sha)
+            except subprocess.CalledProcessError:
+                raise AssertionError(f"tracked symlink path#{number} cannot be read") from None
+        else:
+            try:
+                data = (root / name).read_bytes()
+            except OSError:
+                raise AssertionError(f"tracked file path#{number} cannot be read") from None
         if b"\0" in data:
             continue
         try:
@@ -793,11 +809,11 @@ def _dangling_link(repo, name):
     _git(repo, "add", "-A")
 
 
-def test_C_P15_dangling_symlink_is_not_read(tmp_path):
+def test_C_P15_clean_dangling_symlink_target_is_scanned_not_flagged(tmp_path):
     repo = _repo(tmp_path)
     _commit(repo, {"a.txt": "clean\n"}, "base")
     _dangling_link(repo, "dangle.md")
-    assert [name for _, name, _ in _tracked_text_files(repo)] == ["a.txt"]
+    assert [name for _, name, _ in _tracked_text_files(repo)] == ["a.txt", "dangle.md"]
     _check_tree(repo, SYNTHETIC_HASHES)
 
 
@@ -805,11 +821,47 @@ def test_C_P15_dangling_symlink_with_listed_name_does_not_echo_path(tmp_path):
     repo = _repo(tmp_path)
     _commit(repo, {"a.txt": "clean\n"}, "base")
     _dangling_link(repo, "AcmePrivate.md")
-    assert [name for _, name, _ in _tracked_text_files(repo)] == ["a.txt"]
+    assert [name for _, name, _ in _tracked_text_files(repo)] == ["AcmePrivate.md", "a.txt"]
     with pytest.raises(AssertionError) as exc:
         _check_tree(repo, SYNTHETIC_HASHES)
     assert "path#" in str(exc.value)
     _assert_no_name_echoed(exc)
+
+
+def _link_to(repo, name, target):
+    os.symlink(target, repo / name)
+    _git(repo, "add", "-A")
+
+
+def test_C_P15_symlink_target_string_with_listed_name_is_caught(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(repo, {"a.txt": "clean\n"}, "base")
+    _link_to(repo, "link.md", "docs/AcmePrivate.md")
+    assert _scan(_tracked_text_files(repo), SYNTHETIC_HASHES) == [("link.md", 1)]
+    with pytest.raises(AssertionError) as exc:
+        _check_tree(repo, SYNTHETIC_HASHES)
+    assert "link.md" in str(exc.value)
+    _assert_no_name_echoed(exc)
+
+
+def test_C_P15_symlink_target_hit_with_listed_path_reports_number_only(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(repo, {"a.txt": "clean\n"}, "base")
+    _link_to(repo, "AcmePrivate.md", "docs/AcmePrivate.md")
+    with pytest.raises(AssertionError) as exc:
+        _check_tree(repo, SYNTHETIC_HASHES)
+    assert "path#1" in str(exc.value)
+    assert "AcmePrivate" not in str(exc.value)
+    _assert_no_name_echoed(exc)
+
+
+def test_C_P15_clean_symlink_targets_are_not_flagged(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(repo, {"a.txt": "clean\n"}, "base")
+    _link_to(repo, "ok.md", "docs/clean-target.md")
+    _link_to(repo, "dangle.md", "no-such-target")
+    assert _scan(_tracked_text_files(repo), SYNTHETIC_HASHES) == []
+    _check_tree(repo, SYNTHETIC_HASHES)
 
 
 def test_C_P15_gitlink_is_not_read(tmp_path):
