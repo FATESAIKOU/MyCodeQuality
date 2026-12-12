@@ -77,12 +77,35 @@ def _tracked_paths(root=ROOT):
     return [name for name in out.split("\0") if name]
 
 
+def _tracked_entries(root=ROOT):
+    """(mode, name) for each index entry, in the same order as _tracked_paths."""
+    out = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-s", "-z"],
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8")
+    entries = []
+    for record in out.split("\0"):
+        if record:
+            meta, name = record.split("\t", 1)
+            entries.append((meta.split()[0], name))
+    return entries
+
+
 def _tracked_text_files(root=ROOT):
-    """(path number, name, text) for each text file; the number is the path's place in ls-files."""
-    for number, name in enumerate(_tracked_paths(root), 1):
-        if name == "uv.lock":
+    """(path number, name, text) for each text file; the number is the path's place in ls-files.
+
+    Symlinks (mode 120000) and gitlinks (160000, submodules) are not read: a link's target is not
+    the file's own text and may dangle, and a gitlink is not a text file. Their paths still go
+    through _path_hits. An unreadable regular file fails with its number, never its path.
+    """
+    for number, (mode, name) in enumerate(_tracked_entries(root), 1):
+        if name == "uv.lock" or mode in ("120000", "160000"):
             continue
-        data = (root / name).read_bytes()
+        try:
+            data = (root / name).read_bytes()
+        except OSError:
+            raise AssertionError(f"tracked file path#{number} cannot be read") from None
         if b"\0" in data:
             continue
         try:
@@ -763,3 +786,35 @@ def test_C_P15_tree_reports_odd_path_names_by_number(tmp_path):
     )
     assert _path_hits(_tracked_paths(repo), SYNTHETIC_HASHES) == [("path#2", None), ("path#3", None)]
     assert _scan(_tracked_text_files(repo), SYNTHETIC_HASHES) == []
+
+
+def _dangling_link(repo, name):
+    os.symlink("no-such-target", repo / name)
+    _git(repo, "add", "-A")
+
+
+def test_C_P15_dangling_symlink_is_not_read(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(repo, {"a.txt": "clean\n"}, "base")
+    _dangling_link(repo, "dangle.md")
+    assert [name for _, name, _ in _tracked_text_files(repo)] == ["a.txt"]
+    _check_tree(repo, SYNTHETIC_HASHES)
+
+
+def test_C_P15_dangling_symlink_with_listed_name_does_not_echo_path(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(repo, {"a.txt": "clean\n"}, "base")
+    _dangling_link(repo, "AcmePrivate.md")
+    assert [name for _, name, _ in _tracked_text_files(repo)] == ["a.txt"]
+    with pytest.raises(AssertionError) as exc:
+        _check_tree(repo, SYNTHETIC_HASHES)
+    assert "path#" in str(exc.value)
+    _assert_no_name_echoed(exc)
+
+
+def test_C_P15_gitlink_is_not_read(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(repo, {"a.txt": "clean\n"}, "base")
+    _git(repo, "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sub")
+    assert [name for _, name, _ in _tracked_text_files(repo)] == ["a.txt"]
+    _check_tree(repo, SYNTHETIC_HASHES)
