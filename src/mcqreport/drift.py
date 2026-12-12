@@ -19,15 +19,16 @@ from mcqreport.common import ToolError
 from mcqreport.drift_policy import read_policy, repo_names, resolve
 from mcqreport.drift_gate import ROLES, analyze_gate, normalize_if
 from mcqreport.drift_rules import (
-    DEFAULT_RULES, ENTRY_KIND, ERROR, FULL_SHA_RE, INFO, INVALID, KNOWN_CODES, MAX_INT, MAX_LIST, READ_REASONS,
-    SEVERITY_RANK, WARN, RepoCtx, check_cron, check_detail, check_file, check_job, check_permissions, check_ref,
-    check_repo as check_repo_name, check_runner, gate_output, make_finding,
+    DEFAULT_RULES, ENTRY_KIND, ERROR, FULL_SHA_RE, INFO, INVALID, KNOWN_CODES, MAX_INT, MAX_LIST, QUALITY_TEMPLATE,
+    READ_REASONS, SEVERITY_RANK, WARN, RepoCtx, check_cron, check_detail, check_file, check_job, check_permissions,
+    check_ref, check_repo as check_repo_name, check_runner, gate_output, make_finding,
 )
 from mcqreport.wfparse import MAX_BYTES, ParseError, parse_workflow
 
 KIND = "mcq-caller-drift"
 SNAPSHOT_KIND = "mcq-caller-snapshot"
-SCHEMA_VERSION = 1
+SNAPSHOT_SCHEMA_VERSION = 1  # snapshots and collect_callers run records (#165 D-3)
+OUTPUT_SCHEMA_VERSION = 2  # build_drift output; bumped for the quality kind and legacy meaning change (#165 D-3)
 MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 MAX_REPO_FILES = 50
 ENTRY_RE = re.compile(r"(code-quality-report|task-quality-report|quality)\.ya?ml")
@@ -245,8 +246,9 @@ def load_snapshot(snap_dir: str, mcq_repo: str) -> dict:
     obj = _load_snapshot_json(os.path.join(snap_dir, "snapshot.json"))
     if not isinstance(obj, dict) or set(obj) != SNAPSHOT_KEYS:
         raise _snap("snapshot has missing or unknown top-level keys")
-    if obj["kind"] != SNAPSHOT_KIND or not _is_int(obj["schema_version"]) or obj["schema_version"] != SCHEMA_VERSION:
-        raise _snap(f"snapshot must have kind {SNAPSHOT_KIND} and schema_version {SCHEMA_VERSION}")
+    version = obj["schema_version"]
+    if obj["kind"] != SNAPSHOT_KIND or not _is_int(version) or version != SNAPSHOT_SCHEMA_VERSION:
+        raise _snap(f"snapshot must have kind {SNAPSHOT_KIND} and schema_version {SNAPSHOT_SCHEMA_VERSION}")
     if obj["mcq_repo"] != mcq_repo:
         raise _snap("snapshot mcq_repo differs from the policy")
     return {
@@ -288,7 +290,7 @@ def build_template(caller: bytes, template: dict, mcq_repo: str) -> dict:
                 "task": parse_workflow(template["task"])}
     except ParseError:
         raise ToolError("bad_template", "template workflow does not parse") from None
-    jobs = {}
+    jobs = {"quality": {"runs_on": QUALITY_TEMPLATE["runs_on"], "permissions": dict(QUALITY_TEMPLATE["permissions"])}}
     for job in extract_jobs(docs["caller"], mcq_repo)[0]:
         if job["kind"] in ("code", "task"):
             jobs.setdefault(job["kind"], job)
@@ -300,7 +302,10 @@ def build_template(caller: bytes, template: dict, mcq_repo: str) -> dict:
         raise ToolError("bad_template", "template task gate is not in the standard form")
     return {
         "jobs": jobs, "crons": _schedule_of(docs["caller"]), "has_issues": has_issues,
-        "reusable_inputs": {"code": _input_names(docs["code"]), "task": _input_names(docs["task"])},
+        "reusable_inputs": {
+            "code": _input_names(docs["code"]), "task": _input_names(docs["task"]),
+            "quality": QUALITY_TEMPLATE["inputs"],
+        },
         "task_gate": task_gate, "task_n1": normalize_if(task_if).n1,
     }
 
@@ -369,24 +374,32 @@ def _with_fields(body: dict, job: dict) -> None:
         job["runs_on"] = runs_on
 
 
-def _permissions_of(body: dict, job: dict) -> None:
+def _permissions_of(body: dict, job: dict, top) -> None:
+    """The job's permissions, and the effective ones: the job level when written, else the file top level (D-6)."""
     perms = body.get("permissions")
     if perms is None:
+        job["effective_permissions"] = top
         return
     if not isinstance(perms, dict) or any(not isinstance(v, str) for v in perms.values()):
         job["malformed"].add("permissions")
         return
     job["permissions"] = dict(perms)
+    job["effective_permissions"] = job["permissions"]
 
 
-def _job_of(job_id: str, body: dict, found, mcq_repo: str) -> dict:
-    """One MCQ job. kind is None when the entry file name is not a known one (unknown_entry)."""
+def _job_of(job_id: str, body: dict, found, mcq_repo: str, top) -> dict:
+    """One MCQ job. kind is None when the entry file name is not a known one (unknown_entry).
+
+    A quality.yml job is quality when with.qmetrics-ref is present (a malformed with stays quality, D-1 / C-1);
+    otherwise it is the legacy shape the drift reports as legacy_entry.
+    """
     name, ref = found
     matched = ENTRY_RE.fullmatch(name)
     kind = ENTRY_KIND[matched.group(1)] if matched else None
     job = {
         "job": job_id, "kind": kind, "entry": name, "uses_ref": ref, "qmetrics_ref": None,
-        "runs_on": None, "permissions": {}, "with_keys": [], "malformed": set(), "if": None, "has_issues": False,
+        "runs_on": None, "permissions": {}, "effective_permissions": None,
+        "with_keys": [], "malformed": set(), "if": None, "has_issues": False,
     }
     if kind is None:
         return job
@@ -395,7 +408,11 @@ def _job_of(job_id: str, body: dict, found, mcq_repo: str) -> dict:
     elif "if" in body:
         job["malformed"].add("if")
     _with_fields(body, job)
-    _permissions_of(body, job)
+    if kind == "quality" and job["qmetrics_ref"] is None and "with" not in job["malformed"]:
+        job["kind"] = "legacy"
+    _permissions_of(body, job, top)
+    if job["kind"] == "quality" and not isinstance(job["effective_permissions"], (dict, str, type(None))):
+        job["malformed"].add("permissions")
     return job
 
 
@@ -418,7 +435,7 @@ def extract_jobs(doc: dict, mcq_repo: str):
             continue
         found = _entry_of(body["uses"], prefix)
         if found is not None:
-            jobs.append(_job_of(job_id, body, found, mcq_repo))
+            jobs.append(_job_of(job_id, body, found, mcq_repo, doc.get("permissions")))
     errors = [
         {"job": job["job"], "field": field}
         for job in jobs if job["kind"] is not None
@@ -728,7 +745,7 @@ def build_drift(snapshot_dir: str, policy: dict, *, policy_sha256: str, template
     summary = _summary(repos_out, findings_all, pins, digest_hits)
     summary["with_drift"] = sum(1 for repo in repos_out if any(_counts_as_drift(f, fail_on) for f in repo["findings"]))
     return {
-        "kind": KIND, "schema_version": SCHEMA_VERSION, "mcq_repo": policy["mcq_repo"],
+        "kind": KIND, "schema_version": OUTPUT_SCHEMA_VERSION, "mcq_repo": policy["mcq_repo"],
         "latest": snap["latest"], "template_sha256": _sha(caller), "policy_sha256": policy_sha256,
         "fail_on": fail_on, "repos": repos_out, "summary": summary,
     }

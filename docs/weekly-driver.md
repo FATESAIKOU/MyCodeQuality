@@ -221,6 +221,7 @@ mcq-weekly collect-callers \
 
 - `--latest-ref` 必填：由呼叫端傳入（例如發佈流程的 tag）；讀取層不猜「最新」。非 40 碼 SHA 時先解析成 commit。
 - `--policy` 的 `mcq_repo` 必填；政策的 `repos` 鍵必須都在 `--repos` 清單內，否則 exit 2 `bad_policy`。政策內容見 `docs/design-notes/139-caller-drift.md` §4.2。
+- **版號與 kind（#165）**：`mcq-caller-drift` 輸出的 `schema_version` 為 1 或 2（2 起）；快照與 `mcq-caller-run` 記錄仍為 1。下游讀取輸出時須接受 {1, 2}，`jobs[].kind` 值域為 {`code`,`task`,`legacy`,`quality`}；`legacy` 指缺 `with.qmetrics-ref` 的舊形狀，`quality` 為已遷移的形狀。
 - `--max-files-per-repo`（1–50）：一個 repo 的 `.yml`／`.yaml` 檔超過時該 repo 記 `read_failed`（`too_many_files`），不截斷。
 - `--max-bytes`（1024–262144）：實際讀到的位元組超過者標 `too_large`，不納入判讀。
 - `--collect-only`：只發佈 `runs/<NNN>/snapshot/` 與 `run.json`，不比對、不切換 `out.json`；可把快照交給 `mcq-report drift --snapshot`。

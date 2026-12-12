@@ -17,8 +17,8 @@ from pathlib import Path
 
 from mcqreport.common import ToolError, render_json
 from mcqreport.drift import (
-    FULL_SHA_RE, INVALID, MAX_INT, MAX_REPO_FILES, SCHEMA_VERSION, SNAPSHOT_KIND, build_drift, build_template, check_file,
-    check_ref, exit_code, extract_jobs, read_policy, render_md, repo_names,
+    FULL_SHA_RE, INVALID, MAX_INT, MAX_REPO_FILES, SNAPSHOT_KIND, SNAPSHOT_SCHEMA_VERSION, build_drift, build_template,
+    check_file, check_ref, exit_code, extract_jobs, read_policy, render_md, repo_names,
 )
 from mcqreport.wfparse import MAX_BYTES, ParseError, parse_workflow
 from mcqweekly.fsio import ensure_private_dir, fsync_dir, render, replace_atomically, write_new_bytes
@@ -341,7 +341,7 @@ def _write_snapshot(snap: Path, mcq_repo: str, latest: tuple, behind: dict, temp
         write_new_bytes(snap / rel, template[key])
         entries[key] = {"path": rel, "sha256": _sha256(template[key])}
     obj = {
-        "kind": SNAPSHOT_KIND, "schema_version": SCHEMA_VERSION, "mcq_repo": mcq_repo,
+        "kind": SNAPSHOT_KIND, "schema_version": SNAPSHOT_SCHEMA_VERSION, "mcq_repo": mcq_repo,
         "latest": {"ref": latest[0], "name": latest[1]}, "behind": behind,
         "template": {"caller": entries["caller"], "reusables": {"code": entries["code"], "task": entries["task"]}},
         "repos": rows,
@@ -417,7 +417,7 @@ class _Plan:
 def _run_meta(plan: _Plan, reader: _Reader, rows: list[dict], pins: set[str], unavailable: int, abort, code: int) -> dict:
     counting = plan.counting
     return {
-        "kind": "mcq-caller-run", "schema_version": SCHEMA_VERSION,
+        "kind": "mcq-caller-run", "schema_version": SNAPSHOT_SCHEMA_VERSION,
         "mcq_repo": plan.mcq_repo, "latest": {"ref": plan.latest[0], "name": plan.latest[1]},
         "collect_only": plan.collect_only, "fail_on": plan.fail_on,
         "gh_calls": counting.gh_calls, "gh_api_calls": counting.gh_api_calls,

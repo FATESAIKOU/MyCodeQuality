@@ -22,8 +22,9 @@ WARN = "warn"
 INFO = "info"
 SEVERITY_RANK = {ERROR: 0, WARN: 1, INFO: 2}
 
-KINDS = ("code", "task", "legacy")
-ENTRY_KIND = {"code-quality-report": "code", "task-quality-report": "task", "quality": "legacy"}
+KINDS = ("code", "task", "legacy", "quality")
+# "quality" is provisional: drift.py's _job_of demotes it to "legacy" when the job has no with.qmetrics-ref (#165 D-1).
+ENTRY_KIND = {"code-quality-report": "code", "task-quality-report": "task", "quality": "quality"}
 FIELDS = ("on", "schedule", "permissions", "runs_on", "with", "if", "uses", "jobs")
 PARSE_CODES = (
     "empty_file", "too_large", "too_many_lines", "bad_utf8", "tab_indent", "bad_indent", "duplicate_key",
@@ -47,6 +48,12 @@ GATE_REASONS = (
 )
 BROAD_PERMISSIONS = ("write", "read-all", "write-all")
 DEFAULT_RUNNER = "ubuntu-latest"
+# #165 D-4: the facts of the quality reusable (.github/workflows/quality.yml), kept in step with that file by a test.
+QUALITY_TEMPLATE = {
+    "inputs": frozenset({"python-version", "src", "tests", "qmetrics-ref", "fail-on", "allow-label", "runs-on"}),
+    "permissions": {"contents": "read"},
+    "runs_on": None,
+}
 
 # §3.2: the reasons each code may carry in detail.reason. A reason from another code is INVALID (L6).
 REASONS_BY_CODE = {
@@ -623,9 +630,9 @@ def rule_runs_on_differs(ctx):
 def rule_unknown_with_key(ctx):
     out = []
     for job in ctx.jobs:
-        if job["kind"] not in ("code", "task"):
+        allowed = ctx.template["reusable_inputs"].get(job["kind"])
+        if allowed is None:  # legacy has no template; the key check is not run for it (C-27)
             continue
-        allowed = ctx.template["reusable_inputs"][job["kind"]]
         out.extend(
             make_finding("unknown_with_key", ERROR, file=job["file"], job=job["job"], key=key)
             for key in job["with_keys"] if key not in allowed
@@ -658,13 +665,46 @@ def _toplevel_finding(item):
     return make_finding("permissions_drift", WARN, file=item["name"], reason="toplevel", keys=keys, values=values)
 
 
+def _quality_permission_findings(job) -> list:
+    """#165 D-6: judge the effective permissions by value. excess: a key other than contents, or a broad value;
+    missing: contents is neither read nor a broad value (write is already excess; none, absent, {} are missing)."""
+    granted = job["effective_permissions"]
+    if granted is None:
+        return []
+    if isinstance(granted, str):
+        if granted in BROAD_PERMISSIONS:
+            return [_perm_finding(job, ERROR, "excess", [], [granted])]
+        return [_perm_finding(job, ERROR, "missing", ["contents"], ["read"])]
+    excess = sorted(key for key in granted if key != "contents" or granted[key] in BROAD_PERMISSIONS)
+    out = []
+    if excess:
+        out.append(_perm_finding(job, ERROR, "excess", excess, [granted[key] for key in excess]))
+    if granted.get("contents") != "read" and granted.get("contents") not in BROAD_PERMISSIONS:
+        out.append(_perm_finding(job, ERROR, "missing", ["contents"], ["read"]))
+    return out
+
+
+def _quality_only_toplevel_ok(item, ctx) -> bool:
+    """#165 D-6: a top-level exactly {contents: read} is the right grant when every MCQ job of the file is quality."""
+    jobs = [job for job in ctx.jobs if job["file"] == item["name"]]
+    return (
+        item["permissions_top"] == {"contents": "read"} and bool(jobs)
+        and all(job["kind"] == "quality" for job in jobs)
+    )
+
+
 def rule_permissions_drift(ctx):
     out = [
         _toplevel_finding(item)
         for item in ctx.files
         if item["role"] in ("caller", "legacy") and item["permissions_top"] not in (None, {})
+        and not _quality_only_toplevel_ok(item, ctx)
     ]
     for job in ctx.jobs:
+        if job["kind"] == "quality":
+            if "permissions" not in job["malformed"]:
+                out.extend(_quality_permission_findings(job))
+            continue
         template_job = ctx.template["jobs"].get(job["kind"])
         if template_job is not None and "permissions" not in job["malformed"]:
             out.extend(_job_permission_findings(job, template_job["permissions"]))
