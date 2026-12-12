@@ -474,8 +474,8 @@ def test_c11_waived_digests_sort_on_the_cleaned_job_id_not_the_raw_one(tmp_path)
     """#154 ④: hits are produced in raw (file, job) order but the sort key is the cleaned job. `0 bad` is not a
     valid job id (cleaned to <invalid>), so the raw order ['0 bad', '1abc'] must still come out as ['1abc', <invalid>].
     Without the sort the report would list [<invalid>, 1abc].
-    The file key has no such counterexample: the snapshot rejects an invalid file name outright (ToolError
-    "file name is not allowed", drift.py _check_file_entry), so a waived file always cleans to its own name.
+    The file key has no counterexample from an invalid name (the snapshot rejects one outright, ToolError
+    "file name is not allowed", drift.py _check_file_entry); it is pinned by the two-file test below instead.
     """
     from hashlib import sha256 as digest
     odd = TASK_IF + " || github.event_name == 'push'"
@@ -485,3 +485,20 @@ def test_c11_waived_digests_sort_on_the_cleaned_job_id_not_the_raw_one(tmp_path)
                  repo_overrides=_digest_policy(hexsha))
     hits = [(h["file"], h["job"]) for h in report["summary"]["waived_digests"]]
     assert hits == [("quality-report.yml", "1abc"), ("quality-report.yml", "<invalid>")]
+
+
+def test_c11_waived_digests_sort_by_file_before_job_across_two_legal_files(tmp_path):
+    """#154 ④ (second pass): the file key is pinned by two legal file names in one repo. a-report.yml holds job `zed`,
+    b-report.yml holds job `abe`; both if clauses match the digest. Hits are produced in (file, job) order, so the
+    expected order is [a-report/zed, b-report/abe]. A sort on the job alone (or without the file key) would put abe first.
+    """
+    from hashlib import sha256 as digest
+    odd = TASK_IF + " || github.event_name == 'push'"
+    hexsha = digest(normalize_if(odd).n1.encode("utf-8")).hexdigest()
+    repos = {REPO: {
+        "a-report.yml": caller(task=task_job(if_text=odd, name="zed")),
+        "b-report.yml": caller(task=task_job(if_text=odd, name="abe")),
+    }}
+    report = run(tmp_path, repos, repo_overrides=_digest_policy(hexsha))
+    hits = [(h["file"], h["job"]) for h in report["summary"]["waived_digests"]]
+    assert hits == [("a-report.yml", "zed"), ("b-report.yml", "abe")]
