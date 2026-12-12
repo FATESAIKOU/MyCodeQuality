@@ -160,7 +160,7 @@
 - `started_label`（字串，非空）: 開工標籤。沒有 `input.started_at` 時，取快照中該標籤**最早一次** `labeled` 的時刻，報告的 `cycle_basis` 為 `"ticket_label"`。快照沒有 `ticket_labels`，或找不到該標籤，就往下採 PR `created_at`（`"first_pr_created"`）。標籤常在開單後幾秒內加上，所以它是近似的開工時刻。
 - `ci_required`（布林，預設 `true`）: `false` 時 `clean` 不看「每個合併的 PR 都要有 CI run」這一條。沒有 CI run 的合併 PR 仍計入 `prs_without_ci`，`ci_first_green` 仍為 `null`（`no_ci_runs`）；CI 失敗仍使 `clean` 為 `false`；CI 還沒跑完（`ci_incomplete`）仍使 `clean` 為 `null`。
 - 版本規則（v3 起有修訂，見下節）：
-  - `schema_version` 接受 `1` 與 `2`。
+  - v2 起 `schema_version` 接受 `1` 與 `2`；v3 起接受 `3`，見下節。
   - v2 必須有 v1 的所有必填鍵。
   - **v1 config 出現 `ci_required` 或 `started_label` 是 `config_bad_shape`（exit 2）。** 這是刻意收緊：v1 過去會靜靜忽略未知鍵，現在帶新鍵的 v1 檔直接報錯，避免版本不一致時算出不同的 `clean`。其他未知鍵仍被忽略。
   - 錯誤訊息的版本文字在 v3 起改為 `schema_version=1, 2 or 3`（見 config v3 小節）。

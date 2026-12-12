@@ -109,6 +109,9 @@ def test_c8_schema_version_4_is_bad_shape():
 
 # ---- C-9: type and size validation ------------------------------------------------------------
 
+# Compilable and carries role/verdict/head, so only the length check can reject a padded copy of it.
+GROUPS_PAT = "(?P<role>x)(?P<verdict>y)(?P<head>z)"
+
 BAD_SHAPES = [
     ("structure_note_markers", "架構"),
     ("structure_note_markers", [1]),
@@ -131,7 +134,7 @@ BAD_SHAPES = [
     ("arch_role_suffix", "審查\t"),
     ("arch_role_suffix", "a" * 65),
     ("arch_verdict_pattern", 5),
-    ("arch_verdict_pattern", "x" * 513),
+    ("arch_verdict_pattern", GROUPS_PAT + "a" * (513 - len(GROUPS_PAT))),  # 513: only the length check fails
     ("arch_verdict_pattern", "(?P<role>x)(?P<verdict>y)"),  # no head group
 ]
 
@@ -149,9 +152,15 @@ def test_c9_uncompilable_arch_pattern_is_bad_pattern():
     assert e.value.code == "bad_pattern"
 
 
+def test_c9_uncompilable_arch_pattern_reaches_arch_settings_as_bad_pattern():
+    # validate_config is bypassed on purpose: arch_settings must still refuse it with the same code
+    with pytest.raises(ToolError) as e:
+        arch_settings(v3(arch_verdict_pattern="(?P<role>x"))
+    assert e.value.code == "bad_pattern"
+
+
 def test_c9_boundaries_are_accepted():
-    pat = "(?P<role>x)(?P<verdict>y)(?P<head>z)"
-    pat = pat + "a" * (512 - len(pat))
+    pat = GROUPS_PAT + "a" * (512 - len(GROUPS_PAT))
     assert len(pat) == 512
     validate_config(v3(
         structure_note_markers=["a" * 64] * 16,
@@ -327,6 +336,23 @@ def test_c14_score_side_counts_for_both_branches():
     assert [v["verdict"] for v in custom["verdicts"]] == ["other"]
     assert custom["unparsed_verdict_lines"] == 0
     assert custom["unrecognized_verdict_lines"] == 0
+
+
+def test_c14_extract_resolves_arch_settings_once_per_call(monkeypatch):
+    # §4: the loop over comment lines reuses one settings object; per-line resolution would call this per line
+    import taskquality.conventions as conventions
+    real = conventions.arch_settings
+    calls = []
+
+    def counting(config):
+        calls.append(1)
+        return real(config)
+
+    monkeypatch.setattr(conventions, "arch_settings", counting)
+    pr = pr_with(*["審查：vendor/m 結論：通過（head 1234567）"] * 3, merged_at="2030-01-02T05:00:00Z")
+    out = extract_verdicts_detailed(pr, None, custom_v3())
+    assert len(out["verdicts"]) == 3
+    assert len(calls) == 1
 
 
 # ---- C-15: structure note markers -------------------------------------------------------------
