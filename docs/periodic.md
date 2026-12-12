@@ -381,7 +381,7 @@ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"])' out/i
 
 ### 10.1 週報彙總（`mcq-report arch-weekly`）
 
-`mcq-report arch-weekly` 為純離線彙總指令，從本地已解壓的 code artifact 目錄（含 `artifacts.json` 清單與各子目錄內的 `index.json`、`qmetrics-repo.json`）產出 `mcq-arch-weekly`（`schema_version: 1`）JSON 與可選的 Markdown 週報：
+`mcq-report arch-weekly` 為純離線彙總指令，從本地已解壓的 code artifact 目錄（含 `artifacts.json` 清單與各子目錄內的 `index.json`、`qmetrics-repo.json`）產出 `mcq-arch-weekly`（`schema_version: 2`）JSON 與可選的 Markdown 週報。每列是一個 `(repo, target)`（見下方「多 target」）：
 
 ```bash
 mcq-report arch-weekly \
@@ -395,11 +395,24 @@ mcq-report arch-weekly \
 ```
 
 - `--repos`：採用 `mcq-weekly-repos`（`schema_version: 1`）格式，列出週報涵蓋的所有 repo（例如 `FATESAIKOU/MyCodeQuality` 與第二個團隊內 Python repo）。
-- `--week`：指定目標 ISO 週（`YYYY-Www`），不讀取系統時鐘；同 repo 同週多筆時依 `(committed_at DESC, artifact_created_at DESC, artifact_name ASC)` 取代表。
+- `--week`：指定目標 ISO 週（`YYYY-Www`），不讀取系統時鐘；同 `(repo, target)` 同週多筆時依 `(committed_at DESC, artifact_created_at DESC, artifact_name ASC)` 取代表。
 - `--task-table`：可選傳入同週 `mcq-weekly-table` JSON（`schema_version` 1 或 2），於 `--md` 輸出時與架構分數週報並列呈現（唯讀不寫回）。
-- `--prev`：可選傳入緊鄰前一 ISO 週的 `mcq-arch-weekly` JSON（`schema_version: 1`），用於計算 `delta_vs_prev_week`；週次不符或格式錯即 exit 2 `bad_prev_report`。未提供時自動從 `--artifacts` 目錄解析前一週代表 artifact。
+- `--prev`：可選傳入緊鄰前一 ISO 週的 `mcq-arch-weekly` JSON（`schema_version: 1` 或 `2`），用於計算 `delta_vs_prev_week`；週次不符或格式錯即 exit 2 `bad_prev_report`。未提供時自動從 `--artifacts` 目錄解析前一週各 `(repo, target)` 的代表 artifact。
 - `--out`：必填，`mcq-arch-weekly` JSON 的輸出路徑。
 - `--md`：可選，額外輸出人類可讀的 Markdown 週報；未提供時只寫 JSON。
+
+#### 多 target（`schema_version: 2`，#174）
+
+同一 repo 可能有多個 target（例如 `core`、`plugins`），每個 target 各自產 artifact。v2 的規則：
+
+- **每個 `(repo, target)` 一列**：`repos[]` 每列在 `repo` 之後有 `target`（字串，或 `null`：該 repo 本週無任何候選，或 artifact 名稱無法解析出 target）。排序為 `(repo 小寫, target 非 null, target)`，`null` 列排在同 repo 其他列之前。target 由 artifact 名稱 `mcq-code--<slug>--<target>--<YYYYMMDD>--<rev7>` 解出；若 `index.json` 有非 null 的 `target` 且與名稱不同，該列為 `invalid_artifact`。
+- **summary 改名**（以列計，除 `total_repos` 外）：`scored_repos`→`scored_rows`、`null_repos`→`null_rows`，新增 `total_rows`；`total_repos` 是 distinct repo 數。`mean_score`、`min_score`、`max_score` 以列為單位，target 多的 repo 權重較大。
+- **`dropped_targets`**：前一週有非缺席列、本週該 repo 無此 target 的候選時，列入 `summary.dropped_targets`（`[{"repo", "target"}]`）。這是資訊性的，不影響 exit。**只在 JSON 出現，Markdown 不列。** 整個 repo 本週零候選仍是 `missing_artifact` 列（exit 3），不列入 `dropped_targets`。
+- **`delta` 只比同一 `(repo, target)`**：不同 target 之間不比較；`delta_reason` 的 `target_differs` 是保留值（防禦碼），現行資料流不會出現。repo 層缺席（整週無候選）時取前一週唯一的一列作為 `prev_week_score` 來源，與 v1 相同（設計 174 D-6）。
+- **index.json 的 target**：非 null 且與名稱解析值不同 → `invalid_artifact`；為 null 或缺鍵視為不存在，不比對。
+- **遷移週**：`--prev` 為 v1 時，輸出多一個頂層鍵 `migration`（`{"from_schema_version": 1, "to_schema_version": 2, "note": …}`），Markdown 加一行「遷移週」。**遷移標示只在 `arch-weekly.json` 頂層 `migration` 與 Markdown；`run.json` 不含此欄**（collect-code 不動）。v1 列沒有 `target`，只能由 `provenance.artifact_name` 解出，所以遷移週只有原本就是 `target` 相同的列可以比較；其餘有 target 的列為 `missing_prev_week`。`provenance` 為 `null` 的 v1 列只能與 `target: null` 的列對上。遷移週中，本週 provenance 為 `null` 的列（`invalid_artifact`／`no_modules`）其 `delta_reason` 可能少 `prev_score_null`（資訊性，不影響 `status`）。機器判斷遷移週只看 `migration.from_schema_version`；`note` 僅供人讀，下游不應解析。repo 層缺席（本週整個 repo 無候選）仍取前一週唯一的一列，與 v1 相同。
+- **Markdown**：表頭多 `Target` 欄（放在最後，既有 `| owner/ok | 100.00 |` 版面不變），Worst Modules 標題為 `### {repo} / {target}`（target 為 null 時只寫 repo），summary 行為 `Rows: 列數/總列數 scored (repos: repo 數)`。
+- **下游讀取端**：必須接受 `schema_version` 為 `{1, 2}`，並以 `(repo, target)` 為鍵，不可再以 `repo` 為唯一鍵；v2 讀 `dropped_targets` 與 `migration` 時，缺鍵視為沒有。
 
 ## 11. 公開檔的私有名稱守門（`tests/test_public_names.py`）
 

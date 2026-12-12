@@ -82,7 +82,7 @@
 
 ### D-4 版本策略：schema_version 2
 
-- 契約規則：`docs/weekly-compare.md:74` 「`metrics` 的清單（名稱與順序）是契約；任何增、刪、改序都必須升輸出 `schema_version`」；`:75` 「下游讀取端只接受已知版本…不做『≥2 自動放行』」。該規則寫在 compare 文件，但輸出契約的同一精神適用於 `mcq-arch-weekly`（推論；arch-weekly 自己的版本規則文件未找到，`docs/periodic.md:384` 只寫 `schema_version: 1`）。
+- 契約規則：`docs/weekly-compare.md:74` 「`metrics` 的清單（名稱與順序）是契約；任何增、刪、改序都必須升輸出 `schema_version`」；`:75` 「下游讀取端只接受已知版本…不做『≥2 自動放行』」。該規則寫在 compare 文件，但輸出契約的同一精神適用於 `mcq-arch-weekly`（推論；arch-weekly 自己的版本規則文件未找到，`docs/periodic.md:400` 只寫 `schema_version: 1`）。
 - D-1 對 repos[] 加 `target` 鍵、改變列數與 summary 語意 ⇒ 升 `SCHEMA_VERSION = 2`（`src/mcqreport/arch_weekly.py:19`）。`load_prev_report` 的版本檢查（`:615-616`）放寬為接受 1 與 2（見 D-6）。
 - 「單 target 行為與輸出不變」的精確定義：**單 target repo 的選取、分數、delta、delta_status 與 v1 完全相同**；位元組不可能逐位不變（多了 `target` 鍵、`schema_version` 為 2）。證明方式見 C-7（投影等價測試）。若 PM 要求單 target 位元組逐位不變，只有「`target` 鍵只在多 target repo 出現」一途，那會讓列形狀依資料而變，下游得處理兩種形狀，**不建議**，列為待決。
 
@@ -111,6 +111,8 @@ Markdown（`render_md`，`:788-805`）：表頭加「Target」欄；Worst Module
   - `missing_artifact` 的 v1 列：照 `_prev_row_is_absent` 不收進 prev 表，與現行相同。
   遷移週結果：v1 當時的「獲勝 target」與本週同名者可比，其餘 target 為 `missing_prev_week`；**不會**比錯 target。v1 與 v2 prev 同週內混合不會發生（單一檔案）。
 - `--artifacts` 自動算前一週（`:523-528`）：同樣按 `(repo, target)` 分組選 prev 視窗內各 target 的代表。
+- **repo 層缺席的前期回退（PM 裁定 3，實作與本段一致；對照 D-4「單 target 行為不變」）**：本週某 repo 視窗內零候選（`missing_artifact`、`target: null`）時，若前一週該 repo 的非缺席列「恰有一列」，就取它作為 `prev_week_score` 來源（`compute_delta` 仍走 curr 為 null 的分支，`delta_status` 與 `delta_reason` 不變）；前一週有多列（多 target）則不取，`prev_week_score` 為 `null`。理由：v1 在這種情況必取前期分數（`test_curr_null_keeps_prev_week_score`，中-6e），單 target repo 整週缺席是 v1 的既有行為；若只靠 `(repo, None)` 的鍵，單 target repo 在缺席週會失去前期分數，與 D-4「單 target 的 delta 與 v1 相同」矛盾。此回退不會造成假 comparable（curr 分數為 null 時不比對），也不會把其他 target 的分數借給有候選的 target（那些列仍只走 `(repo, target)` 鍵，C-3）。轉紅測試：`test_c7_single_target_projection_equals_v1_golden`（拿掉回退 → golden 的 W49 `b` 列 `prev_week_score` 由 75.0 變 null，已實測轉紅）與 `test_c17_dropped_target_is_informational_and_repo_absence_is_exit_3`（斷言 `prev_week_score == 40.0`，已實測轉紅）。
+- **index.json target 為 null（PM 裁定 5）**：視為不存在，不做比對（`test_c6_…` 的 `acme/third` 列）；只有非 null 且與名稱解析值不同者 → `invalid_artifact`。
 - **缺席規則（對稱化，F-4）**：
   - **repo 層缺席**（該 repo 本週視窗內零候選）：維持 v1，一列 `target: null`、`missing_artifact`；`src/mcqweekly/collect_code.py:512` 的 `bad_statuses` 含它，exit 3。
   - **target 層缺席**（該 repo 本週仍有其他 target 的候選，但某 target 前一週有「非缺席」的 prev 列、本週無候選）：**不產列**，而列入 `summary.dropped_targets`（資訊性，不影響 exit；否則 collect-code 因「某 target 停產」exit 3，是行為改變）。這與 repo 層的差別有意為之：整個 repo 消失是收集失敗；單一 target 停產是正常的演化。

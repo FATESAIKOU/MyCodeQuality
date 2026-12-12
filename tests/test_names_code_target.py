@@ -78,3 +78,16 @@ def test_C10_illegal_target_chars_return_none():
 def test_C10_bad_repo_raises_tool_error():
     with pytest.raises(ToolError):
         code_target("not-a-repo", "mcq-code--acme.widgets--core--20261201--abcdef0")
+
+
+# PR-2 review gap: fullmatch (not match) must reject trailing text after the 7-hex rev.
+def test_C10_trailing_text_after_rev_returns_none():
+    assert code_target("acme/widgets", "mcq-code--acme.widgets--core--20261201--abcdef0XYZ") is None
+    assert code_target("acme/widgets", "mcq-code--acme.widgets--core--20261201--abcdef0--extra") is None
+
+
+# PR-2 review gap: the separator between day and rev is exactly "--".
+@pytest.mark.parametrize("sep", ["-", "---", "+", "_", ".", "", "-+"])
+def test_C10_day_rev_separator_must_be_double_dash(sep):
+    name = f"mcq-code--acme.widgets--core--20261201{sep}abcdef0"
+    assert code_target("acme/widgets", name) is None

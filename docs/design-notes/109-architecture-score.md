@@ -588,6 +588,7 @@ mcq-report arch-weekly \
 - **`summary` 欄位定義**：
   - `total_repos`：`repos[]` 總筆數（等於 `--repos` 清單去重後數量）。
   - `scored_repos`：`repos[]` 中 `status == "ok"` 的筆數。
+    （v2 見 #174：`scored_repos` → `scored_rows`，`null_repos` → `null_rows`，以列計；`total_repos` 改為 distinct repo 數。）
   - `null_repos`：`repos[]` 中 `status != "ok"`（`score == null`）的筆數（滿足 `total_repos == scored_repos + null_repos`）。
   - `null_by_reason`：五種 `null_reason`（`invalid_artifact`、`missing_artifact`、`no_modules`、`not_applicable`、`src_failures`）各自對應的 `repos[]` 筆數統計，五鍵一律輸出（無該類原因時為 `0`）。
   - `comparable_deltas`：`repos[]` 中 `delta_status == "comparable"` 的筆數。

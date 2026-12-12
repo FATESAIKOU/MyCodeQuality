@@ -12,11 +12,18 @@ from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 from mcqreport import __version__
 from mcqreport.common import ToolError, parse_utc, read_json_bytes, read_json_file
-from mcqreport.names import split_repo
+from mcqreport.names import code_target, split_repo
 from mcqreport.table import DASH, render_md as render_task_table_md
 
 KIND = "mcq-arch-weekly"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+# --prev may be the previous week's v1 (no target key; target recovered from provenance) or v2 (D-6).
+SUPPORTED_PREV_SCHEMA_VERSIONS = (1, 2)
+# Written to report["migration"] when --prev is v1 (#174 D-6); also shown in the Markdown.
+MIGRATION_NOTE = (
+    "遷移週：--prev 為 mcq-arch-weekly schema_version 1（v1 列無 target）；"
+    "無法對上同一 (repo, target) 的 v1 前期列者為 missing_prev_week，不比對。"
+)
 
 ISO_WEEK_RE = re.compile(r"([0-9]{4})-W([0-9]{2})")
 SHA40_RE = re.compile(r"[0-9a-f]{40}")
@@ -270,6 +277,12 @@ def _read_and_check_index(entry: dict) -> tuple[dict | None, str | None]:
         return None, "index.json missing repo"
     if idx_repo.lower() != entry["repo"].lower():
         raise ToolError("bad_manifest", f"index.json repo {idx_repo!r} != manifest repo {entry['repo']!r}")
+    # D-6: a recorded index target must agree with the name. A null or missing index target, or a
+    # name that does not parse as a code artifact, has nothing to contradict, so it is not checked.
+    idx_target = index_data.get("target")
+    name_target = code_target(entry["repo"], entry["artifact_name"])
+    if idx_target is not None and name_target is not None and idx_target != name_target:
+        return None, "index.json target != artifact_name target"
     return index_data, None
 
 
@@ -381,8 +394,11 @@ def validate_code_artifact(entry: dict) -> tuple[str, dict | str]:
     return "ok", ok_fields
 
 
-def _check_prov_comparable(curr_prov: dict, prev_prov: dict) -> list[str]:
+def _check_prov_comparable(curr_prov: dict, prev_prov: dict, curr_target, prev_target) -> list[str]:
     reasons = []
+    # #174: a delta across different targets is a different module set, never comparable.
+    if curr_target != prev_target:
+        reasons.append("target_differs")
     if curr_prov.get("qmetrics_ref") != prev_prov.get("qmetrics_ref"):
         reasons.append("qmetrics_ref_differs")
     if curr_prov.get("python_version") != prev_prov.get("python_version"):
@@ -427,7 +443,7 @@ def compute_delta(curr_row: dict, prev_row: dict | None) -> tuple[float | None, 
     reasons = []
     if prev_score is None:
         reasons.append("prev_score_null")
-    reasons.extend(_check_prov_comparable(curr_row["provenance"], prev_row["provenance"]))
+    reasons.extend(_check_prov_comparable(curr_row["provenance"], prev_row["provenance"], curr_row.get("target"), prev_row.get("target")))
     if reasons:
         return prev_score, None, "not_comparable", reasons
 
@@ -435,7 +451,38 @@ def compute_delta(curr_row: dict, prev_row: dict | None) -> tuple[float | None, 
     return prev_score, _round2(diff), "comparable", []
 
 
-def _build_repo_row(repo: str, entry: dict | None) -> dict:
+def _entry_target(entry: dict) -> str | None:
+    return code_target(entry["repo"], entry["artifact_name"])
+
+
+def _group_by_target(entries: list[dict]) -> dict[str | None, list[dict]]:
+    groups: dict[str | None, list[dict]] = {}
+    for entry in entries:
+        groups.setdefault(_entry_target(entry), []).append(entry)
+    return groups
+
+
+def _select_per_target(entries: list[dict], window: dict) -> list[tuple[str | None, dict]]:
+    """One representative per target that has a candidate in the window (D-1)."""
+    picked = []
+    for target, group in _group_by_target(entries).items():
+        entry = select_repo_artifact(group, window)
+        if entry is not None:
+            picked.append((target, entry))
+    return picked
+
+
+def _target_key(target: str | None) -> tuple[bool, str]:
+    # None sorts before any string and never meets a str in a comparison (C-16).
+    return (target is not None, target or "")
+
+
+def _row_sort_key(row: dict) -> tuple[str, bool, str]:
+    """D-5 row order: (repo lower, target is not None, target). Single definition."""
+    return (row["repo"].lower(), *_target_key(row["target"]))
+
+
+def _build_repo_row(repo: str, entry: dict | None, target: str | None) -> dict:
     if entry is None:
         status, payload = "missing_artifact", {}
     else:
@@ -443,6 +490,7 @@ def _build_repo_row(repo: str, entry: dict | None) -> dict:
     if status == "ok":
         return {
             "repo": repo,
+            "target": target,
             "status": "ok",
             "null_reason": None,
             "score": payload["score"],
@@ -455,6 +503,7 @@ def _build_repo_row(repo: str, entry: dict | None) -> dict:
     prov = payload.get("provenance") if isinstance(payload, dict) else None
     return {
         "repo": repo,
+        "target": target,
         "status": status,
         "null_reason": status,
         "score": None,
@@ -466,7 +515,7 @@ def _build_repo_row(repo: str, entry: dict | None) -> dict:
     }
 
 
-def _build_summary(rows: list[dict]) -> dict:
+def _build_summary(rows: list[dict], dropped_targets: list[dict]) -> dict:
     null_by_reason = {r: 0 for r in NULL_REASONS}
     ok_scores = []
     comparable = 0
@@ -487,30 +536,76 @@ def _build_summary(rows: list[dict]) -> dict:
         min_s = min(ok_scores)
         max_s = max(ok_scores)
     return {
-        "total_repos": total,
-        "scored_repos": scored,
-        "null_repos": total - scored,
+        "total_repos": len({row["repo"].lower() for row in rows}),
+        "total_rows": total,
+        "scored_rows": scored,
+        "null_rows": total - scored,
         "null_by_reason": null_by_reason,
         "comparable_deltas": comparable,
         "mean_score": mean_s,
         "min_score": min_s,
         "max_score": max_s,
         "incomplete": (total - scored) > 0,
+        "dropped_targets": dropped_targets,
     }
 
 
-def _prev_rows_by_repo(prev_report: dict) -> dict[str, dict]:
-    rows: dict[str, dict] = {}
+def _prev_target(pr: dict) -> str | None:
+    """v2 rows carry target; v1 rows recover it from provenance.artifact_name (D-6)."""
+    if "target" in pr:
+        return pr["target"]
+    prov = pr.get("provenance")
+    if isinstance(prov, dict) and isinstance(prov.get("artifact_name"), str):
+        return code_target(pr["repo"], prov["artifact_name"])
+    return None
+
+
+def _prev_rows_by_repo(prev_report: dict) -> dict[str, list[dict]]:
+    """Previous-week rows grouped by lowercase repo; each row carries its target (D-6)."""
+    rows: dict[str, list[dict]] = {}
     for pr in prev_report.get("repos", []):
         # F4: the "missing_artifact means no previous record" rule lives in one place.
         if _prev_row_is_absent(pr):
             continue
-        rows[pr["repo"].lower()] = pr
+        rows.setdefault(pr["repo"].lower(), []).append({**pr, "target": _prev_target(pr)})
     return rows
 
 
+def _prev_row_for(row: dict, prev_by_repo: dict[str, list[dict]]) -> dict | None:
+    """The previous row for this (repo, target). A repo-level missing row (target None) with exactly
+    one previous row of the repo uses it, as v1 did, so its prev_week_score is kept."""
+    prev_rows = prev_by_repo.get(row["repo"].lower(), [])
+    for pr in prev_rows:
+        if pr["target"] == row["target"]:
+            return pr
+    if row["status"] == "missing_artifact" and len(prev_rows) == 1:
+        return prev_rows[0]
+    return None
+
+
+def _dropped_targets(rows: list[dict], prev_by_repo: dict[str, list[dict]], repos: list[str]) -> list[dict]:
+    """Targets with a non-absent previous row and no current row. Repo-level absence is not listed (D-6)."""
+    names = {r.lower(): r for r in repos}
+    missing = {row["repo"].lower() for row in rows if row["status"] == "missing_artifact"}
+    present: dict[str, set] = {}
+    for row in rows:
+        present.setdefault(row["repo"].lower(), set()).add(row["target"])
+    dropped = []
+    for low, prev_rows in prev_by_repo.items():
+        if low not in names or low in missing:
+            continue
+        for pr in prev_rows:
+            if pr["target"] is not None and pr["target"] not in present.get(low, set()):
+                dropped.append({"repo": names[low], "target": pr["target"]})
+    return sorted(dropped, key=lambda d: (d["repo"].lower(), d["target"]))
+
+
+def _select_rows(repo: str, entries: list[dict], window: dict) -> list[dict]:
+    return [_build_repo_row(repo, entry, target) for target, entry in _select_per_target(entries, window)]
+
+
 def build_arch_weekly(repos: list[str], manifest_entries: list[dict], window: dict, prev_report: dict | None = None) -> dict:
-    """Build the mcq-arch-weekly v1 report."""
+    """Build the mcq-arch-weekly v2 report: one row per (repo, target) with a candidate in the window."""
     by_repo: dict[str, list[dict]] = {r.lower(): [] for r in repos}
     for entry in manifest_entries:
         low = entry["repo"].lower()
@@ -518,28 +613,29 @@ def build_arch_weekly(repos: list[str], manifest_entries: list[dict], window: di
             by_repo[low].append(entry)
 
     if prev_report is not None:
-        prev_rows_by_repo = _prev_rows_by_repo(prev_report)
+        prev_by_repo = _prev_rows_by_repo(prev_report)
     else:
-        prev_rows_by_repo = {}
+        prev_by_repo = {}
         prev_win = parse_iso_week(window["prev_iso_week"])
         for repo in repos:
-            prev_entry = select_repo_artifact(by_repo[repo.lower()], prev_win)
-            if prev_entry is not None:
-                prev_rows_by_repo[repo.lower()] = _build_repo_row(repo, prev_entry)
+            prev_rows = _select_rows(repo, by_repo[repo.lower()], prev_win)
+            if prev_rows:
+                prev_by_repo[repo.lower()] = prev_rows
 
     rows = []
     for repo in canonical_repos(repos):
-        selected = select_repo_artifact(by_repo[repo.lower()], window)
-        row = _build_repo_row(repo, selected)
-        prev_row = prev_rows_by_repo.get(repo.lower())
-        p_score, delta, d_status, d_reason = compute_delta(row, prev_row)
+        # A repo with no candidate in the window keeps the v1 shape: one target-null missing_artifact row.
+        repo_rows = _select_rows(repo, by_repo[repo.lower()], window)
+        rows.extend(repo_rows or [_build_repo_row(repo, None, None)])
+    rows.sort(key=_row_sort_key)
+    for row in rows:
+        p_score, delta, d_status, d_reason = compute_delta(row, _prev_row_for(row, prev_by_repo))
         row["prev_week_score"] = p_score
         row["delta_vs_prev_week"] = delta
         row["delta_status"] = d_status
         row["delta_reason"] = d_reason
-        rows.append(row)
 
-    return {
+    report = {
         "kind": KIND,
         "schema_version": SCHEMA_VERSION,
         "tool_version": __version__,
@@ -549,8 +645,11 @@ def build_arch_weekly(repos: list[str], manifest_entries: list[dict], window: di
             "to": window["to"],
         },
         "repos": rows,
-        "summary": _build_summary(rows),
+        "summary": _build_summary(rows, _dropped_targets(rows, prev_by_repo, repos)),
     }
+    if prev_report is not None and prev_report.get("schema_version") == 1:
+        report["migration"] = {"from_schema_version": 1, "to_schema_version": SCHEMA_VERSION, "note": MIGRATION_NOTE}
+    return report
 
 
 _PREV_PROV_STR_KEYS = ("qmetrics_ref", "python_version", "formula_version", "rev", "committed_at", "artifact_name")
@@ -583,7 +682,7 @@ def _valid_prev_map(values, low: float, high: float) -> bool:
     return all(_in_range(values.get(k), low, high) for k in COMPONENT_KEYS)
 
 
-def _valid_prev_row(row) -> bool:
+def _valid_prev_row(row, require_target: bool) -> bool:
     if not isinstance(row, dict):
         return False
     try:
@@ -591,6 +690,12 @@ def _valid_prev_row(row) -> bool:
     except ToolError:
         return False
     if not isinstance(row.get("status"), str):
+        return False
+    # v1 rows have no target key; v2 rows must have one, a string or null.
+    if "target" in row:
+        if row["target"] is not None and not isinstance(row["target"], str):
+            return False
+    elif require_target:
         return False
     if not _valid_prev_scalar(row.get("score"), SCORE_MIN, SCORE_MAX):
         return False
@@ -604,7 +709,7 @@ def _valid_prev_row(row) -> bool:
 
 
 def load_prev_report(path: str, expected_prev_week: str) -> dict:
-    """Load and validate --prev mcq-arch-weekly v1 JSON."""
+    """Load and validate --prev mcq-arch-weekly JSON, schema_version 1 or 2."""
     try:
         data = read_json_file(path, "prev")
     except ToolError as e:
@@ -612,15 +717,16 @@ def load_prev_report(path: str, expected_prev_week: str) -> dict:
         raise ToolError("bad_prev_report", e.message) from None
     if not isinstance(data, dict):
         raise ToolError("bad_prev_report", "prev report must be a JSON object")
-    if data.get("kind") != KIND or data.get("schema_version") != SCHEMA_VERSION or isinstance(data.get("schema_version"), bool):
-        raise ToolError("bad_prev_report", "prev report must be mcq-arch-weekly schema_version 1")
+    sv = data.get("schema_version")
+    if data.get("kind") != KIND or sv not in SUPPORTED_PREV_SCHEMA_VERSIONS or type(sv) is not int:
+        raise ToolError("bad_prev_report", "prev report must be mcq-arch-weekly schema_version 1 or 2")
     win = data.get("window")
     if not isinstance(win, dict) or win.get("iso_week") != expected_prev_week:
         raise ToolError("bad_prev_report", f"prev report iso_week must be {expected_prev_week!r}")
     if not isinstance(data.get("repos"), list):
         raise ToolError("bad_prev_report", "prev report missing repos list")
     for row in data["repos"]:
-        if not _valid_prev_row(row):
+        if not _valid_prev_row(row, require_target=sv == SCHEMA_VERSION):
             raise ToolError(
                 "bad_prev_report",
                 "prev report rows need a valid repo, a string status, finite score/raw_score/components/weights in range or null, and an object provenance or null",
@@ -756,6 +862,7 @@ def _repo_table_row(row: dict) -> str:
         _fmt_score(comp.get("coupling")),
         _fmt_score(comp.get("complexity")),
         ref_cell,
+        row["target"] or DASH,
     ]
     return "| " + " | ".join(cells) + " |"
 
@@ -779,7 +886,8 @@ def _render_worst_modules_section(report: dict) -> list[str]:
     for row in report["repos"]:
         if row["status"] != "ok":
             continue
-        lines.append(f"### {row['repo']}")
+        heading = row["repo"] if row["target"] is None else f"{row['repo']} / {row['target']}"
+        lines.append(f"### {heading}")
         lines.extend(_render_worst_module_lines(row["worst_modules"]))
         lines.append("")
     return lines
@@ -793,13 +901,15 @@ def render_md(report: dict, task_table: dict | None = None) -> str:
     lines.append(f"# Architecture Score Weekly ({win['iso_week']})")
     lines.append("")
     lines.append(f"- Window: `{win['from']}` .. `{win['to']}`")
+    if "migration" in report:
+        lines.append(f"- Migration week: {report['migration']['note']}")
     lines.append(
-        f"- Repos: {s['scored_repos']}/{s['total_repos']} scored | "
+        f"- Rows: {s['scored_rows']}/{s['total_rows']} scored (repos: {s['total_repos']}) | "
         f"Mean: {_fmt_score(s['mean_score'])} | Min: {_fmt_score(s['min_score'])} | Max: {_fmt_score(s['max_score'])}"
     )
     lines.append("")
-    lines.append("| Repo | 分數 | 週變化 | 狀態／說明 | 內聚 | 無循環 | 扇出 | 複雜度 | formula / qmetrics_ref |")
-    lines.append("|---|---|---|---|---|---|---|---|---|")
+    lines.append("| Repo | 分數 | 週變化 | 狀態／說明 | 內聚 | 無循環 | 扇出 | 複雜度 | formula / qmetrics_ref | Target |")
+    lines.append("|---|---|---|---|---|---|---|---|---|---|")
     lines.extend(_repo_table_row(row) for row in report["repos"])
     lines.extend(_render_worst_modules_section(report))
     return "\n".join(lines).rstrip("\n") + "\n"

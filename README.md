@@ -31,6 +31,11 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### Unreleased
+
+- `mcq-report arch-weekly` (#174) is one row per `(repo, target)`: `repos[]` gains `target`, and the output `schema_version` goes 1→2. Summary keys become `total_repos` (distinct repos), `total_rows`, `scored_rows`, `null_rows`, and a new `dropped_targets`. A v1 `--prev` is still accepted and marks the week as a migration week (`migration` key and a Markdown line). Downstream readers should accept arch-weekly `schema_version` {1, 2} and key rows by `(repo, target)`. See [docs/periodic.md](docs/periodic.md) §10.1 「多 target」.
+- `mcq-weekly collect-code` (#174) caps candidates per `(repo, target, ISO week)`, not per repo, and adds `--max-targets-per-repo` (default `8`). A repo over the target cap exits 3 and lists the skipped targets in `run.json` `targets_skipped`.
+
 #### 0.12.0
 
 - `mcq-report drift` and `mcq-weekly collect-callers` (#165): a `quality.yml` caller that passes `with.qmetrics-ref` is now kind `quality` and is checked against the quality reusable's inputs, `runs-on`, and permissions (no `legacy_entry`). `legacy` now means a `quality.yml` caller without `qmetrics-ref` that has not been migrated. The drift output `schema_version` goes 1→2; the snapshot and run record stay at 1. Downstream readers should accept drift `schema_version` {1, 2} and the kind values {code, task, legacy, quality}. Consumers outside this repository were not checked.
