@@ -5,7 +5,7 @@ import json
 from qmetrics import gitio
 
 GATED_COUNTS = ("crossing_1000", "ast_dup")
-ALLOW_LABEL = "quality:arch-ok"
+DEFAULT_ALLOW_LABEL = "quality:arch-ok"
 
 
 def load_counts(path):
@@ -38,8 +38,21 @@ def parse_labels(text):
     return labels
 
 
-def decide(file, event, labels_json):
+def check_allow_labels(allow_labels):
+    """Return the allow labels in the given order; None (flag not given) means the default.
+
+    Runs before the event check, so a bad value fails on every event (fail-closed)."""
+    if allow_labels is None:
+        return (DEFAULT_ALLOW_LABEL,)
+    for label in allow_labels:
+        if not label.strip():
+            raise gitio.ToolError("bad_arguments", "--allow-label must be a non-empty string")
+    return tuple(allow_labels)
+
+
+def decide(file, event, labels_json, allow_labels=None):
     """Return (exit_code, lines). Only pull_request is judged; label match is exact."""
+    allow = check_allow_labels(allow_labels)
     if event != "pull_request":
         return 0, [f"gate: event {event} is report-only, not judged"]
     counts = load_counts(file)
@@ -55,6 +68,11 @@ def decide(file, event, labels_json):
         parts.append("unknown (null: a parse failure under src made it undetermined; fail-closed): "
                      + ", ".join(unknown))
     detail = "; ".join(parts)
-    if ALLOW_LABEL in labels:
-        return 0, [f"notice: {detail}; allowed by label {ALLOW_LABEL}"]
-    return 1, [f"gate: FAIL {detail}; an architect may allow it with label {ALLOW_LABEL}"]
+    matched = [label for label in allow if label in labels]
+    if matched:
+        return 0, [f"notice: {detail}; allowed by label {matched[0]}"]
+    if len(allow) == 1:
+        allowed = f"label {allow[0]}"
+    else:
+        allowed = "one of the labels: " + ", ".join(allow)
+    return 1, [f"gate: FAIL {detail}; an architect may allow it with {allowed}"]

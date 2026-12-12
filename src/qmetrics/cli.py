@@ -24,10 +24,12 @@ def build_parser():
     d.add_argument("--src", default="src")
     d.add_argument("--tests", default="tests")
     d.add_argument("--json", action="store_true", help="print the JSON report instead of the summary")
-    g = sub.add_parser("gate", help="Q1: fail on crossing_1000 / ast_dup unless labeled quality:arch-ok")
+    g = sub.add_parser("gate", help="Q1: fail on crossing_1000 / ast_dup unless the PR carries an allow label (default: quality:arch-ok)")
     g.add_argument("--file", required=True, help="JSON report from `qmetrics diff --json`")
     g.add_argument("--event", required=True, help="GitHub event name; only pull_request is judged")
     g.add_argument("--labels-json", default="[]", help="JSON array of PR label names (default: [])")
+    g.add_argument("--allow-label", action="append", metavar="LABEL", default=None,
+                   help="label that lets a failing PR pass; repeatable; exact match; use the =form for a leading '-' (default: quality:arch-ok)")
     r = sub.add_parser("repo", help="static quality metrics for an entire repo at a rev")
     r.add_argument("--repo", default=".", help="path inside the working tree (default: .)")
     r.add_argument("--rev", default="HEAD", help="commit to measure (default: HEAD)")
@@ -201,7 +203,8 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     if args.cmd == "gate":
         try:
-            rc, lines = gate.decide(args.file, args.event, args.labels_json)
+            rc, lines = gate.decide(args.file, args.event, args.labels_json,
+                                    allow_labels=args.allow_label)
         except gitio.ToolError as e:
             print(f"qmetrics: error {e.code}: {_one_line(e.message)}", file=sys.stderr)
             return EXIT_TOOL_ERROR

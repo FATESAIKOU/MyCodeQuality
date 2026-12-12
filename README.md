@@ -96,7 +96,7 @@ By default the workflow only reports. Set `fail-on: q1` to also fail **pull_requ
 - `crossing_1000`: a file crosses 1000 lines;
 - `ast_dup`: a new function has the same AST as an existing one.
 
-If either count is `null` (undetermined, e.g. a syntax error under `src`), the gate fails too. A reviewer who has judged the change acceptable lets it through by adding the exact label `quality:arch-ok` to the PR (case-sensitive, no near matches); the gate then prints a notice instead of failing. Make the calling workflow also run on `labeled` and `unlabeled` so adding the label re-runs the check:
+If either count is `null` (undetermined, e.g. a syntax error under `src`), the gate fails too. A reviewer who has judged the change acceptable lets it through by adding the exact allow label to the PR. The default allow label is `quality:arch-ok` (case-sensitive, no near matches); the CLI's `--allow-label` (repeatable) changes it, and the gate then prints a notice instead of failing. Make the calling workflow also run on `labeled` and `unlabeled` so adding the label re-runs the check:
 
 ```yaml
 on:
@@ -109,7 +109,7 @@ jobs:
       fail-on: q1
 ```
 
-The decision is also a CLI: `qmetrics gate --file qmetrics.json --event <push|pull_request> --labels-json '["quality:arch-ok"]'`. Exit 0 = pass (or event not judged), 1 = gate failed, 2 = tool error (report file missing, not JSON, wrong shape, bad labels JSON; stderr has a code and a message). It reads only the given file: no network, same input gives the same output. `qmetrics diff` and its JSON schema are unchanged.
+The decision is also a CLI: `qmetrics gate --file qmetrics.json --event <push|pull_request> --labels-json '["quality:arch-ok"]' [--allow-label=LABEL ...]` (the allow label defaults to `quality:arch-ok`; use the `=` form for a label that starts with `-`; a blank label is a tool error). Exit 0 = pass (or event not judged), 1 = gate failed, 2 = tool error (report file missing, not JSON, wrong shape, bad labels JSON; stderr has a code and a message). It reads only the given file: no network, same input gives the same output. `qmetrics diff` and its JSON schema are unchanged.
 
 In this repo's own `ci.yml`, `qmetrics-ref` is the PR head SHA (or the pushed SHA): the repo measures itself with the version under test. Other repos should still pin a tag or commit.
 
