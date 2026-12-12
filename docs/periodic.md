@@ -413,5 +413,6 @@ mcq-report arch-weekly \
 
 - **CI**：增量檢查需要完整範圍，checkout 要設 `fetch-depth: 0`；淺層 clone 會 skip，這一層就沒有執行；看 `-rs` 的 skip 理由即可發現。
 - **本機**：`PUBLIC_NAMES_BASE=origin/main uv run pytest tests/test_public_names.py`（沒有新 commit 時範圍為空，直接通過）。
-- 失敗訊息只報 `commit 前 7 碼 + 檔案 + 行號`（訊息則報 `message`），不輸出命中的詞或該行內容。
+- 失敗訊息只報 `commit 前 7 碼 + 檔案 + 行號`（訊息則報 `message`），不輸出命中的詞或該行內容；路徑命中時報 `path#N`（第 N 個路徑），不回顯路徑本身。
+- **誤報**：二進位檔的隨機位元組可能對短簡稱誤報，守門目前沒有例外清單，只能改 commit 的內容來消除。
 
