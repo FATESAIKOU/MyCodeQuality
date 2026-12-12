@@ -470,6 +470,7 @@ def _flow_split(rest, close):
     """Split a one-line flow collection into raw element texts. Returns (parts, index of the closing bracket)."""
     parts = []
     part_start = 1
+    blank = True  # the current element has only spaces so far; kept as a flag so the scan stays linear
     pos = 1
     while pos < len(rest):
         ch = rest[pos]
@@ -481,11 +482,15 @@ def _flow_split(rest, close):
         if ch == ",":
             parts.append(rest[part_start:pos])
             part_start = pos + 1
-        elif ch in "'\"" and not rest[part_start:pos].strip(" "):
+            blank = True
+        elif ch in "'\"" and blank:
             _, pos = _quoted(rest, pos)
+            blank = False
             continue
-        elif ch == "?" or (ch == ":" and not rest[part_start:pos].strip(" ")):
+        elif ch == "?" or (ch == ":" and blank):
             raise ParseError("unsupported_syntax")  # PyYAML ends or refuses plain scalars here in flow context
+        elif ch != " ":
+            blank = False
         pos += 1
     raise ParseError("unsupported_syntax")  # the collection does not close on this line
 

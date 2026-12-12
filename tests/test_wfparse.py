@@ -327,3 +327,93 @@ def test_c3_fuzz_every_truncation_of_a_fixture():
         except ParseError:
             pass
 
+
+
+# #151: gaps the mutation matrix found (each case was red-checked against a mutated copy of wfparse.py).
+C2_CASES_151 = [
+    ("- a: b\n", "not_a_mapping"),  # root sequence item that looks like a pair
+    ("--- x\na: 1\n", "unsupported_syntax"),  # the first `---` must stand alone on its line
+    ("... : 1\n", "unsupported_syntax"),  # a document end marker followed by a space
+    ("a: -\n", "unsupported_syntax"),  # block indicator as a bare plain value
+    ("a: ?\n", "unsupported_syntax"),
+    ("a: x\n y: 1\n", "unsupported_syntax"),  # scalar continuation one column deeper
+    ("a:\n  - k: v\n   - y\n", "bad_indent"),  # sequence item deeper than its siblings
+    ("a:\n  - - k: v\n", "unsupported_syntax"),  # nested dash in a block item
+    ("steps:\n  - {a: b}\n", "unsupported_syntax"),  # 序列項內單行流式映射不支援（PM 裁定 ①）
+    ("steps:\n- {a: b}\n", "unsupported_syntax"),
+    ("a: |22\n  x\n", "bad_scalar"),  # two indentation digits
+    ("k: {a: 1, a: 2}\n", "duplicate_key"),
+    ("k: [a #x]\n", "unsupported_syntax"),  # comment inside a flow collection
+    ("a: 'x' y\n", "bad_scalar"),
+]
+
+
+@pytest.mark.parametrize(("text", "code"), C2_CASES_151)
+def test_c2_gap_cases_give_their_code(text, code):
+    with pytest.raises(ParseError) as info:
+        parse_workflow(text.encode("utf-8"))
+    assert info.value.code == code
+
+
+def test_c2_error_without_own_line_reports_parser_line():
+    with pytest.raises(ParseError) as info:
+        parse_workflow("a: 1\nb: 'x' y\n")
+    assert info.value.code == "bad_scalar"
+    assert info.value.line == 2
+
+
+def test_c2_sequence_depth_boundary():
+    def chain(levels):
+        # `levels` nested mappings, then a sequence of scalars as the value of the last key.
+        head = "".join("  " * d + f"k{d}:\n" for d in range(levels))
+        return head + "  " * levels + "- x\n"
+
+    assert parse_workflow(chain(19))  # sequence at depth 20
+    with pytest.raises(ParseError) as info:
+        parse_workflow(chain(20))  # sequence at depth 21
+    assert info.value.code == "too_deep"
+
+
+def test_c2_flow_depth_boundary():
+    def chain(levels):
+        # `levels` nested mappings; the last key holds a one-line flow sequence.
+        head = "".join("  " * d + f"k{d}:\n" for d in range(levels - 1))
+        return head + "  " * (levels - 1) + f"k{levels - 1}: [x]\n"
+
+    assert parse_workflow(chain(19))  # flow collection at depth 20
+    with pytest.raises(ParseError) as info:
+        parse_workflow(chain(20))  # flow collection at depth 21
+    assert info.value.code == "too_deep"
+
+
+def test_c2_size_limit_boundary_str_input():
+    head = "k: "
+    assert parse_workflow(head + "x" * (256 * 1024 - len(head)))["k"]  # exactly 256 KiB, as str
+    with pytest.raises(ParseError) as info:
+        parse_workflow(head + "x" * (256 * 1024 - len(head) + 1))
+    assert info.value.code == "too_large"
+
+
+def test_c2_single_line_flow_scan_is_linear():
+    """Structural check (no wall clock): the flow splitter must touch O(n) characters, not O(n^2).
+
+    The counting str records how many characters every slice returns; a splitter that re-slices the
+    current element at each ':' or quote grows by the square of the input, so 10x input gives 100x work.
+    """
+    from mcqreport import wfparse
+
+    class Counting(str):
+        touched = 0
+
+        def __getitem__(self, key):
+            out = str.__getitem__(self, key)
+            Counting.touched += len(out)
+            return out
+
+    def touched(n):
+        Counting.touched = 0
+        wfparse._flow_split(Counting("{" + "a:" * n + "}"), "}")
+        return Counting.touched
+
+    small, large = touched(5_000), touched(50_000)
+    assert large <= 15 * small, (small, large)
