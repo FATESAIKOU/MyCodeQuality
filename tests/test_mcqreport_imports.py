@@ -79,6 +79,26 @@ def _os_attributes(tree: ast.AST) -> list[str]:
     ]
 
 
+def _os_reach(tree: ast.AST) -> list[str]:
+    """Other ways to reach os: a bare `os` name (aliased, passed on) and any attribute named `os` (`os.path.os`,
+    or `x = path.os` after `from os import path`). Only `os.path` and `os.sep` may use the name directly."""
+    allowed = {
+        id(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os"
+        and node.attr in OS_ALLOWED_ATTRIBUTES
+    }
+    problems = [
+        "uses bare os" for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and node.id == "os" and id(node) not in allowed
+    ]
+    problems.extend(
+        "reaches os through .os" for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and node.attr == "os"
+    )
+    return problems
+
+
 def _dynamic_calls(tree: ast.AST) -> list[str]:
     return [
         f"calls {node.func.id}"
@@ -102,6 +122,7 @@ def _violations(source: str, *, new_module: bool) -> list[str]:
         problems.extend(f"uses {a}.{b}" for a, b in _forbidden_attributes(tree))
         problems.extend(_os_aliases_and_from_imports(tree))
         problems.extend(_os_attributes(tree))
+        problems.extend(_os_reach(tree))
         problems.extend(_dynamic_calls(tree))
     return problems
 
@@ -151,3 +172,16 @@ def test_c30_public_check_covers_the_whole_package():
     checked = {p.name for p in _module_paths()}
     assert {"wfparse.py", "drift_policy.py", "drift_rules.py", "drift.py", "drift_gate.py", "private_path.py",
             "cli.py"} <= checked
+
+
+def test_c30_scanner_refuses_the_aliased_and_chained_environ_routes():
+    """#154 ⑤: the environment reached through a name bound to os, or through a chain that starts at os.path or
+    `from os import path`. Each sample reads os.environ and must be flagged."""
+    alias = "import os\no = os\nv = o.environ\n"
+    chained_os_path = "import os\nv = os.path.os.environ\n"
+    from_os_path = "from os import path\nv = path.os.environ\n"
+    alias_of_path_os = "from os import path\nx = path.os\nv = x.environ\n"
+    for source in (alias, chained_os_path, from_os_path, alias_of_path_os):
+        assert _violations(source, new_module=True), source
+    assert "uses os.environ" in _violations(chained_os_path, new_module=True)
+    assert "uses os.environ" in _violations(from_os_path, new_module=True)

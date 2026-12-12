@@ -427,3 +427,18 @@ def test_adversarial_variants_that_change_the_gate_are_never_ok(text):
 
 def test_adversarial_count_meets_the_brief():
     assert len(ADVERSARIAL_OK) + len(ADVERSARIAL_NOT_OK) >= 60
+
+
+# ---- #154: N-4 rejects a close before its open (`)(` form); G-4 takes the D clause only by exact text ----------
+
+
+@pytest.mark.parametrize("text", [")(", "a)(b", "a) || (b", "x == 'y' )( z"])
+def test_c10_n4_a_close_before_its_open_is_unparseable(text):
+    assert normalize_if(text).reason == "unparseable_if"
+
+
+@pytest.mark.parametrize("tail", [" && github.ref == 'refs/heads/main'", " && inputs.dry_run == 'true'"])
+def test_c10_d_clause_with_a_tail_is_not_the_template_d_clause(tail):
+    text = f"{G()} || {S()} || {GATE_CLAUSES['D_FIXED']}{tail}"
+    result = gate(text)
+    assert result["state"] == "nonstandard" and result["reason"] == "not_exact"

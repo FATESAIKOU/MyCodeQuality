@@ -417,3 +417,54 @@ def test_template_hash_stays_the_fixture_template(tmp_path):
     report = run(tmp_path, {REPO: {"quality-report.yml": caller()}})
     assert report["template_sha256"] == sha256((TEMPLATE / "quality-report.yml").read_bytes())
     assert report["mcq_repo"] == MCQ
+
+
+# ---- #154: digest waivers, non-string `if`, and matches_template beyond the template's own text -------------
+
+
+def test_c11_digest_waiver_never_reaches_if_differs(tmp_path):
+    """Only gate_nonstandard can be waived by a digest; an ok gate with other text keeps its own finding."""
+    from hashlib import sha256 as digest
+    subset = TASK_IF.replace(',"CONTRIBUTOR"', "")
+    hexsha = digest(normalize_if(subset).n1.encode("utf-8")).hexdigest()
+    report = run(tmp_path, {REPO: {"quality-report.yml": caller(task=task_job(if_text=subset))}},
+                 repo_overrides=_digest_policy(hexsha))
+    assert [f["waived"] for f in only(report, "if_differs")] == [False]
+    assert report["summary"]["waived_digests"] == []
+
+
+@pytest.mark.parametrize("value", ["['a']", "{x: 1}", "[]", "null"])
+def test_c11_non_string_if_is_only_unparseable_not_gate_missing(tmp_path, value):
+    task = task_job(if_text=None).replace("    uses:", f"    if: {value}\n    uses:", 1)
+    report = run(tmp_path, {REPO: {"quality-report.yml": caller(task=task)}})
+    assert only(report, "gate_missing") == []
+    assert [f["detail"].get("field") for f in only(report, "unparseable")] == ["if"]
+
+
+@pytest.mark.parametrize("if_text", [
+    TASK_IF.replace(',"CONTRIBUTOR"', ""),
+    TASK_IF + " || github.event_name == 'push'",
+])
+def test_c11_jobs_gate_matches_template_is_false_when_the_if_differs(tmp_path, if_text):
+    report = run(tmp_path, {REPO: {"quality-report.yml": caller(task=task_job(if_text=if_text))}})
+    task = [j for j in report["repos"][0]["jobs"] if j["job"] == "task"][0]
+    assert task["gate"]["matches_template"] is False
+
+
+def test_c11_waived_digests_are_sorted_by_lowercase_repo_then_file_then_job(tmp_path):
+    from hashlib import sha256 as digest
+    odd = TASK_IF + " || github.event_name == 'push'"
+    hexsha = digest(normalize_if(odd).n1.encode("utf-8")).hexdigest()
+    two_jobs = task_job(if_text=odd, name="zeta") + task_job(if_text=odd, name="alpha")
+    repos = {
+        "Zeta/w": {"quality-report.yml": caller(task=two_jobs)},
+        "acme/w": {"quality-report.yml": caller(task=task_job(if_text=odd))},
+    }
+    overrides = {name: {"if_digests": [{"sha256": hexsha, "reason": "reviewed"}]} for name in repos}
+    report = run(tmp_path, repos, repo_overrides=overrides)
+    hits = [(h["repo"], h["file"], h["job"]) for h in report["summary"]["waived_digests"]]
+    assert hits == [
+        ("acme/w", "quality-report.yml", "task"),
+        ("Zeta/w", "quality-report.yml", "alpha"),
+        ("Zeta/w", "quality-report.yml", "zeta"),
+    ]
