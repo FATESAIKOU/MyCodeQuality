@@ -818,3 +818,13 @@ def test_C_P15_gitlink_is_not_read(tmp_path):
     _git(repo, "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sub")
     assert [name for _, name, _ in _tracked_text_files(repo)] == ["a.txt"]
     _check_tree(repo, SYNTHETIC_HASHES)
+
+
+def test_C_P15_unreadable_tracked_file_fails_by_number_not_path(tmp_path):
+    repo = _repo(tmp_path)
+    _commit(repo, {"a.txt": "clean\n", "AcmePrivate.md": "clean\n"}, "base")
+    (repo / "AcmePrivate.md").unlink()  # tracked, but the work tree no longer has it
+    with pytest.raises(AssertionError) as exc:
+        list(_tracked_text_files(repo))
+    assert "path#" in str(exc.value)
+    _assert_no_name_echoed(exc)
