@@ -20,39 +20,54 @@ on:
         default: tests
       qmetrics-ref:
         description: >-
-          Git ref of FATESAIKOU/MyCodeQuality to install. Pin a tag or commit SHA (recommended):
-          the default "main" moves, so the same inputs can produce different numbers later.
+          Git tag or full commit SHA of FATESAIKOU/MyCodeQuality to install. Required, with no default,
+          so the numbers cannot drift when main moves. A non-default allow-label needs v0.11.0 or later.
         type: string
-        default: main
+        required: true
       fail-on:
         description: >-
           "none" (default) only reports. "q1" also fails pull_request runs when a file crosses 1000 lines
           or a new function has the same AST as an existing one (or either is undetermined), unless the
-          PR has the label quality:arch-ok.
+          PR has the allow label (input allow-label, default quality:arch-ok).
         type: string
         default: none
+      allow-label:
+        description: >-
+          Label that lets a fail-on q1 gate pass (exact match, case-sensitive). A non-default value needs
+          qmetrics-ref v0.11.0 or later, because older qmetrics does not accept --allow-label.
+        type: string
+        default: quality:arch-ok
+      runs-on:
+        description: >-
+          One runner label, or a JSON array string such as ["self-hosted","linux"] for several labels.
+        type: string
+        default: ubuntu-latest
 
 permissions:
   contents: read
 
 jobs:
   qmetrics:
-    runs-on: ubuntu-latest
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0  # full history: a shallow clone is reported as a tool error
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ inputs.python-version }}
 
       - name: Install qmetrics
         env:
           QMETRICS_REF: ${{ inputs.qmetrics-ref }}
-        run: python -m pip install "git+https://github.com/FATESAIKOU/MyCodeQuality.git@${QMETRICS_REF}"
+        run: |
+          set -euo pipefail
+          python -m pip install "git+https://github.com/FATESAIKOU/MyCodeQuality.git@${QMETRICS_REF}"
 
       - name: Measure
         env:
@@ -95,7 +110,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: qmetrics
@@ -108,4 +123,10 @@ jobs:
         if: ${{ inputs.fail-on == 'q1' && github.event_name == 'pull_request' }}
         env:
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: qmetrics gate --file qmetrics.json --event pull_request --labels-json "$LABELS"
+          ALLOW_LABEL: ${{ inputs.allow-label }}
+        run: |
+          set -euo pipefail
+          args=()
+          # The flag is passed only for a non-default label, so an older qmetrics pinned by a caller still runs the default gate.
+          if [ "$ALLOW_LABEL" != "quality:arch-ok" ]; then args+=("--allow-label=$ALLOW_LABEL"); fi
+          qmetrics gate --file qmetrics.json --event pull_request --labels-json "$LABELS" ${args[@]+"${args[@]}"}
