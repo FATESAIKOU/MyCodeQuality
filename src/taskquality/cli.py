@@ -4,7 +4,7 @@ import argparse
 import re
 import sys
 
-from taskquality.conventions import DEFAULT_CONFIG
+from taskquality.conventions import DEFAULT_CONFIG, arch_settings
 from taskquality.fetch import fetch_snapshot
 from taskquality.formats import (
     ToolError,
@@ -150,6 +150,7 @@ def main(argv=None) -> int:
                 validate_config(config)
             else:
                 config = DEFAULT_CONFIG
+            arch_settings(config)  # #140: fail early (exit 2) on a bad architecture-wording combination
 
             report = score_ticket(snapshot, input_data, config)
         except ToolError as e:

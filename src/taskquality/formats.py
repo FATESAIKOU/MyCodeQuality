@@ -9,6 +9,9 @@ from pathlib import Path
 RECOGNIZED_CONFIG_KEYS = frozenset([
     "ci_green_conclusions",
     "ci_required",
+    "arch_role_prefixes",
+    "arch_role_suffix",
+    "arch_verdict_pattern",
     "ci_workflows",
     "fail_verdicts",
     "github_review_role",
@@ -18,6 +21,7 @@ RECOGNIZED_CONFIG_KEYS = frozenset([
     "rework_keywords",
     "schema_version",
     "started_label",
+    "structure_note_markers",
     "ticket_ref_keywords",
     "verdict_pattern",
     "verdict_sources",
@@ -25,7 +29,14 @@ RECOGNIZED_CONFIG_KEYS = frozenset([
 
 # config v2 adds these keys; a v1 config that contains one is config_bad_shape (§6).
 V2_ONLY_CONFIG_KEYS = ("ci_required", "started_label")
-CONFIG_SCHEMA_VERSIONS = (1, 2)
+# config v3 adds the four optional review-wording keys (#140); v1 and v2 must not contain them.
+V3_ONLY_CONFIG_KEYS = ("structure_note_markers", "arch_role_prefixes", "arch_role_suffix", "arch_verdict_pattern")
+CONFIG_SCHEMA_VERSIONS = (1, 2, 3)
+# Size limits for the v3 keys: they stop a pasted paragraph or an oversized config from bloating every line match.
+# They are not a security boundary; the pattern limit does not prevent catastrophic backtracking (same trust as verdict_pattern).
+MAX_CONFIG_LIST_ITEMS = 16
+MAX_CONFIG_TOKEN_LEN = 64
+MAX_CONFIG_PATTERN_LEN = 512
 TICKET_LABEL_ACTIONS = frozenset(["labeled", "unlabeled"])
 
 ISO_UTC_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z\Z")
@@ -356,12 +367,16 @@ def validate_config(cfg: dict) -> None:
     if not isinstance(cfg, dict):
         raise ToolError("config_bad_shape", "config must be a JSON object")
     if cfg.get("kind") != "taskquality-config" or cfg.get("schema_version") not in CONFIG_SCHEMA_VERSIONS:
-        raise ToolError("config_bad_shape", "config must have kind='taskquality-config' and schema_version=1 or 2")
+        raise ToolError("config_bad_shape", "config must have kind='taskquality-config' and schema_version=1, 2 or 3")
     version = cfg["schema_version"]
     if version == 1:
         for k in V2_ONLY_CONFIG_KEYS:
             if k in cfg:
                 raise ToolError("config_bad_shape", f"config key {k} requires schema_version=2")
+    if version in (1, 2):
+        for k in V3_ONLY_CONFIG_KEYS:
+            if k in cfg:
+                raise ToolError("config_bad_shape", f"config key {k} requires schema_version=3")
 
     required_keys = [
         "ticket_ref_keywords",
@@ -430,6 +445,45 @@ def validate_config(cfg: dict) -> None:
     required_groups = {"role", "model", "verdict", "head"}
     if not required_groups.issubset(compiled.groupindex.keys()):
         raise ToolError("config_bad_shape", f"verdict_pattern missing required named groups: {required_groups}")
+
+    _validate_v3_keys(cfg)
+
+
+def _validate_token_list(cfg: dict, key: str, allow_whitespace: bool) -> None:
+    """Shared shape for the v3 string lists: non-empty strings within the item and length limits."""
+    if key not in cfg:
+        return
+    val = cfg[key]
+    if not isinstance(val, list) or len(val) > MAX_CONFIG_LIST_ITEMS:
+        raise ToolError("config_bad_shape", f"config {key} must be a list of at most {MAX_CONFIG_LIST_ITEMS} strings")
+    for el in val:
+        if not isinstance(el, str) or not el.strip() or len(el) > MAX_CONFIG_TOKEN_LEN:
+            raise ToolError("config_bad_shape", f"config {key} elements must be non-blank strings of at most {MAX_CONFIG_TOKEN_LEN} characters: {el!r}")
+        if not allow_whitespace and re.search(r"\s", el):
+            raise ToolError("config_bad_shape", f"config {key} elements must not contain whitespace: {el!r}")
+
+
+def _validate_v3_keys(cfg: dict) -> None:
+    """Shape of the four optional config v3 keys (#140). Grammar-dependent rules live in conventions.arch_settings."""
+    _validate_token_list(cfg, "structure_note_markers", allow_whitespace=True)
+    _validate_token_list(cfg, "arch_role_prefixes", allow_whitespace=False)
+    if "arch_role_suffix" in cfg:
+        suffix = cfg["arch_role_suffix"]
+        if not isinstance(suffix, str) or not suffix.strip() or len(suffix) > MAX_CONFIG_TOKEN_LEN:
+            raise ToolError("config_bad_shape", f"config arch_role_suffix must be a non-blank string of at most {MAX_CONFIG_TOKEN_LEN} characters")
+        if re.search(r"\s", suffix):
+            raise ToolError("config_bad_shape", f"config arch_role_suffix must not contain whitespace: {suffix!r}")
+    if "arch_verdict_pattern" in cfg:
+        pat = cfg["arch_verdict_pattern"]
+        if not isinstance(pat, str) or len(pat) > MAX_CONFIG_PATTERN_LEN:
+            raise ToolError("config_bad_shape", f"config arch_verdict_pattern must be a string of at most {MAX_CONFIG_PATTERN_LEN} characters")
+        try:
+            compiled = re.compile(pat)
+        except re.error as e:
+            raise ToolError("bad_pattern", f"cannot compile arch_verdict_pattern: {e}") from e
+        required_groups = {"role", "verdict", "head"}
+        if not required_groups.issubset(compiled.groupindex.keys()):
+            raise ToolError("config_bad_shape", f"arch_verdict_pattern missing required named groups: {required_groups}")
 
 
 def calculate_config_digest(cfg: dict) -> str:

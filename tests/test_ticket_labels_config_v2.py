@@ -455,7 +455,7 @@ def test_C_P7_v2_rejects_bad_new_key_types():
 
 def test_C_P7_unknown_schema_version_is_bad_shape():
     cfg = copy.deepcopy(DEFAULT_CONFIG)
-    cfg["schema_version"] = 3
+    cfg["schema_version"] = 4  # 3 is known since #140 (config v3)
     with pytest.raises(ToolError) as exc:
         validate_config(cfg)
     assert exc.value.code == "config_bad_shape"

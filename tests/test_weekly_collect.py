@@ -783,9 +783,10 @@ def test_m1_config_v2_index_and_file_pass_collect_and_publish(tmp_path):
     assert [r["ticket"] for r in t["rows"]] == [f"{R1}#1"]
 
 
-@pytest.mark.parametrize("index_version, code", [(3, "files_bad_shape"), (1, "config_bad_shape")])
-def test_m1_config_schema_3_is_verify_failure(tmp_path, index_version, code):
-    cfg = dump(dict(_default_config(), schema_version=3))
+@pytest.mark.parametrize("index_version, code", [(4, "files_bad_shape"), (1, "config_bad_shape")])
+def test_m1_config_schema_4_is_verify_failure(tmp_path, index_version, code):
+    # schema 3 is accepted since #140 (config v3); 4 is the first unknown version
+    cfg = dump(dict(_default_config(), schema_version=4))
     gh = FakeGh(listing={R1: listed_ok(artifact_row(401, task_name(R1, 1)))},
                 zips={401: artifact_zip(R1, 1, config=cfg, index_schema={"taskquality-config": index_version})})
     assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3

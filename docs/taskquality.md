@@ -159,15 +159,40 @@
 
 - `started_label`（字串，非空）: 開工標籤。沒有 `input.started_at` 時，取快照中該標籤**最早一次** `labeled` 的時刻，報告的 `cycle_basis` 為 `"ticket_label"`。快照沒有 `ticket_labels`，或找不到該標籤，就往下採 PR `created_at`（`"first_pr_created"`）。標籤常在開單後幾秒內加上，所以它是近似的開工時刻。
 - `ci_required`（布林，預設 `true`）: `false` 時 `clean` 不看「每個合併的 PR 都要有 CI run」這一條。沒有 CI run 的合併 PR 仍計入 `prs_without_ci`，`ci_first_green` 仍為 `null`（`no_ci_runs`）；CI 失敗仍使 `clean` 為 `false`；CI 還沒跑完（`ci_incomplete`）仍使 `clean` 為 `null`。
-- 版本規則：
+- 版本規則（v3 起有修訂，見下節）：
   - `schema_version` 接受 `1` 與 `2`。
   - v2 必須有 v1 的所有必填鍵。
   - **v1 config 出現 `ci_required` 或 `started_label` 是 `config_bad_shape`（exit 2）。** 這是刻意收緊：v1 過去會靜靜忽略未知鍵，現在帶新鍵的 v1 檔直接報錯，避免版本不一致時算出不同的 `clean`。其他未知鍵仍被忽略。
-  - 錯誤訊息的版本文字改為 `schema_version=1 or 2`。
+  - 錯誤訊息的版本文字在 v3 起改為 `schema_version=1, 2 or 3`（見 config v3 小節）。
 - `cycle_basis` 的值現在可能是：`"input_started_at"`、`"ticket_label"`、`"first_pr_created"`，或 `null`。
 
+### config v3（`schema_version: 3`）
+
+新增四個選填鍵，讓團隊改用自己的架構審查用語（#140）。只有寫了新鍵的 config 才需要寫成 v3；不寫新鍵時行為與 v1／v2 完全相同。
+
+| 鍵 | 型別 | 缺省（＝現行預設） | 驗證（不符即 `config_bad_shape`，exit 2） |
+|---|---|---|---|
+| `structure_note_markers` | 字串陣列；`[]` 關閉此規則 | `["架構", "結構"]` | 每個元素是非空白字串（trim 後非空）；最多 16 個元素、每個元素最多 64 字 |
+| `arch_role_prefixes` | 字串陣列；`[]` 關閉架構分派 | 內建文法：`["架構", "結構", "架構師"]`；自訂文法：`[]` | 每個元素非空、**不含任何空白字元**（`" 架構"`、`"架 構"` 會被拒絕，因為角色擷取以 `\S*` 開頭，含空白的元素永遠不會命中）；最多 16 個元素、每個元素最多 64 字 |
+| `arch_role_suffix` | 非空字串 | `"審查"` | trim 後非空、**不含任何空白字元**、最多 64 字；以 `re.escape` 組進角色擷取，正則特殊字元（如 `.`）當字面字元 |
+| `arch_verdict_pattern` | 字串 | 內建文法：內建的架構 pattern；自訂文法：無 | 最多 512 字；必須可編譯（否則 `bad_pattern`）；必須有具名群組 `role`、`verdict`、`head`（`model`、`note` 可省略）；`model` 缺省時架構行的 `model` 為 `""` |
+
+- **版本規則**：`schema_version` 接受 `1`、`2` 與 `3`；錯誤訊息的版本文字為 `schema_version=1, 2 or 3`。v1 或 v2 config 出現任一新鍵是 `config_bad_shape`（訊息 `config key K requires schema_version=3`）。v3 須有 v1 的所有必填鍵，並接受 v2 的鍵。`taskquality defaults` 仍印出 `schema_version: 1` 且不含新鍵。
+- **交叉規則**：自訂 `verdict_pattern`（與內建字串不相等）且 `arch_role_prefixes` 非空時，必須同時有 `arch_verdict_pattern`；否則 `config_bad_shape`（`arch_role_prefixes needs arch_verdict_pattern with a custom verdict_pattern`）。內建文法加 `arch_role_prefixes` 而不寫 `arch_verdict_pattern` 是合法的，使用內建的架構 pattern。`taskquality score` 在載入 config 後立即檢查此規則（exit 2）。
+- **哪個行為由鍵決定、哪個守衛仍看文法**：
+  - 架構角色行的判斷、架構 pattern 分派、角色名擷取、`structure_note` 規則：由上表的鍵決定（鍵缺席時依文法填上缺省值）。
+  - **結論白名單守衛（`unrecognized_verdict`）仍只看是否為內建文法**，不由任何新鍵開啟或關閉。因此自訂文法加了 `arch_*` 鍵，守衛也不會開啟。
+- **已知差異（只在 `review_roles` 含 `架構審查` 時出現）**：預設 `review_roles` 為 `["審查"]`，架構行不計入任何指標，不論文法為何，結果相同。若把 `架構審查` 加進 `review_roles`：
+  - 內建文法下，結論不在 `pass_verdicts`／`fail_verdicts` 的架構行被守衛攔下，計入 `unparsed_verdict_lines` 與 `unrecognized_verdict`，不進審查序列 V。
+  - 自訂文法加了 `arch_*` 鍵時，守衛不作用，同一行會進 V（`verdict` 為 `other`），使審查計數與 `first_review_pass`、`fix_rounds`、`approved_head_stale` 依位置變成 `null`（`unrecognized_verdict`）。
+  - 這是已知限制，由 `tests/test_arch_config.py` 鎖定兩種結果。
+- **不防 ReDoS**：`arch_verdict_pattern` 與 `verdict_pattern` 同樣對每則留言的第一行做 `match`，信任等級相同（config 由 repo 維護者提供）。長度上限（512 字）只用來擋誤貼或過大的值，**不保證 pattern 不會災難性回溯**。
+- **角色比對與仍寫死的部分**：角色擷取是 `^(\S*<suffix>)：`，分隔的全形冒號 `：` 與 `VERDICT_LINE_PREFIX_RE`（`unparsed` 判斷）仍寫死，不受新鍵影響；自訂 suffix 不是「審查」時，該角色行對 `unparsed` 的計數不作用。
+- **digest**：新鍵存在時才進 `config_digest`（與 `ci_required`、`started_label` 相同）。明寫了預設值的 config 與省略的 config 行為相同，但 digest 不同；這是 config 文字不同，不做正規化。
+- **`mcq-weekly` 彙整端**：彙整端只接受它支援的 config 版本。使用 config v3 的 repo，其彙整端（mcq-weekly）需先升級到含 #140 的版本，否則舊版會拒絕該 artifact（`config_schema_mismatch` 或 `files_bad_shape`）。未使用新鍵的 repo 不受影響。
+
 ### 雜湊計算（`config_digest`）
-- 針對 14 個既定認得的鍵（含 `ci_required`、`started_label`，只有存在時才雜湊），依 `json.dumps(filtered, sort_keys=True, separators=(",", ":"), ensure_ascii=True)` 序列化後計算 SHA-256。
+- 針對 18 個既定認得的鍵（含 `ci_required`、`started_label`，以及 config v3 的四個選填鍵，只有存在時才雜湊），依 `json.dumps(filtered, sort_keys=True, separators=(",", ":"), ensure_ascii=True)` 序列化後計算 SHA-256。
 - 輸出格式為 `"sha256:" + 64碼小寫十六進位`。
 
 ---
@@ -320,9 +345,9 @@
 
 ### 審查行解析與新欄位（N37）
 - **合併前結論序列過濾**：對已合併（`merged`）的 PR，結論序列 V 只採計 `at ≤ merged_at`（同一秒算在內）；`at > merged_at` 的審查行另外計入 PR 層的 `post_merge_verdicts`，不進入一次通過、修訂輪數、重審、approved_head_stale 或未審先合的判斷。`open` 與 `closed_unmerged` PR 不進行時間過濾。`--input` 覆寫的 `verdicts` 亦同樣適用此過濾規則。
-- **結構審查註記排除**：若 config 的 `verdict_pattern` 定義了名為 `note` 的擷取群組，且 `role` 屬於 `review_roles`，當 `note` 內容含有「架構」或「結構」字樣時，該審查行不進入 V，改計入 `structure_note_verdicts`。若 pattern 未包含 `note` 群組，此規則不作用。
+- **結構審查註記排除**：若 config 的 `verdict_pattern` 定義了名為 `note` 的擷取群組，且 `role` 屬於 `review_roles`，當 `note` 內容含有「架構」或「結構」字樣時，該審查行不進入 V，改計入 `structure_note_verdicts`。若 pattern 未包含 `note` 群組，此規則不作用。「架構」「結構」是預設值，可由 config v3 的 `structure_note_markers` 覆寫（`[]` 關閉），見 config v3 小節。
 - **結論白名單與守衛（1a）**：內建文法下，可計入角色（`review_roles`，預設 `審查`）的留言結論字必須在 `pass_verdicts`／`fail_verdicts` 內；不在清單裡的行不進 V、計入 `unparsed_verdict_lines`，並讓合併前有這種行的 PR 的審查各項與 `clean` 變成 `null`（`unrecognized_verdict`）。合併後才貼的這類行不觸發守衛。pattern 形狀失敗（例如 `要修（head abc1234說明）`）維持舊行為，不觸發守衛。自訂 `verdict_pattern`（與內建字串不相等）不套用白名單與守衛，維持 v0.7.1 行為。`unrecognized_verdict_lines` 是內部計數，不出現在報告頂層、`metrics` 或 `prs`，也不發 warning。
-- **架構／結構角色行（93 commit 2）**：角色以「架構」「結構」「架構師」開頭且以「審查」結尾（例如 `架構審查：…`）的行，用架構 pattern，模型欄可省略（`model=""`）；這類行不計入一般審查指標（`counts_as_review=false`），也不觸發守衛。`資料結構審查` 這類只是含字樣的角色仍走一般 pattern。沒有新的指標鍵。
+- **架構／結構角色行（93 commit 2）**：角色以「架構」「結構」「架構師」開頭且以「審查」結尾（例如 `架構審查：…`）的行，用架構 pattern，模型欄可省略（`model=""`）；這類行不計入一般審查指標（`counts_as_review=false`），也不觸發守衛。`資料結構審查` 這類只是含字樣的角色仍走一般 pattern。沒有新的指標鍵。以上是內建文法的預設值；config v3 的 `arch_role_prefixes`／`arch_role_suffix`／`arch_verdict_pattern` 存在時依鍵（見 config v3 小節）。
 - **head 括號內補充說明容忍**：pattern 的 head 段支援 `（head (?P<head>[0-9a-f]{7,40})(?:[；;][^）]*)?）`，當 head 後接全形或半形分號時，容忍括號內之補充說明，補充說明不進任何指標。此類解析成功但屬非標準寫法之審查行，計入 PR 層的 `nonstandard_verdict_lines`。
 - **指標加總與新欄位**：
   - PR 層：`nonstandard_verdict_lines`、`post_merge_verdicts`、`structure_note_verdicts`、`unparsed_verdict_lines`。

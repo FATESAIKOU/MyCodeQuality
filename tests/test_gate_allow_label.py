@@ -108,3 +108,17 @@ def test_c7_decide_is_deterministic_and_pure(tmp_path, monkeypatch):
     b = gate.decide(str(f), "pull_request", "[]", allow_labels=["team:ok"])
     assert a == b == (1, ["gate: FAIL count above 0: crossing_1000=1; "
                           "an architect may allow it with label team:ok"])
+
+
+# A label with a leading space is valid (non-blank after trim) and matches by the original string.
+def test_leading_space_label_matches_original_string_only(tmp_path, capsys):
+    rc, out, err = run(tmp_path, capsys, rep(c=1), labels=["a"], allow=[" a"])
+    assert (rc, err) == (1, "")
+    assert out == ("gate: FAIL count above 0: crossing_1000=1; "
+                   "an architect may allow it with label  a\n")
+
+
+def test_leading_space_label_passes_when_the_same_string_is_present(tmp_path, capsys):
+    rc, out, err = run(tmp_path, capsys, rep(c=1), labels=[" a"], allow=[" a"])
+    assert (rc, err) == (0, "")
+    assert out == "notice: count above 0: crossing_1000=1; allowed by label  a\n"
