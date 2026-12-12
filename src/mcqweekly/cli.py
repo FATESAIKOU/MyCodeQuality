@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from mcqreport.common import ToolError, parse_utc
 from mcqweekly._table import load_table_api
 from mcqweekly.collect import run_collect
+from mcqweekly.collect_callers import run_collect_callers
 from mcqweekly.collect_code import (
     DEFAULT_MAX_CANDIDATES_PER_WEEK,
     MAX_CANDIDATES_PER_WEEK_CAP,
@@ -96,6 +97,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_pacing(cc)
 
+    cl = sub.add_parser("collect-callers", help="read each repo's MCQ caller workflows, check them against the template and policy (drift report, #139)")
+    cl.add_argument("--repos", required=True, help="repos JSON (kind mcq-weekly-repos)")
+    cl.add_argument("--policy", required=True, help="caller policy JSON (kind mcq-caller-policy); keep it outside git worktrees")
+    cl.add_argument("--latest-ref", required=True, help="MCQ release tag or 40-character SHA to compare the pins against (not guessed)")
+    cl.add_argument("--work", required=True, help="private work directory (must be outside git worktrees)")
+    cl.add_argument("--collect-only", action="store_true", help="collect and write the snapshot only (no drift report, no out.json switch)")
+    cl.add_argument("--fail-on", default="warn", choices=["warn", "error"], help="severity that counts as drift (exit 4)")
+    cl.add_argument("--max-files-per-repo", type=int, default=20, help="workflow files per repo, 1..50 (more is read_failed)")
+    cl.add_argument("--max-bytes", type=int, default=262144, help="bytes per workflow file, 1024..262144 (bigger is too_large)")
+    add_pacing(cl)
+
     sel = sub.add_parser("select", help="query GitHub once and freeze the population of eligible tickets (fallback)")
     sel.add_argument("--repos", required=True, help="repos JSON (kind mcq-weekly-repos)")
     sel.add_argument("--from", dest="window_from", required=True, help="window start, UTC YYYY-MM-DDTHH:MM:SSZ (included)")
@@ -151,6 +163,19 @@ def cmd_collect_code(args, deps) -> int:
     return code
 
 
+def cmd_collect_callers(args, deps) -> int:
+    code = run_collect_callers(
+        args.repos, args.policy, args.latest_ref, args.work,
+        collect_only=args.collect_only, fail_on=args.fail_on,
+        max_files_per_repo=args.max_files_per_repo, max_bytes=args.max_bytes,
+        min_interval=args.min_interval, min_remaining=args.min_remaining,
+        runner=deps.runner, bytes_runner=deps.bytes_runner,
+        sleeper=deps.sleeper, time_func=deps.time_func,
+    )
+    sys.stderr.write(f"mcq-weekly: collect-callers exit={code}\n")
+    return code
+
+
 def cmd_select(args, deps) -> int:
     lo = parse_utc(args.window_from, "--from")
     hi = parse_utc(args.window_to, "--to")
@@ -201,6 +226,8 @@ def main(argv=None, *, runner=None, sleeper=None, time_func=None, table_api=None
             return cmd_collect(args, deps)
         if args.cmd == "collect-code":
             return cmd_collect_code(args, deps)
+        if args.cmd == "collect-callers":
+            return cmd_collect_callers(args, deps)
         if args.cmd == "select":
             return cmd_select(args, deps)
         return cmd_run(args, deps)

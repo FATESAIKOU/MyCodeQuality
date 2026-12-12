@@ -161,3 +161,8 @@ def _install_manifest(staged: Path, manifest_path: Path) -> None:
         fsync_dir(manifest_path.parent)
     except OSError as e:
         raise ToolError("write_failed", f"cannot publish manifest: {e.strerror}") from None
+
+
+# Public aliases (#139 PR-3). The defs keep their private names so existing importers and monkeypatch targets keep working.
+tighten = _tighten
+install_manifest = _install_manifest

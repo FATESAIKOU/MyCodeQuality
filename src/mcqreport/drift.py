@@ -15,7 +15,8 @@ import os
 import re
 
 from mcqreport.common import ToolError
-from mcqreport.drift_policy import repo_names, resolve
+# read_policy is re-exported for the reading layer (mcqweekly.collect_callers imports only this module from mcqreport).
+from mcqreport.drift_policy import read_policy, repo_names, resolve
 from mcqreport.drift_gate import ROLES, analyze_gate, normalize_if
 from mcqreport.drift_rules import (
     DEFAULT_RULES, ENTRY_KIND, ERROR, FULL_SHA_RE, INFO, INVALID, KNOWN_CODES, MAX_INT, MAX_LIST, READ_REASONS,

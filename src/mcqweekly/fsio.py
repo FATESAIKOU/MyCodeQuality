@@ -55,6 +55,19 @@ def write_new_file(path: Path, text: str) -> None:
         raise ToolError("write_failed", f"cannot write {path.name}: {e.strerror}") from None
 
 
+def write_new_bytes(path: Path, data: bytes) -> None:
+    """Create a new 0600 file (exclusive) from raw bytes, write, fsync. Fails if the path already exists."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(path, 0o600)
+    except OSError as e:
+        raise ToolError("write_failed", f"cannot write {path.name}: {e.strerror}") from None
+
+
 def replace_atomically(path: Path, text: str) -> None:
     """Write `<path>.tmp` (fsync), os.replace it onto `path`, then fsync the parent directory."""
     tmp = path.with_name(path.name + ".tmp")
