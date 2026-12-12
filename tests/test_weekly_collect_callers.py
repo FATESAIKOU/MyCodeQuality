@@ -5,13 +5,17 @@ gh argv shapes of §5.1 and records every call. No network, no real sleep, no cl
 """
 
 import json
+import os
 import random
 import re
+import stat
 import textwrap
 
 import pytest
 
 from mcqreport.common import ToolError
+from mcqreport.drift import MAX_INT, build_drift
+from mcqreport.drift_policy import read_policy
 from mcqweekly import collect_callers, fsio
 from mcqweekly.cli import main as weekly_main
 from mcqweekly.errors import TOOL_ERRORS
@@ -702,3 +706,220 @@ def test_c24_template_with_a_nonstandard_task_gate_is_refused_before_repo_reads(
     assert len(fake.calls) <= 4  # resolve + the three template files; no repo is listed or fetched
     assert not [argv for argv in fake.calls if "acme/widgets" in " ".join(argv) or "acme/gadgets" in " ".join(argv)]
     assert not (inputs["tmp"] / "work" / "runs" / "001").exists()
+
+
+# ---- #139 PR-3 review fixes: one repo's malformed listing never takes the whole run down (C-32, C-22) ------
+
+
+def _repo_rows(work, run_name="001"):
+    snap = read_json(work / "runs" / run_name / "snapshot" / "snapshot.json")
+    return {row["repo"]: row for row in snap["repos"]}
+
+
+def test_r1_repeated_listing_name_fails_only_that_repo(inputs):
+    repos = clean_repos()
+    twice = [item("quality-report.yml", CALLER), item("quality-report.yml", CALLER)]
+    repos["acme/widgets"] = {"listing_raw": json.dumps(twice)}
+    assert run(inputs, FakeGh(repos)) == 3
+    work = inputs["tmp"] / "work"
+    meta = read_json(work / "runs" / "001" / "run.json")
+    assert {r["repo"]: (r["status"], r["error"]) for r in meta["repos"]} == {
+        "acme/widgets": ("read_failed", "bad_listing"), "acme/gadgets": ("ok", None),
+    }
+    assert (work / "runs" / "001" / "drift.json").exists()
+    assert read_json(work / "out.json") == {"current": "runs/001"}
+
+
+@pytest.mark.parametrize("size", [MAX_INT + 1, 2**40, -1, 1.5, "7", True])
+def test_r3_listed_size_the_engine_cannot_take_fails_only_that_repo(inputs, size):
+    repos = clean_repos()
+    repos["acme/widgets"] = {"files": {"quality-report.yml": CALLER}, "sizes": {"quality-report.yml": size}}
+    assert run(inputs, FakeGh(repos), collect_only=True) == 3
+    rows = _repo_rows(inputs["tmp"] / "work")
+    assert (rows["acme/widgets"]["status"], rows["acme/widgets"]["error"]) == ("read_failed", "bad_listing")
+    assert rows["acme/gadgets"]["status"] == "ok"
+    policy, sha = read_policy(inputs["policy"])
+    assert build_drift(str(inputs["tmp"] / "work" / "runs" / "001" / "snapshot"), policy, policy_sha256=sha)
+
+
+def test_r2_intermediate_files_directory_is_private(inputs):
+    assert run(inputs, FakeGh(clean_repos()), collect_only=True) == 0
+    files = inputs["tmp"] / "work" / "runs" / "001" / "snapshot" / "files"
+    assert stat.S_IMODE(files.stat().st_mode) == 0o700
+
+
+def test_r4_write_failure_message_names_no_workflow_file(inputs, monkeypatch):
+    def boom(path, data):
+        raise ToolError("write_failed", f"cannot write {path.name}: File exists")
+
+    monkeypatch.setattr(collect_callers, "write_new_bytes", boom)
+    with pytest.raises(ToolError) as err:
+        run(inputs, FakeGh(clean_repos()), collect_only=True)
+    assert err.value.code == "write_failed"
+    assert "quality-report.yml" not in err.value.message
+
+
+# ---- C-34 (reading layer): the four exit-2 codes that were not triggered before (R-5) ------------------------
+
+
+def test_c34_policy_that_is_not_json_is_bad_json_before_any_gh_call(inputs):
+    policy = inputs["tmp"] / "broken.json"
+    policy.write_text("{", encoding="utf-8")
+    fake = FakeGh(clean_repos())
+    with pytest.raises(TOOL_ERRORS) as err:
+        run(inputs, fake, policy=str(policy))
+    assert err.value.code == "bad_json"
+    assert fake.calls == []
+
+
+def test_c34_policy_that_cannot_be_read_is_unreadable_before_any_gh_call(inputs):
+    fake = FakeGh(clean_repos())
+    with pytest.raises(TOOL_ERRORS) as err:
+        run(inputs, fake, policy=str(inputs["tmp"]))  # a directory: open() fails
+    assert err.value.code == "unreadable"
+    assert fake.calls == []
+
+
+def test_c34_runs_symlink_is_unsafe_path_before_any_gh_call(inputs):
+    work = inputs["tmp"] / "work"
+    elsewhere = inputs["tmp"] / "elsewhere"
+    work.mkdir()
+    elsewhere.mkdir()
+    (work / "runs").symlink_to(elsewhere, target_is_directory=True)
+    fake = FakeGh(clean_repos())
+    with pytest.raises(TOOL_ERRORS) as err:
+        run(inputs, fake)
+    assert err.value.code == "unsafe_path"
+    assert fake.calls == []
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_c34_chmod_refused_is_chmod_failed_before_any_gh_call(inputs, monkeypatch):
+    def refuse(path, mode, *args, **kwargs):
+        raise OSError(1, "Operation not permitted")
+
+    monkeypatch.setattr(fsio.os, "chmod", refuse)
+    fake = FakeGh(clean_repos())
+    with pytest.raises(TOOL_ERRORS) as err:
+        run(inputs, fake)
+    assert err.value.code == "chmod_failed"
+    assert fake.calls == []
+
+
+# ---- the review's GREEN mutants (#139 PR-3 R-6): each of these now has a test that fails when it is broken ----
+
+
+def test_r6_directory_and_symlink_entries_are_ignored_not_fetched(inputs):
+    repos = clean_repos()
+    repos["acme/widgets"] = {
+        "files": {"quality-report.yml": CALLER},
+        "extra_items": [item("docs", b"", kind="dir"), item("link.yml", b"", kind="symlink")],
+    }
+    assert run(inputs, FakeGh(repos), collect_only=True) == 0
+    rows = _repo_rows(inputs["tmp"] / "work")
+    assert rows["acme/widgets"]["status"] == "ok"
+    assert [f["name"] for f in rows["acme/widgets"]["files"]] == ["quality-report.yml"]
+
+
+def test_r6_bad_fail_on_is_refused_before_any_gh_call(inputs):
+    fake = FakeGh(clean_repos())
+    with pytest.raises(TOOL_ERRORS) as err:
+        run(inputs, fake, fail_on="fatal")
+    assert err.value.code == "bad_arguments"
+    assert fake.calls == []
+
+
+def test_r6_compare_stops_at_max_compare_and_the_rest_are_unavailable(inputs):
+    pins = [f"{i:040x}" for i in range(1, collect_callers.MAX_COMPARE + 2)]  # 31 distinct pins
+    repos = clean_repos()
+    repos["acme/gadgets"] = {"files": {}}
+    repos["acme/widgets"] = {"files": {f"w{i}.yml": pinned_caller(pin, pin) for i, pin in enumerate(pins)}}
+    fake = FakeGh(repos)
+    assert run(inputs, fake, collect_only=True, max_files_per_repo=40) == 0
+    meta = read_json(inputs["tmp"] / "work" / "runs" / "001" / "run.json")
+    assert sum("/compare/" in " ".join(call) for call in fake.calls) == collect_callers.MAX_COMPARE
+    assert (meta["pins"], meta["unavailable_pins"]) == (len(pins), 1)
+
+
+def test_r6_rate_limit_during_compare_counts_every_unanswered_pin(inputs):
+    repos = clean_repos()
+    repos["acme/widgets"] = {"files": {"quality-report.yml": pinned_caller(OLD, OLD)}}
+    # 8 calls read both repos and the template; the first compare is the 9th and is refused
+    fake = FakeGh(repos, stop_after=8)
+    assert run(inputs, fake, collect_only=True) == 3
+    meta = read_json(inputs["tmp"] / "work" / "runs" / "001" / "run.json")
+    assert meta["abort_reason"] == "rate_limited"
+    assert meta["unavailable_pins"] == 2  # OLD and LATEST: both pins are unanswered
+    assert all(r["status"] == "ok" for r in meta["repos"])
+
+
+def test_r6_rate_limit_during_compare_makes_a_full_run_incomplete(inputs):
+    repos = clean_repos()
+    repos["acme/widgets"] = {"files": {"quality-report.yml": pinned_caller(OLD, OLD)}}
+    fake = FakeGh(repos, stop_after=8)
+    assert run(inputs, fake) == 3  # a report exists, but the abort still makes the run exit 3
+    assert read_json(inputs["tmp"] / "work" / "runs" / "001" / "run.json")["abort_reason"] == "rate_limited"
+
+
+def test_r6_rate_limit_during_the_template_publishes_nothing(inputs):
+    fake = FakeGh(clean_repos(), stop_after=1)  # the resolve call passes; the first template file is refused
+    assert run(inputs, fake, collect_only=True) == 3
+    assert not (inputs["tmp"] / "work" / "runs" / "001").exists()
+    assert not (inputs["tmp"] / "work" / "out.json").exists()
+
+
+def test_r6_failed_repo_leaves_no_half_written_files_behind(inputs):
+    repos = clean_repos()
+    repos["acme/widgets"] = {
+        "files": {"quality-report.yml": CALLER, "zz.yml": CALLER}, "fetch_error": {"zz.yml": 500},
+    }
+    assert run(inputs, FakeGh(repos), collect_only=True) == 3
+    assert {r["repo"]: r["error"] for r in _repo_rows(inputs["tmp"] / "work").values()}["acme/widgets"] == "fetch_failed"
+    assert not (inputs["tmp"] / "work" / "runs" / "001" / "snapshot" / "files" / "acme__widgets").exists()
+
+
+def test_r6_dir_name_is_lowercase(inputs):
+    assert collect_callers._dir_name("Acme/Widgets") == "acme__widgets"
+
+
+def test_r6_non_json_listing_is_bad_listing_not_no_workflows(inputs):
+    repos = clean_repos()
+    repos["acme/widgets"] = {"listing_raw": "<html>Bad gateway</html>"}
+    assert run(inputs, FakeGh(repos), collect_only=True) == 3
+    rows = _repo_rows(inputs["tmp"] / "work")
+    assert (rows["acme/widgets"]["status"], rows["acme/widgets"]["error"]) == ("read_failed", "bad_listing")
+
+
+def test_r6_run_number_counts_staged_partials(inputs):
+    runs = inputs["tmp"] / "work" / "runs"
+    runs.mkdir(parents=True)
+    (runs / "001").mkdir()
+    (runs / "002.partial").mkdir()
+    assert run(inputs, FakeGh(clean_repos()), collect_only=True) == 0
+    assert (runs / "003").is_dir()
+    assert not (runs / "002").exists()
+
+
+def test_r6_qmetrics_ref_pin_is_compared_too(inputs):
+    other = "3" * 40
+    repos = clean_repos()
+    repos["acme/widgets"] = {"files": {"quality-report.yml": pinned_caller(OLD, other)}}
+    assert run(inputs, FakeGh(repos), collect_only=True) == 0
+    behind = read_json(inputs["tmp"] / "work" / "runs" / "001" / "snapshot" / "snapshot.json")["behind"]
+    assert set(behind) == {OLD, other, LATEST}
+
+
+def test_r6_pins_of_other_repos_are_never_compared(inputs):
+    other_tool = textwrap.dedent(f"""\
+        name: unrelated
+        on: push
+        permissions: {{}}
+        jobs:
+          run:
+            uses: acme/other-tool/.github/workflows/build.yml@{OLD}
+        """).encode()
+    repos = clean_repos()
+    repos["acme/widgets"] = {"files": {"unrelated.yml": other_tool}}
+    assert run(inputs, FakeGh(repos), collect_only=True) == 0
+    behind = read_json(inputs["tmp"] / "work" / "runs" / "001" / "snapshot" / "snapshot.json")["behind"]
+    assert set(behind) == {LATEST}

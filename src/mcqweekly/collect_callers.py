@@ -66,6 +66,12 @@ def _is_count(value) -> bool:
     return type(value) is int and 0 <= value <= MAX_INT
 
 
+def _repeats_a_name(items: list) -> bool:
+    """A listing that names the same entry twice cannot be trusted; the repo is read_failed, the run goes on (R-1)."""
+    names = [item.get("name") for item in items if isinstance(item, dict) and isinstance(item.get("name"), str)]
+    return len(set(names)) != len(names)
+
+
 def _abort_reason(error) -> str:
     return "rate_limited" if isinstance(error, RateLimitStop) else "quota_unknown"
 
@@ -196,7 +202,7 @@ class _Reader:
             items = json.loads(stdout)
         except (ValueError, RecursionError):
             raise _RepoFail("bad_listing") from None
-        if not isinstance(items, list):
+        if not isinstance(items, list) or _repeats_a_name(items):
             raise _RepoFail("bad_listing")
         entries = [self._entry(item) for item in items]
         return [entry for entry in entries if entry is not None]
@@ -210,7 +216,8 @@ class _Reader:
             self.dropped_names += 1
             return None
         size, sha = item.get("size"), item.get("sha")
-        if type(size) is not int or size < 0 or not isinstance(sha, str) or not BLOB_SHA_RE.fullmatch(sha):
+        # Over MAX_INT is refused here too: the engine would reject the whole snapshot (bad_snapshot) and take every repo down.
+        if not _is_count(size) or not isinstance(sha, str) or not BLOB_SHA_RE.fullmatch(sha):
             raise _RepoFail("bad_listing")
         return {"name": item["name"], "size": size}
 
@@ -231,8 +238,12 @@ class _Reader:
         target = self.snap_dir / rel
         if not os.path.realpath(target).startswith(os.path.realpath(self.snap_dir) + os.sep):
             raise _RepoFail("bad_listing")
-        ensure_private_dir(target.parent, parents=True)
-        write_new_bytes(target, data)
+        try:
+            ensure_private_dir(self.snap_dir / "files")
+            ensure_private_dir(target.parent)
+            write_new_bytes(target, data)
+        except ToolError as e:  # these messages name the repo dir or the workflow file, which are private (R-4)
+            raise ToolError(e.code, "cannot store a snapshot file") from None
 
 
 def _read_all(reader: _Reader, pacer: Pacer, repos: list[str]) -> tuple[list[dict], str | None]:
