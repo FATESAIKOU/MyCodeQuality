@@ -42,11 +42,13 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 |---|---|---|
 | `collect`（線上） | `gh api --paginate repos/{repo}/actions/artifacts?per_page=100`（列 artifact）；`gh api repos/{repo}/actions/artifacts/{id}/zip`（下載）；母體檢查（未加 `--no-missing-check`、非 `--offline` 時）經 `load_population` 呼叫 `gh issue list -R {repo} --state closed …` | actions:read、issues:read |
 | `collect-code` | `gh api --paginate repos/{repo}/actions/artifacts?per_page=100`（列）；`gh api repos/{repo}/actions/artifacts/{id}/zip`（下載）；`gh api repos/{repo}/commits/{rev}`（解 commit 日期，快取未命中時） | actions:read、contents:read |
+| `collect-callers` | `gh api repos/{repo}/contents/.github/workflows`（列目錄；404 時再以 `gh api repos/{repo} --jq .full_name` 確認）；`gh api -H "Accept: application/vnd.github.raw+json" repos/{repo}/contents/{path}`（取檔）；MCQ 公開 repo 的 `gh api repos/{mcq}/commits/{ref}`（解析 `--latest-ref`，非 SHA 時）、範本三檔、`gh api repos/{mcq}/compare/{pin}...{latest}`（每個不同 pin 一次） | 各專案 repo：contents:read；MCQ 公開 repo：唯讀 |
 | `select` | `gh issue list -R {repo} --state closed --search … --json …`（只有這一種呼叫，不列 artifact） | issues:read |
 | `run`（備援） | `gh api graphql`（issue 的 labeled／unlabeled 事件與 connected／cross-referenced 時間線）；`gh api /repos/{r}/pulls/{n}`、`…/pulls/{n}/reviews`、`…/pulls/{n}/commits`、`…/issues/{n}/comments`；`gh api --paginate /repos/{r}/actions/runs?event=pull_request`、`…/actions/runs/{id}/attempts/{k}`、`…/attempts/{k}/jobs` | issues:read、pull-requests:read、actions:read |
 
 - `gh api rate_limit` 是額度查詢（`pacing.py`），各子命令都會用到，不需要任何額外權限。
 - `run` 的 `fetch` 沒有直接呼叫 `contents` 端點，所以表中沒有 contents:read；`collect-code` 才需要（`commits/{rev}`）。
+- `collect-callers` 只需要各專案 repo 的 `contents: read`（不需要 `actions`、`issues`、`pull-requests`、`workflows` 寫入權限）。目前彙總身分（`collect`、`collect-code` 用）只有 `actions: read`／`issues: read`（`collect-code` 另有 `contents: read`），要跑 `collect-callers` 需營運面另外授權。
 - 以上皆只讀，MCQ 不寫入或觸發任何東西。跨 repo 讀取身分（GitHub App 或 PAT）由營運面決定；token 只應出現在需要它的步驟的環境變數裡，不寫進檔案或 log。
 
 ### 額度與預算
@@ -194,3 +196,60 @@ mcq-weekly collect-code \
 - 以 10 個 repo、每週每 repo 去重＋截斷後候選數 $M \le K$（預設 $K=5$；兩週無 `--prev` 時每 repo 最多 $2K$ 份）計：冷快取為 $10$ 次列表 + 每保留候選 $2$ 次 REST（1 次 zip 下載 + 1 次 `commits/{rev}`），上限約 $10 + 40K$ 次 REST（$K=5$ 上限約 210 次 REST，在 `--min-interval 3` 下約 10.5 分鐘；實際常見 $M \le 5$ 時更低）；暖快取重跑約 10 次 REST。
 - 截斷取捨：若舊 commit 在同一週內被重跑超過 `K` 次且 `created_at` 比最新 commit 還新，可能漏掉真正最新 commit 的 artifact。
 - 排程所需跨 repo 讀取身分由營運面決定。
+
+## `mcq-weekly collect-callers`（呼叫端漂移讀取層，#139）
+
+讀取各專案 repo 的 `.github/workflows/` 下、指向 MCQ 入口的呼叫端檔，連同 MCQ 最新版範本與一份政策，組成快照目錄，再交給 `mcq-report drift` 的引擎比對。一站式，**唯讀**：不開 issue、不 comment、不寫任何 repo。
+
+### 用法
+
+```text
+mcq-weekly collect-callers \
+  --repos <repos.json> \
+  --policy <policy.json> \
+  --latest-ref <tag 或 40 碼 SHA> \
+  --work <目錄> \
+  [--collect-only] \
+  [--fail-on warn|error] \
+  [--max-files-per-repo 20] \
+  [--max-bytes 262144] \
+  [--min-interval 3] \
+  [--min-remaining 2500]
+```
+
+- `--latest-ref` 必填：由呼叫端傳入（例如發佈流程的 tag）；讀取層不猜「最新」。非 40 碼 SHA 時先解析成 commit。
+- `--policy` 的 `mcq_repo` 必填；政策的 `repos` 鍵必須都在 `--repos` 清單內，否則 exit 2 `bad_policy`。政策內容見 `docs/design-notes/139-caller-drift.md` §4.2。
+- `--max-files-per-repo`（1–50）：一個 repo 的 `.yml`／`.yaml` 檔超過時該 repo 記 `read_failed`（`too_many_files`），不截斷。
+- `--max-bytes`（1024–262144）：實際讀到的位元組超過者標 `too_large`，不納入判讀。
+- `--collect-only`：只發佈 `runs/<NNN>/snapshot/` 與 `run.json`，不比對、不切換 `out.json`；可把快照交給 `mcq-report drift --snapshot`。
+
+### 讀取的範圍與限制
+
+- 只讀各 repo **預設分支**的 workflow；不在預設分支的呼叫端看不到。
+- 列目錄 404 時會再確認 repo 是否存在可讀：確認不了＝`not_found_or_no_access`，不會被當成「沒有 workflow」。
+- v1 看不到以 `git clone --branch <tag>`、`git+https://…@<ref>`、`pip install …@<ref>` 取用 MCQ 的 workflow。
+- 目前一次執行處理的是 N 個專案 repo；落後數以 `gh api compare` 取得，每個不同 pin 一次，最多 30 個（超過者記 `unavailable`）。
+
+### `--work` 佈局
+
+```text
+<work>/
+  runs/<NNN>/
+    snapshot/                      # snapshot.json、template/、files/<owner>__<repo>/<name>（0600）
+    drift.json  drift.md           # --collect-only 省略
+    run.json                       # gh 次數、各 repo 狀態與代碼、丟棄的檔名數（無時間戳）
+  out.json                         # {"current": "runs/<NNN>"}（--collect-only 不切換）
+```
+
+寫入先到 `runs/<NNN>.partial/`，全部完成才更名為 `runs/<NNN>`；寫入途中失敗時 `.partial` 盡力移除，`out.json` 不動。`--work` 位於 git 工作樹內 → exit 2 `private_in_repo`，且在任何 `gh` 呼叫之前。
+
+### Exit Code
+
+- `0`：無漂移，且讀取完整。
+- `2`：參數或輸入錯誤（政策、`--repos`、`--latest-ref` 無法解析、範本無法解析、`--work` 位於 git 樹內、寫檔失敗）。在建立任何 run 目錄之前失敗者不發佈任何東西。
+- `3`：讀取不完整（有 repo `read_failed`，或限流／額度中止）且沒有達門檻的漂移。
+- `4`：有未豁免、嚴重度 ≥ `--fail-on` 的漂移（報告已產出）。與 `3` 同時成立時以 `4` 為準；兩者都記在 `drift.json` 的 `summary`。
+
+### 額度估計
+
+設 $R$ 為 repo 數、$F$ 為每 repo 取到的 workflow 檔數、$P$ 為不同 pin 數：總呼叫數約為 $R$（列目錄）＋ 404 時的確認（至多 $R$）＋ $\sum F$（取檔）＋ 4（解析 ref 與範本三檔）＋ $P$（compare，上限 30）。典型 $R=10$ 約 50–80 次 REST；`--max-files-per-repo` 預設 20 時最壞約 254 次，在 `--min-interval 3` 下約 13 分鐘。

@@ -341,6 +341,7 @@ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"])' out/i
 3. 那個 PR 的 CI 與一次 `workflow_dispatch` 試跑，確認 artifact 名稱與 `index.json` 正常。
 4. 使用方從 `index.json` 的 `qmetrics_ref`、`tool_version` 與 score 的 `config_digest` 看出定義在哪一刻變了，**不要把升版前後的數字直接相比**。報告與週表的 `schema_version` 由 1 升到 2（D-13）：`mcq-report table` 只收報告版號 2（v1 整批 exit 2 `bad_schema_version`）；`mcq-report compare` 只比同版（1 對 1、2 對 2），混版 exit 2 `bad_schema_version`。**第一次 v1 對 v2 的比較會 exit 2**：要比，請用兩邊都是同一版的週表（舊表用當時的工具產出）。
 5. `uses:` 不寫 `@main` 或 `@v4` 這種會移動的 ref；workflow 內的第三方 action 一律用完整 SHA，並在後面的註解寫版本號。
+6. 要檢查各 repo 是否已升版，可用 `mcq-weekly collect-callers`（唯讀，讀各 repo 的 `quality-report.yml` 並與最新 tag 的範本比對；用法見 [weekly-driver.md](weekly-driver.md)）。**v1 不檢查**以 `git clone`、`git+https://…@<ref>` 或 `pip install …@<ref>` 取用 MCQ 的 workflow 或腳本；這些消費形式的 pin 不在報告內。
 
 ## 9. 導入到一個 repo
 

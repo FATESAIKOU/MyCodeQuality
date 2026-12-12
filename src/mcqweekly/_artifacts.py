@@ -82,7 +82,7 @@ def list_artifacts(counting, repo: str) -> tuple[list[dict] | None, str | None]:
         return None, "list_failed"
 
 
-def _tighten(path: Path) -> None:
+def tighten(path: Path) -> None:
     """Cache hygiene: directories 0700, regular files 0600, and no symlink anywhere inside (exit 2)."""
     os.chmod(path, 0o700)
     for entry in os.scandir(path):
@@ -154,10 +154,15 @@ def extract_zip(data: bytes, target: Path) -> None:
             raise ArtifactFail("download", "bad_zip") from None
 
 
-def _install_manifest(staged: Path, manifest_path: Path) -> None:
+def install_manifest(staged: Path, manifest_path: Path) -> None:
     """Move the staged manifest over the previous one. Called only after publish succeeded (#85)."""
     try:
         os.replace(staged, manifest_path)
         fsync_dir(manifest_path.parent)
     except OSError as e:
         raise ToolError("write_failed", f"cannot publish manifest: {e.strerror}") from None
+
+
+# Old private spellings, kept so existing importers and monkeypatch targets keep working (#139 PR-3).
+_tighten = tighten
+_install_manifest = install_manifest
