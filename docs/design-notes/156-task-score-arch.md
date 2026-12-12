@@ -132,13 +132,14 @@
 ### 2.4 額度與耗時（估計，標明推論）
 
 - 假設（無來源，待 §10.3 實測）一週約 400 張票、平均 1.3 個已合併 PR → 約 520 PR → 最多 1,040 個點；鏈式去重後估約 600–800 個（推論，未測；去重率取決於 repo 是否連續合併）。注意 `weekly-driver.md` 的 400 是下載次數，不是票數。
-- **rebase 偵測的 API 呼叫（v1，本版重算）**：**判定 N 要對每個已合併 PR 查一次 `pulls/<n>/commits`**（不查就不知道 N；上一版只算了多 commit 的 PR，漏了其餘）。N 大於 1 且 ≤ `N_max`（50）的 PR，再做鏈查詢：merge commit（2 個親）0 次額外（取回合併 commit 即見親數）；單親（squash、rebase、快轉都是單親）N 次（從合併 commit 起每步 1 次）。N > `N_max` 的 PR 不做鏈查詢（`rebase_unchecked`）。
-  - 假設（無來源，待 §10.3 實測）：約 520 個已合併 PR；約三成多 commit（≈156 個）、平均 N＝3、全當單親（保守）。**估計**：520（判定 N）＋156×3（鏈）＝**988 次**，`--min-interval 3` 約 **49.4 分鐘**。（上一版寫 624 次、31.2 分鐘，少算 364 次；再前一版 310 次。）
-  - **上限（有 `N_max` 才成立）**：呼叫數 ≤ P＋Σ min(Nᵢ, 50)（P＝已合併 PR 數）。以同一組假設（156 個多 commit PR 全是單親且 N 全達上限）：520＋156×50＝**8,320 次，約 416 分鐘**。這是理論上限，不是預期值；實際由 `--min-remaining` 與限流立即中止（C-10）擋住，被擋的 PR 記 `fetch_failed`、票 `partial`，不會靜默算出分數。
+- **rebase 偵測的 API 呼叫（v1，本版重算）**：**判定 N 要對每個已合併 PR 查一次 `pulls/<n>/commits`**（不查就不知道 N；上一版只算了多 commit 的 PR，漏了其餘）。**另外每個已合併 PR 要查一次 `commits/<merge_sha>`**（取 base＝第一親，並讀親數；`pulls/<n>/commits` 回的是 PR 分支上的 commit，不含合併 commit 的親，上一版漏算這一項）。N 大於 1 且 ≤ `N_max`（50）的 PR，再做鏈查詢：merge commit（2 個親）0 次額外（上一次 `commits/<merge_sha>` 已見親數）；單親（squash、rebase、快轉都是單親）鏈共 N 步，**但第一步就是上述的 `commits/<merge_sha>`，不重複計**，額外只有 N−1 次。N > `N_max` 的 PR 不做鏈查詢（`rebase_unchecked`）。
+  - 假設（無來源，待 §10.3 實測）：約 520 個已合併 PR；約三成多 commit（≈156 個）、平均 N＝3、全當單親（保守）。**估計**：520（`pulls/<n>/commits` 判定 N）＋520（`commits/<merge_sha>` 取 base 與親數）＋156×(3−1)（鏈的其餘步）＝520＋520＋312＝**1,352 次**，`--min-interval 3` 約 1,352×3÷60＝**67.6 分鐘**。（上一版寫 988 次、49.4 分鐘，漏算 base 查詢 520 次；更早 624 次、310 次。）
+  - **上限（有 `N_max` 才成立）**：呼叫數 ≤ 2P＋Σ(min(Nᵢ, 50)−1)（P＝已合併 PR 數；和只對單親且 N>1 的 PR 取）。以同一組假設（156 個多 commit PR 全是單親且 N 全達上限）：2×520＋156×49＝1,040＋7,644＝**8,684 次，約 434.2 分鐘**（8,684×3÷60）。這是理論上限，不是預期值；實際由 `--min-remaining` 與限流立即中止（C-10）擋住，被擋的 PR 記 `fetch_failed`、票 `partial`，不會靜默算出分數。
   - **`N_max`＝50 的理由與風險（PM 裁定）**：沒有 N 的上限就沒有呼叫數上限（一個 40 commit 的 PR 就多 +37 次）。超過 50 個 commit 的 PR 預期極少見，且多半是長壽分支、常以 merge 或 squash 合併（推論，無來源，待 §10.3 (e) 實測）。風險：超過 50 個 commit 又被 rebase／快轉合併的 PR 不會被偵測，Δ 只含最後一個 commit 的變動（少算，不自知）；緩解：狀態 `rebase_unchecked` 讓它可見，`summary.rebase_unchecked_prs` 計數，§10.3 (e) 驗收時看比例。
-  - **候選優化（不在 v1）**：`src/taskquality/fetch.py:703` 在 `collect` 時已對每個 PR 抓取 commit 列表，但 `fetch.py:806-815` 的 snapshot 只存 `head_sha` 與 `merge_commit_sha`；日後可在 snapshot 加選填鍵（commit 數與每個 commit 的 author／date／subject），`collect-arch-delta` 直接讀，省下 520 次 `pulls/<n>/commits`。這屬 snapshot 契約變更（§5.1「`taskquality` 零改動」不再成立），**另案**，v1 不做。
+  - **候選優化（不在 v1）**：`src/taskquality/fetch.py:703` 在 `collect` 時已對每個 PR 抓取 commit 列表，但 `fetch.py:806-815` 的 snapshot 只存 `head_sha` 與 `merge_commit_sha`；日後可在 snapshot 加選填鍵（commit 數與每個 commit 的 author／date／subject），`collect-arch-delta` 直接讀，省下 520 次 `pulls/<n>/commits`（N＝1 的 PR 也不必再查；N>1 時仍需逐 commit 欄位，不能靠 `commits` 計數取代）。這屬 snapshot 契約變更（§5.1「`taskquality` 零改動」不再成立），**另案**，v1 不做。
+  - **以 `pulls/<n>` 取代 N 判定的結論（v1 不採用／日後優化）**：`pulls/<n>` 回應含 `commits` 計數與 `merge_commit_sha`，但現有 `fetch.py:631-664` 只在 `collect` 內讀它，snapshot 只存 `head_sha`、`merge_commit_sha`，`collect-arch-delta` 取不到；若在 `collect-arch-delta` 另查 `pulls/<n>` 仍是每 PR 一次，與 `pulls/<n>/commits` 呼叫數相同、無節省；且它不給 base（`base.sha` 是 PR 建立或最後同步時的 base 分支位置，不是合併 commit 的第一親，rebase／squash 後不可信），所以 `commits/<merge_sha>` 省不掉。**採「日後優化」**（與上一項同屬 snapshot 變更，另案）；v1 **照 1,352 次算，不放寬偵測**。
   - 額度處理：沿用 `--min-remaining`（§5.2、C-10）與限流立即中止（等價於呼叫數上限）；中止或單步取不到 → 該 PR `fetch_failed`（Δ `None`），票 `partial`、`code_quality: None`（§2.3）。計入 `collect-arch-delta` 的額度與耗時（§10.3 驗收）。
-- 重用 artifact：每個點 1 次列表分頁（每 repo 每週 1 次，可快取）＋1 次下載（沿用 `--min-interval 3` 約 20 次／分）→ 700 次下載約 35 分鐘（加偵測估計約 84 分鐘）；**最壞情形**（1,040 個點全不去重、全下載）約 52 分鐘（加偵測估計約 101 分鐘）。（偵測的理論上限見上，不併入這兩個數字。）**這比 `collect-code` 的 10 分鐘大，且它必須排在全體架構週報之後**（§7）。
+- 重用 artifact：每個點 1 次列表分頁（每 repo 每週 1 次，可快取）＋1 次下載（沿用 `--min-interval 3` 約 20 次／分）→ 700 次下載約 35 分鐘（加偵測估計約 103 分鐘）；**最壞情形**（1,040 個點全不去重、全下載）約 52 分鐘（加偵測估計約 120 分鐘）。（偵測的理論上限見上，不併入這兩個數字。）**這比 `collect-code` 的 10 分鐘大，且它必須排在全體架構週報之後**（§7）。
 - 補算（第二階段選配）：每個點一次 `qmetrics repo`；單次耗時**未測**，列為驗收項目（§10.3）。v1 只下載 artifact，因此 v1 的 artifact 命中率直接決定可算比例，列為驗收項。
 - 因此 `collect-arch-delta` 要自己有 `--min-interval`／`--min-remaining` 與 `--offline`，行為與 `collect-code` 相同（§5.2）。
 
@@ -290,7 +291,7 @@ ratio_i = num_i / den_i
 
 **決定（PM 裁決）：`mcq-weekly-compare` 本版不動**——`metrics` 不新增指標、輸出 `schema_version` 維持 1、`mcq-report compare` 的程式與輸出位元組不變。`code_quality` 的跨週對照在 v1 由「看兩份週表的 summary」做，不由 compare 自動比。
 
-**理由（觀察，不是契約）**：目前已知讀取端以固定名稱清單驗證 compare 的 metrics，新增一個指標就會被整份拒絕；若只在有 `--arch-delta` 時才輸出新指標，輸出形狀隨旗標變，同樣會被拒。MCQ 現行 compare 輸出已有 21 個指標（#101），該端認 18 個——現況是否已不相容要由下游確認（§1.1 末、Q-9），所以 #101 不能當先例。
+**理由（觀察，不是契約）**：目前已知讀取端以固定名稱清單驗證 compare 的 metrics，新增一個指標就會被整份拒絕；若只在有 `--arch-delta` 時才輸出新指標，輸出形狀隨旗標變，同樣會被拒。MCQ 現行 compare 輸出已有 21 個指標（#101），該端認固定清單（數量見 Q-9）——現況是否已不相容要由下游確認（§1.1 末、Q-9），所以 #101 不能當先例。
 
 **後續另案（需與下游同步升版）**：compare 要納入 `code_quality_delta`／`arch_delta_sum`，須另開單，觸發條件為 (a) 下游確認其讀取端對 compare 的處理方式（實際讀取、版本、指標清單）且 (b) 與它排好「讀取端先收新指標清單／新 `schema_version`，再換 MCQ 輸出」的順序。屆時的形狀草案（不在本單做）：兩邊 summary 都有值、`*_null_rows` 皆 0、兩邊 `formula` 完全相同才給 `delta`，否則 `delta: null` 並帶 `formula_mismatch`；並升 `mcq-weekly-compare` 的 `schema_version`。見 D-7。
 
@@ -324,11 +325,11 @@ ratio_i = num_i / den_i
 要求兩條**硬**相依（前者完成、通過後才能起後者；兩條互相獨立）：
 
 - **(i) 全體架構週報早於成本週報**：各 repo 的 `code-quality-report`（`push` 與週一 cron 產生 artifact）→ `mcq-weekly collect-code`（約 10 分鐘，`weekly-driver.md` 額度估計）→ `mcq-report arch-weekly`。這是「全體架構分數在成本週報前出」的要求。
-- **(ii) 任務 Δ 鏈早於成本週報**：`mcq-weekly collect`（任務 artifact，約 21 分鐘）→ `mcq-weekly collect-arch-delta`（§2.4 估 35 分鐘上下，加偵測估計約 84 分鐘，未測）→ `mcq-report table --arch-delta …`（純函式，秒級）→ 成本週報消費週表。**`collect-arch-delta` 必須與 `collect` 在同一個工作目錄（同一個 `--work`、同一個 job）**：它的輸入是 `collect` 取到的任務快照（§5.2），不是 `collect-code` 或 `arch-weekly` 的輸出。
+- **(ii) 任務 Δ 鏈早於成本週報**：`mcq-weekly collect`（任務 artifact，約 21 分鐘）→ `mcq-weekly collect-arch-delta`（§2.4 估 35 分鐘上下，加偵測估計約 103 分鐘，未測）→ `mcq-report table --arch-delta …`（純函式，秒級）→ 成本週報消費週表。**`collect-arch-delta` 必須與 `collect` 在同一個工作目錄（同一個 `--work`、同一個 job）**：它的輸入是 `collect` 取到的任務快照（§5.2），不是 `collect-code` 或 `arch-weekly` 的輸出。
 
 **選配（不列為要求）**：(i) 與 (ii) 之間沒有資料相依。`collect-code` 與 `collect-arch-delta` 若共用同一個 `--work`，後者可重用前者已下載的 code artifact 快取而省下載；各自獨立的 job（工作目錄不共用）也完全可行，只是多下載。
 
-需求（寫給下游排程單的 reviewer，原樣可轉）：(a) 排程要表達 (i)、(ii) 兩條相依（不是同時啟動）；(b) `collect-arch-delta` 要求的 gh 權限：對各目標 repo 讀 Actions artifact（已有）；補算（第二階段選配，§2.2）才要讀 commit／contents（Q-2）；(c) 時間窗不由 MCQ 決定；MCQ 只保證各步驟在同一個 `--work` 下可 `--offline` 重跑、輸出位元組穩定；(d) **下游自行處理**：週表 job 現有的時間上限是否容得下 `collect`（約 21 分鐘）加 `collect-arch-delta`（估 35～52 分鐘，加偵測估計約 84～101 分鐘，未測），以及是否拆 job 或調整時段，依下游架構師審查的觀察需要下游另開單調整，MCQ 不替它定。
+需求（寫給下游排程單的 reviewer，原樣可轉）：(a) 排程要表達 (i)、(ii) 兩條相依（不是同時啟動）；(b) `collect-arch-delta` 要求的 gh 權限：對各目標 repo 讀 Actions artifact（已有）；補算（第二階段選配，§2.2）才要讀 commit／contents（Q-2）；(c) 時間窗不由 MCQ 決定；MCQ 只保證各步驟在同一個 `--work` 下可 `--offline` 重跑、輸出位元組穩定；(d) **下游自行處理**：週表 job 現有的時間上限是否容得下 `collect`（約 21 分鐘）加 `collect-arch-delta`（估 35～52 分鐘，加偵測估計約 103～120 分鐘，未測），以及是否拆 job 或調整時段，依下游架構師審查的觀察需要下游另開單調整，MCQ 不替它定。
 
 ## 8. 需要決定的事
 
@@ -432,7 +433,7 @@ ratio_i = num_i / den_i
 | Q-3 | 各目標 repo 的合併方式是 squash／merge commit，還是有 rebase-merge？是否有 PR 會直接 push 到 main 而不經 PR？ | 依下游審查，下游某 repo 允許 rebase-merge（其他 repo 未查）：多 commit 的 rebase-merge 以結構法偵測並標 `rebase_merged`（C-6）；假設都經 PR；不符的票在實算中以 `status` 標出 |
 | Q-4 | 讀取端是否打算讀週表新增的 `code_quality` 鍵？若是，**誰**組合最終任務分數、承載在週表哪個欄位或另一個檔？是否接受「週表不升版、新鍵為選填且只在給了 `--arch-delta` 時出現、`formula` 在頂層」？ | 接受；讀取端另開單時只加選填讀取，不改既有檢查 |
 | Q-5 | 讀取端若要比較兩週的 `code_quality_delta`（v1 compare 不提供，D-7），是否接受「兩邊 `formula` 完全相同才可比」的規則？ | 接受 |
-| Q-6 | 下游何時需要第一版數字（「全體架構分數盡量在成本週報前出」只給了相對順序）？成本週報排程能否表達「全體架構週報 → 任務 Δ → 週表 → 成本週報」的相依（§7）？任務 Δ 一步估 35 分鐘（加偵測約 84 分鐘，未測），排程上限是否容得下？ | 能；不能就把任務 Δ 拆成獨立 job，下游成本週報以「該檔存在與否」分支（沒有就 `code_quality` 全 `null`、週報照出） |
+| Q-6 | 下游何時需要第一版數字（「全體架構分數盡量在成本週報前出」只給了相對順序）？成本週報排程能否表達「全體架構週報 → 任務 Δ → 週表 → 成本週報」的相依（§7）？任務 Δ 一步估 35 分鐘（加偵測約 103 分鐘，未測），排程上限是否容得下？ | 能；不能就把任務 Δ 拆成獨立 job，下游成本週報以「該檔存在與否」分支（沒有就 `code_quality` 全 `null`、週報照出） |
 | Q-7 | 假設的週量級（約 400 次下載、票量待實測），下游是否有「單一 job 時間上限」或「`gh` 額度共用」的限制，會影響 `--min-interval 3` 的假設？ | 沿用 `--min-interval 3`、`--min-remaining 2500` |
 | Q-8 | （已取消）原問「`cap` 夾值是否可接受」。PM 裁定 v1 不夾值（§4.2） | `task_score` 另案時才問 k 與夾值 |
 | Q-9 | 下游讀取端是否實際讀取 `mcq-weekly-compare` 輸出？若讀，它目前 pin 的 MCQ 版本、以及它以固定 18 個指標名驗證的清單，是否與 MCQ 現行輸出（21 個指標，#101 的三個 CI 成本欄）對得上？若已不相容，是否要同步升 compare schema？ | 下游先確認是否實際讀 compare；在確認前 MCQ 本單不動 compare（D-7 甲） |
@@ -503,7 +504,7 @@ ratio_i = num_i / den_i
 | 高-1 `fetch_failed` 落入 C-5(3) 變成 `ok`＋架構項 0，與 §2.1、§2.4 矛盾 | 高（PM 裁定） | 原因分兩類：缺資料（`fetch_failed`、`no_artifact`）與結構性不可算；C-5(3) 只適用結構性；缺資料一律票 `partial`、`code_quality: None`；新增 C-5(4)、T7、測試（限流中止後的票 → `partial`）與改壞例；§2.1、§2.4、§4.4、§8 D-3 同步 | §2.1、§2.3、§2.4、§4.3、§4.4、§5.3、§8、C-5 |
 | 中-1 額度漏算判定 N；「上限」無上限 | 中 | 重算：520 次判定 N＋468 次鏈＝988 次、約 49.4 分鐘（原 624 次、31.2 分鐘）；`N_max`＝50（PM 裁定），超過 → `rebase_unchecked`、Δ 照算、`summary.rebase_unchecked_prs`；真上限 8,320 次（理論值）；寫明理由與風險；候選優化（snapshot 加選填鍵）列為另案；§7 時間同步（66→84、83→101 分） | §2.1、§2.4、§5.3、§7、C-6、C-7 |
 | 中-2 比對方向未寫明 | 中 | 寫明鏈新→舊、列表舊→新，反轉其一對齊；C-6 加測試資料須互逆與改壞例；臨時 git repo 驗證貼於 §2.1 | §2.1、C-6 |
-| 低-1 §1.1 仍列下游讀取欄位 | 低 | 第 38 行改中性寫法；「18 個」只留在 Q-9；全檔 grep | §1.1 |
+| 低-1 §1.1 仍列下游讀取欄位 | 低 | 第 38 行改中性寫法；「18 個」只留在 Q-9；全檔 grep（**更正**：當時 §5.5 仍有「18 個」，第八輪才改為固定清單） | §1.1 |
 | 低-2 §15 低-5 紀錄不符；D-2／D-3 白話段 | 低 | 更正紀錄；白話段只存在 owner summary，本版逐字沿用、不改動；設計內 D-2／D-3 條目與其一致 | §15、§8 |
 | 低-3 過期 owner summary | 低 | 不屬公開 repo；於報告提醒 PM 歸檔 | — |
 | 低-4 §2.4 用語 | 低 | 改為「多 commit 的 PR」並重算 | §2.4 |
@@ -519,3 +520,10 @@ ratio_i = num_i / den_i
 | 低 C-10 `rate_limited` 不在列舉 | 低 | 明寫為執行層級記錄，PR `status` 為 `fetch_failed`（不加進列舉） | C-10 |
 | 低 `rebase_unchecked` 票層不可見 | 低 | Δ 照算；票層選填 `flags`、md 加註、summary 計數 | §2.3、§5.3 |
 | 低 公開檔措辭 | 低 | 「使用者」「協調者」「排程的唯讀憑證」改中性（使用者、協調者、排程的唯讀憑證）；全檔 grep | 全檔 |
+
+## 18. 審查回應表（第七輪：確認審查，head `153c658`）
+
+| 審查發現 | 嚴重度 | 處理 | 章節 |
+|---|---|---|---|
+| 中-1 額度漏算每個已合併 PR 的 `commits/<merge_sha>`（取 base 與親數） | 中 | 補上；與鏈的第一步合併計（不重複），重算：520＋520＋156×(3−1)＝1,352 次、約 67.6 分鐘；上限 2P＋Σ(min(N,50)−1)＝8,684 次、約 434.2 分鐘；§7 與 Q-6 時間同步（84→103、101→120 分）；以 `pulls/<n>` 取代 N 判定：v1 不採用，列日後優化（snapshot 契約，另案），不放寬偵測 | §2.4、§7、Q-6 |
+| 低 §5.5「18 個」；§16 紀錄與實際不符 | 低 | §5.5 改「固定清單（數量見 Q-9）」；§16 低-1 加更正 | §5.5、§16 |
