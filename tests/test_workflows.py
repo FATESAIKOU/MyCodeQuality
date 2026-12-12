@@ -5,7 +5,9 @@ PyYAML reads the bare key `on` as the boolean True (YAML 1.1), so the trigger bl
 """
 
 import json
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -157,7 +159,7 @@ def test_c_p10_ci_runs_actionlint_on_both_workflows():
     text = CI.read_text(encoding="utf-8")
     assert "ACTIONLINT_SHA256" in text
     assert "sha256sum -c" in text
-    assert "actionlint .github/workflows/code-quality-report.yml .github/workflows/task-quality-report.yml" in text
+    assert "actionlint .github/workflows/code-quality-report.yml .github/workflows/quality.yml .github/workflows/task-quality-report.yml" in text
 
 
 # --- C-P12 ------------------------------------------------------------------------
@@ -306,7 +308,7 @@ def test_m2_actionlint_version_and_checksum_are_literal_in_ci():
 
 def test_m2_ci_lint_step_runs_actionlint_and_nothing_else():
     step = step_named(load(CI), "test", "Lint periodic-report workflows")
-    assert step["run"] == "actionlint .github/workflows/code-quality-report.yml .github/workflows/task-quality-report.yml"
+    assert step["run"] == "actionlint .github/workflows/code-quality-report.yml .github/workflows/quality.yml .github/workflows/task-quality-report.yml"
 
 
 # --- runs-on input (#48) -----------------------------------------------------------
@@ -385,3 +387,271 @@ def test_i138_periodic_example_task_if_has_the_same_gate_as_the_template():
     assert GATE_TEXT in example and GATE_TEXT in template
     assert author_gate(example) is not None
     assert author_gate(example) == author_gate(template)
+
+
+# --- #141 PR-W: quality.yml joins the reusable-entry contract (C-1..C-7, C-11) -------------
+
+QUALITY = WORKFLOWS / "quality.yml"
+KNOWN_ENTRIES = {CODE, TASK, QUALITY}
+QUALITY_ALLOW_DEFAULT = "quality:arch-ok"
+GATE_IF = "${{ inputs.fail-on == 'q1' && github.event_name == 'pull_request' }}"
+
+
+def is_entry(doc):
+    trig = trigger(doc)
+    return isinstance(trig, dict) and "workflow_call" in trig
+
+
+def entries_in(folder):
+    """Every workflow file in `folder` that is a reusable entry (has a workflow_call trigger)."""
+    paths = sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")])
+    return [p for p in paths if is_entry(load(p))]
+
+
+ENTRIES = entries_in(WORKFLOWS)
+
+
+# Each clause maps (path, parsed doc) to a list of failure messages; an empty list means it passes.
+
+def c1(path, doc):
+    spec = trigger(doc)["workflow_call"]["inputs"].get("qmetrics-ref", {})
+    if spec.get("required") is not True or "default" in spec:
+        return ["C-1 qmetrics-ref must be required: true with no default"]
+    return []
+
+
+def c2(path, doc):
+    out = []
+    spec = trigger(doc)["workflow_call"]["inputs"].get("runs-on", {})
+    if spec.get("type") != "string" or spec.get("default") != "ubuntu-latest":
+        out.append("C-2 runs-on input must be a string defaulting to ubuntu-latest")
+    for job_name, job in doc["jobs"].items():
+        if job.get("runs-on") != RUNS_ON_EXPR:
+            out.append(f"C-2 job {job_name} runs-on is not RUNS_ON_EXPR")
+    for where, s in strings_with_path(doc):
+        if "inputs.runs-on" in s and not (len(where) == 3 and where[0] == "jobs" and where[2] == "runs-on"):
+            out.append(f"C-2 inputs.runs-on used outside jobs.*.runs-on at {where}")
+    return out
+
+
+def c3(path, doc):
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if re.search(r"^\s*-?\s*uses:", line) and not re.search(r"#\s*v\d", line):
+            out.append(f"C-3 no version comment: {line.strip()}")
+    for _, step in steps_of(doc):
+        if "uses" not in step:
+            continue
+        match = USES_RE.fullmatch(step["uses"])
+        if match is None:
+            out.append(f"C-3 not a full commit SHA: {step['uses']}")
+            continue
+        owner, repo, sha = match.groups()
+        if owner not in ALLOWED_OWNERS or PINNED.get(f"{owner}/{repo}") != sha:
+            out.append(f"C-3 {step['uses']} is not the PINNED SHA")
+        if step["uses"].startswith("actions/checkout@") and step.get("with", {}).get("persist-credentials") is not False:
+            out.append("C-3 checkout must set persist-credentials: false")
+    return out
+
+
+def c4(path, doc):
+    out = []
+    for job_name, step in steps_of(doc):
+        run = step.get("run")
+        if run is None:
+            continue
+        if not run.lstrip().startswith("set -euo pipefail"):
+            out.append(f"C-4 {job_name}/{step.get('name')}: run does not start with set -euo pipefail")
+        if "${{" in run:
+            out.append(f"C-4 {job_name}/{step.get('name')}: run contains an expression")
+        if FAILURE_SWALLOWED_RE.search(run):
+            out.append(f"C-4 {job_name}/{step.get('name')}: run swallows a failure")
+    if list(keys_named(doc, "continue-on-error")):
+        out.append("C-4 continue-on-error is not allowed")
+    return out
+
+
+CLAUSES = {"C-1": c1, "C-2": c2, "C-3": c3, "C-4": c4}
+
+
+@pytest.mark.parametrize("clause", sorted(CLAUSES))
+@pytest.mark.parametrize("path", ENTRIES, ids=lambda p: p.name)
+def test_c5_entry_passes_c1_to_c4(path, clause):
+    assert CLAUSES[clause](path, load(path)) == []
+
+
+@pytest.mark.parametrize("path", ENTRIES, ids=lambda p: p.name)
+def test_c5_entry_only_workflow_call_trigger_and_no_secrets(path):
+    doc = load(path)
+    assert set(trigger(doc)) == {"workflow_call"}
+    assert list(keys_named(doc, "secrets")) == []
+    assert "secrets" not in (trigger(doc)["workflow_call"] or {})
+
+
+@pytest.mark.parametrize("path", ENTRIES, ids=lambda p: p.name)
+def test_c5_entry_permissions_read_only_and_jobs_not_wider_than_top_level(path):
+    doc = load(path)
+    assert doc["permissions"], "top-level permissions missing"
+    assert set(doc["permissions"].values()) == {"read"}
+    for job_name, job in doc["jobs"].items():
+        for perm, level in job.get("permissions", {}).items():
+            assert level == "read", f"{job_name} grants {perm}: {level}"
+            assert perm in doc["permissions"], f"{job_name} grants {perm}, not granted at top level"
+
+
+@pytest.mark.parametrize("path", ENTRIES, ids=lambda p: p.name)
+def test_c5_entry_pip_install_url_starts_with_the_fixed_repo(path):
+    installs = [run for run in runs_of(load(path)) if "pip install" in run]
+    assert installs
+    for run in installs:
+        command = next(line for line in stripped_lines(run) if "pip install" in line)
+        assert command.startswith(PIP_PREFIX), command
+
+
+def test_c5b_discovery_finds_every_known_entry_and_no_other_trigger():
+    assert KNOWN_ENTRIES <= set(ENTRIES)
+    assert CI not in ENTRIES
+    assert WORKFLOWS / "quality-report.yml" not in ENTRIES
+
+
+SYNTHETIC_GOOD = """\
+on:
+  workflow_call:
+    inputs:
+      qmetrics-ref:
+        type: string
+        required: true
+      runs-on:
+        type: string
+        default: ubuntu-latest
+permissions:
+  contents: read
+jobs:
+  j:
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          echo ok
+"""
+
+SYNTHETIC_BAD = """\
+on:
+  workflow_call:
+    inputs:
+      qmetrics-ref:
+        type: string
+        default: main
+permissions:
+  contents: read
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: echo hi
+"""
+
+
+def test_c5_discovery_and_judgement_on_synthetic_entries(tmp_path):
+    good = tmp_path / "good.yml"
+    bad = tmp_path / "bad.yml"
+    plain = tmp_path / "plain.yml"
+    good.write_text(SYNTHETIC_GOOD, encoding="utf-8")
+    bad.write_text(SYNTHETIC_BAD, encoding="utf-8")
+    plain.write_text("on:\n  push:\n    branches: [main]\njobs: {}\n", encoding="utf-8")
+
+    assert entries_in(tmp_path) == [bad, good]
+    assert all(CLAUSES[c](good, load(good)) == [] for c in CLAUSES)
+    failures = {c: CLAUSES[c](bad, load(bad)) for c in CLAUSES}
+    assert failures["C-1"] and failures["C-2"] and failures["C-3"] and failures["C-4"]
+
+
+def test_c7_ci_actionlint_lists_every_entry():
+    line = step_named(load(CI), "test", "Lint periodic-report workflows")["run"]
+    listed = set(line.split()[1:])
+    assert {f".github/workflows/{p.name}" for p in ENTRIES} <= listed
+
+
+def gate_step(doc):
+    return step_named(doc, "qmetrics", "Gate (Q1)")
+
+
+def test_c6_quality_inputs_are_exactly_the_designed_set():
+    # design 141 section 4.4: a new or renamed input is an interface change and must be deliberate
+    inputs = trigger(load(QUALITY))["workflow_call"]["inputs"]
+    assert set(inputs) == {"python-version", "src", "tests", "qmetrics-ref", "fail-on", "allow-label", "runs-on"}
+
+
+def test_c6_allow_label_input_is_a_string_defaulting_to_quality_arch_ok():
+    spec = trigger(load(QUALITY))["workflow_call"]["inputs"]["allow-label"]
+    assert spec["type"] == "string"
+    assert spec["default"] == QUALITY_ALLOW_DEFAULT
+
+
+def test_c6_gate_step_condition_and_env_come_from_the_input():
+    step = gate_step(load(QUALITY))
+    assert step["if"] == GATE_IF
+    assert step["env"]["ALLOW_LABEL"] == "${{ inputs.allow-label }}"
+
+
+def test_c6_allow_label_flag_only_in_the_non_default_branch():
+    run = gate_step(load(QUALITY))["run"]
+    gate_lines = [line for line in stripped_lines(run) if line.startswith("qmetrics gate")]
+    assert len(gate_lines) == 1
+    assert "--allow-label" not in gate_lines[0]
+    flagged = [line for line in stripped_lines(run) if "--allow-label" in line]
+    assert len(flagged) == 1 and flagged[0].startswith('if [ "$ALLOW_LABEL" != ')
+    literal = re.search(r'if \[ "\$ALLOW_LABEL" != "([^"]*)" \]', flagged[0]).group(1)
+    assert literal == trigger(load(QUALITY))["workflow_call"]["inputs"]["allow-label"]["default"]
+    assert literal == QUALITY_ALLOW_DEFAULT
+
+
+def run_gate_step(tmp_path, allow_label):
+    """Run the Gate step's shell with a fake qmetrics on PATH that records its argv, one bracketed argument per line."""
+    fake_dir = tmp_path / "bin"
+    fake_dir.mkdir()
+    fake = fake_dir / "qmetrics"
+    fake.write_text('#!/bin/bash\nfor a in "$@"; do printf \'[%s]\\n\' "$a"; done > "$ARGV_OUT"\n', encoding="utf-8")
+    fake.chmod(0o755)
+    out = tmp_path / "argv.txt"
+    env = {
+        "PATH": f"{fake_dir}{os.pathsep}{os.environ['PATH']}",
+        "ARGV_OUT": str(out),
+        "LABELS": '["quality:arch-ok"]',
+        "ALLOW_LABEL": allow_label,
+    }
+    result = subprocess.run(
+        ["bash", "-c", gate_step(load(QUALITY))["run"]],
+        cwd=tmp_path, env=env, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    return out.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize(
+    "label, extra",
+    [
+        ("quality:arch-ok", []),
+        ("-x", ["[--allow-label=-x]"]),
+        ("team:review", ["[--allow-label=team:review]"]),
+        ("", ["[--allow-label=]"]),
+    ],
+    ids=["default", "dash-prefixed", "custom", "empty"],
+)
+def test_c6_gate_argv_for_each_allow_label(tmp_path, label, extra):
+    fixed = ["[gate]", "[--file]", "[qmetrics.json]", "[--event]", "[pull_request]", "[--labels-json]", '[["quality:arch-ok"]]']
+    assert run_gate_step(tmp_path, label) == fixed + extra
+
+
+def test_c11_quality_job_and_top_level_permissions_are_contents_read_only():
+    doc = load(QUALITY)
+    assert doc["permissions"] == {"contents": "read"}
+    assert doc["jobs"]["qmetrics"]["permissions"] == {"contents": "read"}

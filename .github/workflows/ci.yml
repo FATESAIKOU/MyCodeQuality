@@ -43,7 +43,7 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Lint periodic-report workflows
-        run: actionlint .github/workflows/code-quality-report.yml .github/workflows/task-quality-report.yml
+        run: actionlint .github/workflows/code-quality-report.yml .github/workflows/quality.yml .github/workflows/task-quality-report.yml
       - run: uv run python -I -m pytest -q
 
   quality:
