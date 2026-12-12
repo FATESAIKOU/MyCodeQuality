@@ -102,8 +102,8 @@ r"^(?P<role>\S*審查)：(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)*)(
 r"^(?P<role>\S*審查)：(?:(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)*)(?:(?:（(?P<note>[^）]*)） ?)| ))?結論：(?P<verdict>[^（]+?)(?:（[^）]*）)?（(?:(?![0-9a-f]{7})(?!head )[^）;；])*head (?P<head>[0-9a-f]{7,40})(?:[；;，,][^）]*)?）"
 ```
 
-- 只有內建 pattern 才做架構分派；自訂 `verdict_pattern` 不套用（§2.4）。
-- 沒有新的 config 鍵、沒有新的計數；`role` 已經保留原文（`架構審查`／`架構師結構審查`）。
+- 預設只有內建 pattern 才做架構分派；自訂 `verdict_pattern` 不套用（§2.4）。config `schema_version` 3 的 `arch_role_prefixes`／`arch_role_suffix`／`arch_verdict_pattern` 三鍵存在時，自訂 pattern 也可以做架構分派（見 `docs/taskquality.md` config v3 小節）。
+- 有四個 config v3 的選填鍵（`structure_note_markers`、`arch_role_prefixes`、`arch_role_suffix`、`arch_verdict_pattern`），未寫時採上述預設；沒有新的計數；`role` 已經保留原文（`架構審查`／`架構師結構審查`）。
 - 若把 `架構審查` 加進 `review_roles`，它就成為可計入角色，白名單與守衛適用（`核准` → `unparsed`）；要計入請把結論字加進 `pass_verdicts`／`fail_verdicts`。
 
 ### 「審查：」與「結構審查：」的分別

@@ -1,7 +1,9 @@
 """Conventions, default config, ticket reference and verdict matching for taskquality."""
 
 import re
-from taskquality.formats import parse_pr_id
+from dataclasses import dataclass
+
+from taskquality.formats import ToolError, parse_pr_id
 
 DEFAULT_CONFIG = {
     "kind": "taskquality-config",
@@ -133,8 +135,6 @@ STRUCTURE_NOTE_MARKERS = ("架構", "結構")
 ARCH_VERDICT_PATTERN = r"^(?P<role>\S*審查)：(?:(?P<model>[^（）\s]+(?: (?!結論：)[^（）\s]+)*)(?:(?:（(?P<note>[^）]*)） ?)| ))?結論：(?P<verdict>[^（]+?)(?:（[^）]*）)?（(?:(?![0-9a-f]{7})(?!head )[^）;；])*head (?P<head>[0-9a-f]{7,40})(?:[；;，,][^）]*)?）"
 ARCH_ROLE_PREFIXES = ("架構", "結構", "架構師")
 ARCH_ROLE_SUFFIX = "審查"
-ROLE_CAPTURE_RE = re.compile(r"^(\S*審查)：")
-_ARCH_VERDICT_RE = re.compile(ARCH_VERDICT_PATTERN)
 
 
 def is_builtin_grammar(config: dict) -> bool:
@@ -145,25 +145,67 @@ def is_builtin_grammar(config: dict) -> bool:
     return config["verdict_pattern"] == DEFAULT_CONFIG["verdict_pattern"]
 
 
-def _is_arch_role_line(line: str) -> bool:
-    """§3.1: role starts with 架構／結構／架構師 and ends with 審查 (not merely contains it)."""
-    m = ROLE_CAPTURE_RE.match(line)
-    if m is None:
+@dataclass(frozen=True)
+class ArchSettings:
+    """Resolved review wording (#140): built once per config by arch_settings, then passed down."""
+
+    prefixes: tuple  # arch role prefixes; empty means no architecture dispatch
+    suffix: str  # arch role suffix; the role must end with it
+    role_re: re.Pattern  # ^(\S*<suffix>)：, the role capture for every line
+    arch_re: re.Pattern | None  # compiled arch_verdict_pattern; None when the grammar has none
+    markers: tuple  # structure_note_markers; empty disables the structure-note rule
+
+
+def arch_settings(config: dict) -> ArchSettings:
+    """Resolve the architecture wording for one config (#140, §3.2).
+
+    A missing key takes the current built-in value; for a custom grammar that value is "no architecture
+    dispatch". Raises config_bad_shape for prefixes without an arch pattern, and bad_pattern when the arch
+    pattern does not compile (validate_config already checks both for loaded configs; this covers the rest).
+    """
+    builtin = is_builtin_grammar(config)
+    if "arch_role_prefixes" in config:
+        prefixes = tuple(config["arch_role_prefixes"])
+    else:
+        prefixes = ARCH_ROLE_PREFIXES if builtin else ()
+    suffix = config.get("arch_role_suffix", ARCH_ROLE_SUFFIX)
+    markers = tuple(config.get("structure_note_markers", STRUCTURE_NOTE_MARKERS))
+    if "arch_verdict_pattern" in config:
+        pattern = config["arch_verdict_pattern"]
+    else:
+        pattern = ARCH_VERDICT_PATTERN if builtin else None
+    if prefixes and pattern is None:
+        raise ToolError("config_bad_shape", "arch_role_prefixes needs arch_verdict_pattern with a custom verdict_pattern")
+    try:
+        arch_re = re.compile(pattern) if pattern is not None else None
+    except re.error as e:
+        raise ToolError("bad_pattern", f"cannot compile arch_verdict_pattern: {e}") from e
+    role_re = re.compile(r"^(\S*" + re.escape(suffix) + ")：")
+    return ArchSettings(prefixes=prefixes, suffix=suffix, role_re=role_re, arch_re=arch_re, markers=markers)
+
+
+def _is_arch_role_line(line: str, settings: ArchSettings) -> bool:
+    """§3.1: role starts with an arch prefix and ends with the arch suffix (not merely contains it)."""
+    m = settings.role_re.match(line)
+    if m is None or not settings.prefixes:
         return False
     role = m.group(1)
-    return role.startswith(ARCH_ROLE_PREFIXES) and role.endswith(ARCH_ROLE_SUFFIX)
+    return role.startswith(settings.prefixes) and role.endswith(settings.suffix)
 
 
-def evaluate_review_line(line: str, config: dict, *, compiled=None) -> dict:
+def evaluate_review_line(line: str, config: dict, *, compiled=None, settings=None) -> dict:
     """Classify one comment first line (§2.5). Reads nothing outside `line` and `config`.
 
     Keys: parsed, role, model, note, verdict_class, head, counts_as_review, unparsed,
     nonstandard, structure_note, and the internal verdict_raw / unrecognized_verdict.
     `unrecognized_verdict` is only for the score guard (§4); it is never reported as a vector field.
+    `settings` is the arch_settings(config) result; callers in a loop pass it in, otherwise it is computed here.
     """
-    # §2.1: the arch pattern applies only to the built-in grammar and an arch role
-    arch = is_builtin_grammar(config) and _is_arch_role_line(line)
-    verdict_re = _ARCH_VERDICT_RE if arch else (compiled or re.compile(config["verdict_pattern"]))
+    if settings is None:
+        settings = arch_settings(config)
+    # §2.1: the arch pattern applies only to an arch role (the prefixes come from config, see arch_settings)
+    arch = _is_arch_role_line(line, settings)
+    verdict_re = settings.arch_re if arch else (compiled or re.compile(config["verdict_pattern"]))
     result = {
         "parsed": False, "role": None, "model": None, "note": None, "verdict_class": None,
         "head": None, "counts_as_review": False, "unparsed": False, "nonstandard": False,
@@ -180,7 +222,7 @@ def evaluate_review_line(line: str, config: dict, *, compiled=None) -> dict:
         return result
 
     role = m.group("role")
-    model = m.group("model")
+    model = m.group("model") if "model" in verdict_re.groupindex else None
     if model is None:
         model = ""  # §2.3: an arch line without a model has model "" (not null)
     note = m.group("note") if "note" in verdict_re.groupindex else None
@@ -198,7 +240,7 @@ def evaluate_review_line(line: str, config: dict, *, compiled=None) -> dict:
 
     if role not in config["review_roles"]:
         return result
-    if note and any(marker in note for marker in STRUCTURE_NOTE_MARKERS):
+    if note and any(marker in note for marker in settings.markers):
         result.update(structure_note=True)
         return result
     if v_kind == "other" and is_builtin_grammar(config):
@@ -231,6 +273,7 @@ def extract_verdicts_detailed(
     - `unrecognized_verdict_lines`: internal count for the score guard (§4.1); pre-merge only
     """
     pr_id = pr["id"]
+    settings = arch_settings(config)  # once per call, not per line (#140 §4)
     unparsed_verdict_lines = 0
     structure_note_verdicts = 0
     nonstandard_verdict_lines = 0
@@ -262,7 +305,7 @@ def extract_verdicts_detailed(
 
         if "comments" in config["verdict_sources"]:
             for c in pr.get("comments", []):
-                r = evaluate_review_line(c.get("first_line") or "", config, compiled=verdict_re)
+                r = evaluate_review_line(c.get("first_line") or "", config, compiled=verdict_re, settings=settings)
                 if r["unparsed"]:
                     unparsed_verdict_lines += 1
                 if r["structure_note"]:
