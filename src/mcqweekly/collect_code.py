@@ -165,7 +165,7 @@ def choose_code_artifacts(
     return chosen, all_expired, skipped
 
 
-def read_regular_json(path: Path, code: str) -> dict:
+def _read_regular_json(path: Path, code: str) -> dict:
     if path.is_symlink() or not path.is_file():
         raise ArtifactFail("verify", code)
     try:
@@ -175,6 +175,10 @@ def read_regular_json(path: Path, code: str) -> dict:
     if not isinstance(data, dict):
         raise ArtifactFail("verify", code)
     return data
+
+
+# Public alias (#156 PR-2): the def keeps its private name so existing importers and the duplicate gate see no rename.
+read_regular_json = _read_regular_json
 
 
 def _verify_index_header(idx: dict, repo: str) -> tuple[str, list]:
@@ -240,10 +244,10 @@ def _verify_files_table(path: Path, files: list) -> list[str]:
 
 def verify_code_artifact(path: Path, repo: str) -> tuple[str, list[str]]:
     """Verify extracted code artifact directory using index.json only. Returns (rev, file_names)."""
-    idx = read_regular_json(path / "index.json", "bad_index")
+    idx = _read_regular_json(path / "index.json", "bad_index")
     rev, files = _verify_index_header(idx, repo)
     file_names = _verify_files_table(path, files)
-    read_regular_json(path / "qmetrics-repo.json", "bad_qmetrics")
+    _read_regular_json(path / "qmetrics-repo.json", "bad_qmetrics")
     return rev, file_names
 
 
@@ -309,7 +313,7 @@ class CodeCollector:
             raise ToolError("unsafe_path", "commit cache contains a symlink")
         if cpath.exists():
             try:
-                data = read_regular_json(cpath, "bad_commit_cache")
+                data = _read_regular_json(cpath, "bad_commit_cache")
                 norm = _normalize_commit_date(data.get("committed_at", ""))
                 self.commits[key] = norm
                 return norm
