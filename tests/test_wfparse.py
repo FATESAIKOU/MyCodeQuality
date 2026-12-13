@@ -417,3 +417,99 @@ def test_c2_single_line_flow_scan_is_linear():
 
     small, large = touched(5_000), touched(50_000)
     assert large <= 15 * small, (small, large)
+
+
+# #184: quoted elements in one-line flow collections (the quote branch of the linear splitter).
+# Expected values come from the oracle; the reject cases use the oracle for accept/reject and our code for the code.
+QUOTED_FLOW_CASES = [
+    'a: ["x" , "y"]\n',
+    'a: ["x" ,"y"]\n',
+    'a: [ "x" ]\n',
+    'a: ["a,b", c]\n',
+    'a: ["a]b", c]\n',
+    'a: ["a:b", c]\n',
+    'a: ["a: b", c]\n',
+    'a: ["x:y"]\n',
+    'a: [x"y, z]\n',  # a quote inside a plain scalar is plain text
+    'a: [x"y", z]\n',
+    'a: [a, b"c"]\n',
+    'a: [a, "b" ,c]\n',
+    'a: [a, "b, c" ]\n',
+    'a: ["a", "b, c", \'d\']\n',
+    'a: ["x\\"y", z]\n',
+    "a: ['x''y', z]\n",
+    'a: {"k": v}\n',  # a quoted key followed by ':'
+    'a: {"k" : v}\n',
+    "a: {'k': v}\n",
+    'a: {"k,x": v}\n',
+    'a: {"k": "v: w"}\n',
+    'a: {"k": }\n',
+]
+
+
+@pytest.mark.parametrize("text", QUOTED_FLOW_CASES)
+def test_c1_quoted_flow_element_matches_oracle(text):
+    assert parse_workflow(text) == oracle(text)
+
+
+QUOTED_FLOW_REJECTS = [
+    ('a: ["x"y]\n', "unsupported_syntax"),  # text right after a closing quote
+    ('a: ["a" "b"]\n', "unsupported_syntax"),  # two quoted scalars without a comma
+    ('a: [a, "b"c]\n', "unsupported_syntax"),
+    ('a: ["x"]]\n', "unsupported_syntax"),
+    ('a: ["x, y]\n', "bad_scalar"),  # the quote never closes
+]
+
+
+@pytest.mark.parametrize(("text", "code"), QUOTED_FLOW_REJECTS)
+def test_c2_quoted_flow_reject_gives_its_code(text, code):
+    with pytest.raises(yaml.YAMLError):
+        oracle(text)  # the oracle refuses it too
+    with pytest.raises(ParseError) as info:
+        parse_workflow(text)
+    assert info.value.code == code
+
+
+@pytest.mark.xfail(strict=True, reason="#184 finding: after ':' the blank flag is never reset, so a quoted "
+                   "flow-map value is split at its commas; strict, so a fix turns this into a failure to remove the mark")
+def test_c1_quoted_flow_value_with_comma_matches_oracle():
+    text = 'a: {"k": "v,w"}\n'
+    assert parse_workflow(text) == oracle(text)
+
+
+def test_c2_quoted_flow_scan_is_linear(monkeypatch):
+    """Structural check (no wall clock), two parts.
+
+    1) Every quoted element costs exactly one `_quoted` call: 50k quoted elements, 50k calls.
+    2) A single long element with quote characters inside it (plain text, so no `_quoted` call) is scanned
+       in O(n): a splitter that re-slices the current element at each quote grows by the square of the input.
+    """
+    from mcqreport import wfparse
+
+    calls = []
+    real_quoted = wfparse._quoted
+
+    def counting_quoted(text, start):
+        calls.append(start)
+        return real_quoted(text, start)
+
+    monkeypatch.setattr(wfparse, "_quoted", counting_quoted)
+    n = 50_000
+    parts, end = wfparse._flow_split("[" + ",".join(['"a"'] * n) + "]", "]")
+    assert len(parts) == n and len(calls) == n
+
+    class Counting(str):
+        touched = 0
+
+        def __getitem__(self, key):
+            out = str.__getitem__(self, key)
+            Counting.touched += len(out)
+            return out
+
+    def touched(count):
+        Counting.touched = 0
+        wfparse._flow_split(Counting("[" + 'a"' * count + "]"), "]")
+        return Counting.touched
+
+    small, large = touched(5_000), touched(50_000)
+    assert large <= 15 * small, (small, large)
