@@ -23,7 +23,7 @@ from mcqweekly._artifacts import (
     SAFE_FILE_RE,
     ArtifactFail,
     _install_manifest,
-    _tighten,
+    tighten,
     extract_zip,
     list_artifacts,
 )
@@ -175,6 +175,10 @@ def _read_regular_json(path: Path, code: str) -> dict:
     if not isinstance(data, dict):
         raise ArtifactFail("verify", code)
     return data
+
+
+# Public alias (#156 PR-2): the def keeps its private name so existing importers and the duplicate gate see no rename.
+read_regular_json = _read_regular_json
 
 
 def _verify_index_header(idx: dict, repo: str) -> tuple[str, list]:
@@ -346,28 +350,32 @@ class CodeCollector:
         self.commits[key] = committed_at
         return committed_at
 
-    def get_verified(self, repo: str, item: dict) -> tuple[str, list[str]]:
-        """Ensure artifact is cached, verified, and commit date resolved. Returns (committed_at, file_names)."""
+    def ensure_verified(self, repo: str, item: dict) -> tuple[str, list[str]]:
+        """Cache hit or download, then verify (collect-code's rules). Returns (rev, file_names)."""
         aid = item["id"]
         cache_dir = self.artifacts_dir / str(aid)
         if cache_dir.is_symlink():
             raise ToolError("unsafe_path", "artifact cache contains a symlink")
         if cache_dir.exists():
-            _tighten(cache_dir)
+            tighten(cache_dir)
             try:
-                rev, file_names = verify_code_artifact(cache_dir, repo)
+                result = verify_code_artifact(cache_dir, repo)
                 self.cache_hits += 1
             except ArtifactFail:
                 if not self.offline:
                     shutil.rmtree(cache_dir, ignore_errors=True)
                 raise
-        else:
-            self._download_and_extract(repo, aid, cache_dir)
-            try:
-                rev, file_names = verify_code_artifact(cache_dir, repo)
-            except ArtifactFail:
-                shutil.rmtree(cache_dir, ignore_errors=True)
-                raise
+            return result
+        self._download_and_extract(repo, aid, cache_dir)
+        try:
+            return verify_code_artifact(cache_dir, repo)
+        except ArtifactFail:
+            shutil.rmtree(cache_dir, ignore_errors=True)
+            raise
+
+    def get_verified(self, repo: str, item: dict) -> tuple[str, list[str]]:
+        """Ensure artifact is cached, verified, and commit date resolved. Returns (committed_at, file_names)."""
+        rev, file_names = self.ensure_verified(repo, item)
         committed_at = self._fetch_commit_date(repo, rev)
         if committed_at[:10].replace("-", "") != item["day"]:
             raise ArtifactFail("verify", "committed_at_mismatch")

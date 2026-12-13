@@ -360,3 +360,76 @@ def test_c12_taskquality_does_not_import_code_quality():
     assert files, "taskquality package not found"
     offenders = [f.name for f in files if _imports_code_quality(f.read_text(encoding="utf-8"))]
     assert offenders == []
+
+
+# ---- PR-2 review items (PR-1 review): before-first reason, dead value, constant guards ------------
+
+def test_pr_delta_both_points_missing_reports_the_before_reason_first():
+    """With both points unavailable for a dimension, the reason is the before point's (locked)."""
+    before = _report(counts=False, score=None)  # src_failures for both dimensions
+    after = _report(ratios={k: None for k in cq.LEGACY_RATIO_KEYS}, score=None)  # after: no_modules for both
+    out = pr_delta(before, after)
+    assert out["legacy_reason"] == "src_failures"
+    assert out["arch_reason"] == "src_failures"
+    assert out["status"] == "src_failures"
+    flipped = pr_delta(after, before)
+    assert flipped["legacy_reason"] == "no_modules"  # swapped: the first argument (now before) has ratios set to null
+
+
+def test_pr_delta_before_reason_wins_over_after_when_they_differ():
+    before = _report(applicable=False, counts=False, score=None)  # not_applicable
+    after = _report(counts=False, score=None)  # src_failures
+    out = pr_delta(before, after)
+    assert out["legacy_reason"] == "not_applicable"
+    assert out["arch_reason"] == "not_applicable"
+
+
+def test_pr_delta_after_reason_only_when_before_is_available():
+    before = _report()
+    after = _report(counts=False, score=None)
+    out = pr_delta(before, after)
+    assert out["legacy_reason"] == "src_failures"
+    assert out["status"] == "src_failures"
+
+
+@pytest.mark.parametrize("weights,k", [
+    ({"legacy": float("nan"), "arch": 1.0}, 1),
+    ({"legacy": 0.5, "arch": float("inf")}, 1),
+    ({"legacy": True, "arch": 0.0}, 1),
+    ({"legacy": 0.5, "arch": 0.5}, float("nan")),
+    ({"legacy": 0.5, "arch": 0.5}, float("inf")),
+    ({"legacy": 0.5, "arch": 0.5}, True),
+    ({"legacy": 0.5, "arch": 0.5}, "1"),
+])
+def test_combine_rejects_non_finite_or_bool_weights_and_k(weights, k):
+    constants = {**CONSTANTS, "weights": weights, "k": k}
+    with pytest.raises(ValueError):
+        combine([{"status": "ok", "legacy_delta": 1.0, "arch_delta": 1.0,
+                  "legacy_reason": None, "arch_reason": None}], constants)
+
+
+@pytest.mark.parametrize("scales,floors", [
+    ({"legacy": True, "arch": 0.8}, {"legacy": 0.05, "arch": 0.1}),
+    ({"legacy": 0.3, "arch": 0.8}, {"legacy": True, "arch": 0.1}),
+    ({"legacy": float("nan"), "arch": 0.8}, {"legacy": 0.05, "arch": 0.1}),
+])
+def test_combine_rejects_bool_or_nan_scales_and_floors(scales, floors):
+    constants = {**CONSTANTS, "scales": scales, "scale_floors": floors}
+    with pytest.raises(ValueError):
+        combine([{"status": "ok", "legacy_delta": 1.0, "arch_delta": 1.0,
+                  "legacy_reason": None, "arch_reason": None}], constants)
+
+
+def test_combine_rejects_weights_that_do_not_split_the_whole():
+    constants = {**CONSTANTS, "weights": {"legacy": 0.7, "arch": 0.7}}
+    with pytest.raises(ValueError):
+        combine([{"status": "ok", "legacy_delta": 1.0, "arch_delta": 1.0,
+                  "legacy_reason": None, "arch_reason": None}], constants)
+
+
+def test_combine_accepts_a_finite_split_and_k_one():
+    constants = {**CONSTANTS, "weights": {"legacy": 0.25, "arch": 0.75}}
+    out = combine([{"status": "ok", "legacy_delta": 0.3, "arch_delta": 0.8,
+                    "legacy_reason": None, "arch_reason": None}], constants)
+    assert out["status"] == "ok"
+    assert out["code_quality"]["delta"] == pytest.approx(0.25 * 0.3 / 0.3 + 0.75 * 0.8 / 0.8)

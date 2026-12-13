@@ -113,58 +113,75 @@ def pr_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
 
 
 def _reason_of_missing(before: dict[str, Any], after: dict[str, Any], dimension: str) -> str:
-    """First unavailable reason of the two points for one dimension (before wins)."""
-    reasons = []
+    """Reason for one dimension's missing Δ: the before point's reason wins when both points are missing.
+
+    Only called when the Δ is None, so at least one point is unavailable. Before first is the rule
+    (locked by tests): with both points unavailable, the reason is the before point's.
+    """
     for report in (before, after):
-        if dimension == "legacy":
-            available = legacy_quality(report) is not None
-        else:
-            available = arch_quality(report) is not None
-        if not available:
-            reasons.append(_unavailable_reason(report))
-    return reasons[0]
+        available = legacy_quality(report) if dimension == "legacy" else arch_quality(report)
+        if available is None:
+            return _unavailable_reason(report)
+    raise AssertionError("both points available but the Δ is None")
+
+
+def _real(value: Any, label: str) -> float:
+    """A finite real number, not a bool (bool is an int in Python, so it must be refused by type)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{label} must be a finite number, not bool, nan or inf")
+    return float(value)
 
 
 def _check_constants(constants: dict[str, Any]) -> None:
-    """Reject floors and frozen scales that would produce inf or nan (C-4)."""
+    """Reject constants that would produce inf or nan, or a weight pair that is not a split (C-4)."""
     for dim in DIMENSIONS:
-        floor = constants["scale_floors"][dim]
-        if not math.isfinite(floor) or floor <= 0:
-            raise ValueError(f"scale floor for {dim} must be finite and > 0")
-        frozen = constants["scales"][dim]
-        if not math.isfinite(frozen) or frozen < 0:
-            raise ValueError(f"frozen scale for {dim} must be finite and >= 0")
+        if _real(constants["scale_floors"][dim], f"scale floor for {dim}") <= 0:
+            raise ValueError(f"scale floor for {dim} must be > 0")
+        if _real(constants["scales"][dim], f"frozen scale for {dim}") < 0:
+            raise ValueError(f"frozen scale for {dim} must be >= 0")
     weights = constants["weights"]
-    if set(weights) != set(DIMENSIONS) or abs(sum(weights.values()) - 1.0) > 1e-9:
-        raise ValueError("weights must cover legacy and arch and sum to 1")
+    if set(weights) != set(DIMENSIONS):
+        raise ValueError("weights must cover legacy and arch")
+    for dim in DIMENSIONS:
+        if _real(weights[dim], f"weight for {dim}") < 0:
+            raise ValueError(f"weight for {dim} must be >= 0")
+    if abs(sum(weights.values()) - 1.0) > 1e-9:
+        raise ValueError("weights must sum to 1")
+    _real(constants["k"], "k")
 
 
 def effective_scales(constants: dict[str, Any]) -> dict[str, float]:
     """The scales actually used: max(frozen, floor) per dimension (§4.4). A frozen 0 gives the floor."""
     _check_constants(constants)
     return {
-        dim: max(constants["scales"][dim], constants["scale_floors"][dim])
+        dim: max(float(constants["scales"][dim]), float(constants["scale_floors"][dim]))
         for dim in DIMENSIONS
     }
 
 
-def _dimension_status(prs: list[dict[str, Any]], dim: str) -> tuple[str, Any, Any]:
+def _dimension_status(prs: list[dict[str, Any]], dim: str) -> tuple[str, Any]:
     """Classify one dimension over the merged PRs (C-5 a/b/c).
 
-    Returns (kind, sum, reason): kind is "full" (all PRs computable), "partial" (some are),
-    "structural" (none computable, all structural) or "transient" (any PR's reason is transient).
+    Returns (kind, value): kind is "full" (all PRs computable, value is the sum), "partial" (some
+    are, value is their sum), "structural" (none computable and all structural; value None; the
+    reason comes from _first_reason) or "transient" (any PR's reason is transient; value is the partial sum).
     """
     key = f"{dim}_delta"
     reasons = [pr[f"{dim}_reason"] for pr in prs]
     if any(r in TRANSIENT_REASONS for r in reasons):
-        return "transient", _partial_sum(prs, key), None
+        return "transient", _partial_sum(prs, key)
     values = [pr[key] for pr in prs]
     available = [v for v in values if v is not None]
     if len(available) == len(values):
-        return "full", sum(values), None
+        return "full", sum(values)
     if available:
-        return "partial", _partial_sum(prs, key), None
-    return "structural", None, reasons[0]
+        return "partial", _partial_sum(prs, key)
+    return "structural", None
+
+
+def _first_reason(prs: list[dict[str, Any]], dim: str) -> str:
+    """The first PR's reason for a structurally unavailable dimension (C-5 b)."""
+    return prs[0][f"{dim}_reason"]
 
 
 def _partial_sum(prs: list[dict[str, Any]], key: str) -> float | None:
@@ -200,23 +217,22 @@ def combine(deltas: list[dict[str, Any]], constants: dict[str, Any]) -> dict[str
     _check_reasons(deltas)
 
     flags = ["rebase_unchecked"] if any(pr.get("status") == "rebase_unchecked" for pr in deltas) else []
-    legacy_kind, legacy_sum, legacy_reason = _dimension_status(deltas, "legacy")
-    arch_kind, arch_sum, arch_reason = _dimension_status(deltas, "arch")
+    legacy_kind, legacy_sum = _dimension_status(deltas, "legacy")
+    arch_kind, arch_sum = _dimension_status(deltas, "arch")
     partial_sum = {"legacy_delta": _partial_sum(deltas, "legacy_delta"),
                    "arch_delta": _partial_sum(deltas, "arch_delta")}
 
-    if legacy_kind == "transient" or arch_kind == "transient":
-        return _ticket("partial", None, None, None, partial_sum, None, flags)
-    if legacy_kind == "partial" or arch_kind == "partial":
+    # Missing data (transient) or a partly computable dimension: the ticket is partial (C-5 c).
+    if {legacy_kind, arch_kind} & {"transient", "partial"}:
         return _ticket("partial", None, None, None, partial_sum, None, flags)
     if legacy_kind == "structural":
-        return _ticket(legacy_reason, None, None, None, partial_sum, None, flags)
+        return _ticket(_first_reason(deltas, "legacy"), None, None, None, partial_sum, None, flags)
 
     # legacy is fully computable; arch may be structurally unavailable (contributes 0, §4.4)
     arch_term = 0.0
     arch_status = "ok"
     if arch_kind == "structural":
-        arch_status = arch_reason
+        arch_status = _first_reason(deltas, "arch")
         arch_sum = None
     else:
         arch_term = arch_sum / scales["arch"]

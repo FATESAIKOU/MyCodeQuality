@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from mcqreport.common import ToolError, parse_utc
 from mcqweekly._table import load_table_api
 from mcqweekly.collect import run_collect
+from mcqweekly.collect_arch_delta import run_collect_arch_delta
 from mcqweekly.collect_callers import run_collect_callers
 from mcqweekly.collect_code import (
     DEFAULT_MAX_CANDIDATES_PER_WEEK,
@@ -105,6 +106,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_pacing(cc)
 
+    cad = sub.add_parser("collect-arch-delta", help="per-ticket code-quality delta (arch and legacy) from the run `collect` published in this --work (#156)")
+    cad.add_argument("--work", required=True, help="private work directory of a `collect` run (must be outside git worktrees)")
+    cad.add_argument("--formula", required=True, help="frozen constants JSON (kind mcq-arch-delta-formula); keep it outside git worktrees")
+    cad.add_argument("--offline", action="store_true", help="no gh call at all: replay the saved GitHub answers and cached artifacts")
+    add_pacing(cad)
+
     cl = sub.add_parser("collect-callers", help="read each repo's MCQ caller workflows, check them against the template and policy (drift report, #139)")
     cl.add_argument("--repos", required=True, help="repos JSON (kind mcq-weekly-repos)")
     cl.add_argument("--policy", required=True, help="caller policy JSON (kind mcq-caller-policy); keep it outside git worktrees")
@@ -172,6 +179,17 @@ def cmd_collect_code(args, deps) -> int:
     return code
 
 
+def cmd_collect_arch_delta(args, deps) -> int:
+    code = run_collect_arch_delta(
+        args.work, args.formula, offline=args.offline,
+        min_interval=args.min_interval, min_remaining=args.min_remaining,
+        runner=deps.runner, bytes_runner=deps.bytes_runner,
+        sleeper=deps.sleeper, time_func=deps.time_func,
+    )
+    sys.stderr.write(f"mcq-weekly: collect-arch-delta exit={code}\n")
+    return code
+
+
 def cmd_collect_callers(args, deps) -> int:
     code = run_collect_callers(
         args.repos, args.policy, args.latest_ref, args.work,
@@ -235,6 +253,8 @@ def main(argv=None, *, runner=None, sleeper=None, time_func=None, table_api=None
             return cmd_collect(args, deps)
         if args.cmd == "collect-code":
             return cmd_collect_code(args, deps)
+        if args.cmd == "collect-arch-delta":
+            return cmd_collect_arch_delta(args, deps)
         if args.cmd == "collect-callers":
             return cmd_collect_callers(args, deps)
         if args.cmd == "select":
