@@ -23,7 +23,7 @@ from mcqweekly._artifacts import (
     SAFE_FILE_RE,
     ArtifactFail,
     _install_manifest,
-    _tighten,
+    tighten,
     extract_zip,
     list_artifacts,
 )
@@ -165,7 +165,7 @@ def choose_code_artifacts(
     return chosen, all_expired, skipped
 
 
-def _read_regular_json(path: Path, code: str) -> dict:
+def read_regular_json(path: Path, code: str) -> dict:
     if path.is_symlink() or not path.is_file():
         raise ArtifactFail("verify", code)
     try:
@@ -240,10 +240,10 @@ def _verify_files_table(path: Path, files: list) -> list[str]:
 
 def verify_code_artifact(path: Path, repo: str) -> tuple[str, list[str]]:
     """Verify extracted code artifact directory using index.json only. Returns (rev, file_names)."""
-    idx = _read_regular_json(path / "index.json", "bad_index")
+    idx = read_regular_json(path / "index.json", "bad_index")
     rev, files = _verify_index_header(idx, repo)
     file_names = _verify_files_table(path, files)
-    _read_regular_json(path / "qmetrics-repo.json", "bad_qmetrics")
+    read_regular_json(path / "qmetrics-repo.json", "bad_qmetrics")
     return rev, file_names
 
 
@@ -309,7 +309,7 @@ class CodeCollector:
             raise ToolError("unsafe_path", "commit cache contains a symlink")
         if cpath.exists():
             try:
-                data = _read_regular_json(cpath, "bad_commit_cache")
+                data = read_regular_json(cpath, "bad_commit_cache")
                 norm = _normalize_commit_date(data.get("committed_at", ""))
                 self.commits[key] = norm
                 return norm
@@ -346,28 +346,32 @@ class CodeCollector:
         self.commits[key] = committed_at
         return committed_at
 
-    def get_verified(self, repo: str, item: dict) -> tuple[str, list[str]]:
-        """Ensure artifact is cached, verified, and commit date resolved. Returns (committed_at, file_names)."""
+    def ensure_verified(self, repo: str, item: dict) -> tuple[str, list[str]]:
+        """Cache hit or download, then verify (collect-code's rules). Returns (rev, file_names)."""
         aid = item["id"]
         cache_dir = self.artifacts_dir / str(aid)
         if cache_dir.is_symlink():
             raise ToolError("unsafe_path", "artifact cache contains a symlink")
         if cache_dir.exists():
-            _tighten(cache_dir)
+            tighten(cache_dir)
             try:
-                rev, file_names = verify_code_artifact(cache_dir, repo)
+                result = verify_code_artifact(cache_dir, repo)
                 self.cache_hits += 1
             except ArtifactFail:
                 if not self.offline:
                     shutil.rmtree(cache_dir, ignore_errors=True)
                 raise
-        else:
-            self._download_and_extract(repo, aid, cache_dir)
-            try:
-                rev, file_names = verify_code_artifact(cache_dir, repo)
-            except ArtifactFail:
-                shutil.rmtree(cache_dir, ignore_errors=True)
-                raise
+            return result
+        self._download_and_extract(repo, aid, cache_dir)
+        try:
+            return verify_code_artifact(cache_dir, repo)
+        except ArtifactFail:
+            shutil.rmtree(cache_dir, ignore_errors=True)
+            raise
+
+    def get_verified(self, repo: str, item: dict) -> tuple[str, list[str]]:
+        """Ensure artifact is cached, verified, and commit date resolved. Returns (committed_at, file_names)."""
+        rev, file_names = self.ensure_verified(repo, item)
         committed_at = self._fetch_commit_date(repo, rev)
         if committed_at[:10].replace("-", "") != item["day"]:
             raise ArtifactFail("verify", "committed_at_mismatch")

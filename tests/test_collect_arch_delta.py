@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from mcqweekly.cli import main
+from mcqweekly.collect_arch_delta import _fmt, _newest_by_target
 from mcqweekly.shared import snapshot_name
 from qmetrics.code_quality import LEGACY_RATIO_KEYS
 
@@ -89,7 +90,8 @@ class FakeGh:
             repo, number = "/".join(parts[1:3]), int(parts[4])
             if (repo, number) not in self.pr_commits:
                 return "", "HTTP 404 Not Found", 1
-            return json.dumps(self.pr_commits[(repo, number)]), "", 0
+            per_page = int(argv[2].split("per_page=")[1]) if "per_page=" in argv[2] else 30  # the real default
+            return json.dumps(self.pr_commits[(repo, number)][:per_page]), "", 0
         if parts[3] == "commits":
             if parts[4] in self.fail_shas:
                 return "", "HTTP 500 Internal Server Error", 1
@@ -119,7 +121,15 @@ def _pr(number: int, merge_sha: str) -> dict:
 def _work(tmp_path: Path, *, prs: list[dict], points: dict[str, tuple[int, float]], commits=(), pr_commits=None, **fake_kw):
     """A `collect` run in --work: out.json → runs/001 (run.json, reports/), snapshots/, and the artifacts for `points`.
 
-    points: commit sha → (legacy ratio numerator out of 10, arch score)."""
+    points: commit sha → (legacy ratio numerator out of 10, arch score). Every point is a `src` artifact."""
+    arts = [("src", point, legacy_num, arch, "2026-11-18T10:05:00Z") for point, (legacy_num, arch) in points.items()]
+    return _work_arts(tmp_path, prs=prs, arts=arts, commits=commits, pr_commits=pr_commits, **fake_kw)
+
+
+def _work_arts(tmp_path: Path, *, prs: list[dict], arts: list, commits=(), pr_commits=None, **fake_kw):
+    """Like _work, but each artifact names its own target and creation time.
+
+    arts: (target, rev, legacy numerator out of 10, arch score, created_at); artifact ids are 100, 101, … in order."""
     work = tmp_path / "work"
     run = work / "runs" / "001"
     (run / "reports").mkdir(parents=True)
@@ -130,11 +140,11 @@ def _work(tmp_path: Path, *, prs: list[dict], points: dict[str, tuple[int, float
     snap = {"kind": "taskquality-snapshot", "schema_version": 1, "ticket": TICKET, "prs": prs}
     (work / "snapshots" / f"{snapshot_name(TICKET)}.json").write_text(json.dumps(snap), encoding="utf-8")
     artifacts, zips = [], {}
-    for i, (point, (legacy_num, arch)) in enumerate(points.items()):
+    for i, (target, rev, legacy_num, arch, created) in enumerate(arts):
         aid = 100 + i
-        artifacts.append({"id": aid, "name": f"mcq-code--acme.alpha--src--20261118--{point[:7]}",
-                          "created_at": "2026-11-18T10:05:00Z", "expired": False})
-        zips[aid] = _zip(point, legacy_num, arch)
+        artifacts.append({"id": aid, "name": f"mcq-code--acme.alpha--{target}--20261118--{rev[:7]}",
+                          "created_at": created, "expired": False})
+        zips[aid] = _zip(rev, legacy_num, arch)
     fake = FakeGh(commits=commits, pr_commits=pr_commits, artifacts={REPO: artifacts}, zips=zips, **fake_kw)
     return work, fake
 
@@ -177,7 +187,8 @@ def test_c6_single_commit_pr_is_ok_with_no_chain_walk(tmp_path):
     assert _run(work, fake, _formula(tmp_path)) == 0
     pr = _out(work)["tickets"][0]["prs"][0]
     assert pr["status"] == "ok"
-    assert pr["source"] == ["artifact", "artifact"]
+    assert pr["source"] == ["artifact:src", "artifact:src"]
+    assert "note" not in pr  # the note key appears only when a status needs explaining
     # only the merge commit is read; N = 1 is not checked
     assert fake.commit_calls() == [f"repos/{REPO}/commits/{MERGE}"]
 
@@ -462,3 +473,157 @@ def test_c12_taskquality_does_not_import_the_code_quality_module():
     for path in root.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         assert "code_quality" not in text, path.name
+
+
+# ---- review fix (#156 PR-2 fix): target rule, notes, pagination, formula numbers, dedup ----------
+
+def _targets_case(tmp_path, arts, commits=None, pr_commits=None):
+    commits = SINGLE + [_commit(BASE, [sha("older")])] if commits is None else commits
+    pr_commits = {(REPO, 11): [_commit(sha("c1"), [BASE], msg="one")]} if pr_commits is None else pr_commits
+    return _work_arts(tmp_path, prs=[_pr(11, MERGE)], arts=arts, commits=commits, pr_commits=pr_commits)
+
+
+def test_high1_target_is_shared_by_both_points_even_when_a_newer_other_target_is_after(tmp_path):
+    """Before has only `src`; after has `src` and a newer `lib`. The shared target is `src`, so Δ is src's (+4), not lib's."""
+    arts = [
+        ("src", BASE, 2, 80.0, "2026-11-18T10:05:00Z"),
+        ("src", MERGE, 1, 84.0, "2026-11-18T10:05:00Z"),
+        ("lib", MERGE, 9, 10.0, "2026-11-19T10:05:00Z"),
+    ]
+    work, fake = _targets_case(tmp_path, arts)
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    pr = _out(work)["tickets"][0]["prs"][0]
+    assert pr["status"] == "ok"
+    assert pr["source"] == ["artifact:src", "artifact:src"]
+    assert pr["arch_delta"] == 4.0
+
+
+def test_high1_two_shared_targets_is_not_comparable_with_a_note_and_no_delta(tmp_path):
+    arts = [
+        ("src", BASE, 2, 80.0, "2026-11-18T10:05:00Z"),
+        ("lib", BASE, 2, 80.0, "2026-11-18T10:05:00Z"),
+        ("src", MERGE, 1, 84.0, "2026-11-18T10:05:00Z"),
+        ("lib", MERGE, 1, 84.0, "2026-11-18T10:05:00Z"),
+    ]
+    work, fake = _targets_case(tmp_path, arts)
+    assert _run(work, fake, _formula(tmp_path)) == 0  # not_comparable is structural: complete
+    ticket = _out(work)["tickets"][0]
+    pr = ticket["prs"][0]
+    assert pr["status"] == "not_comparable"
+    assert pr["legacy_delta"] is None and pr["arch_delta"] is None
+    assert pr["note"] == "multi_target"
+    assert pr["source"] == ["artifact", "artifact"]
+    assert ticket["status"] == "not_comparable" and ticket["code_quality"] is None
+
+
+def test_high1_disjoint_targets_are_no_artifact(tmp_path):
+    arts = [("src", BASE, 2, 80.0, "2026-11-18T10:05:00Z"), ("lib", MERGE, 1, 84.0, "2026-11-18T10:05:00Z")]
+    work, fake = _targets_case(tmp_path, arts)
+    assert _run(work, fake, _formula(tmp_path)) == 3
+    pr = _out(work)["tickets"][0]["prs"][0]
+    assert pr["status"] == "no_artifact"
+    assert pr["source"] == ["artifact", "artifact"]
+    assert "note" not in pr
+
+
+def test_high1_single_target_repo_keeps_the_plain_path(tmp_path):
+    work, fake = _single_pr_work(tmp_path)
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    pr = _out(work)["tickets"][0]["prs"][0]
+    assert pr["status"] == "ok" and pr["arch_delta"] == 4.0
+
+
+def test_m34_newest_by_target_skips_expired_and_takes_the_newest_live_one(tmp_path):
+    rev = sha("x")
+    name = f"mcq-code--acme.alpha--src--20261118--{rev[:7]}"
+    items = [
+        {"id": 1, "name": name, "created_at": "2026-11-18T10:00:00Z", "expired": False},
+        {"id": 2, "name": name, "created_at": "2026-11-19T10:00:00Z", "expired": True},
+    ]
+    assert _newest_by_target(REPO, items, rev)["src"]["id"] == 1
+    items.append({"id": 3, "name": name, "created_at": "2026-11-20T10:00:00Z", "expired": False})
+    assert _newest_by_target(REPO, items, rev)["src"]["id"] == 3
+
+
+def test_m35_rev_mismatch_is_no_artifact_with_artifact_invalid_note_and_base_kept(tmp_path):
+    work, fake = _single_pr_work(tmp_path)
+    fake.zips[100] = _zip(sha("some-other-commit"), 2, 80.0)  # artifact 100 is the base point
+    assert _run(work, fake, _formula(tmp_path)) == 3
+    pr = _out(work)["tickets"][0]["prs"][0]
+    assert pr["status"] == "no_artifact"
+    assert pr["note"] == "artifact_invalid"
+    assert pr["base"] == BASE and pr["head"] == MERGE  # L-1: a failed PR keeps what it already read
+    assert _out(work)["tickets"][0]["status"] == "partial"
+
+
+def test_l2_broken_zip_is_no_artifact_with_artifact_invalid_note(tmp_path):
+    work, fake = _single_pr_work(tmp_path)
+    fake.zips[100] = b"not a zip"
+    assert _run(work, fake, _formula(tmp_path)) == 3
+    pr = _out(work)["tickets"][0]["prs"][0]
+    assert pr["status"] == "no_artifact" and pr["note"] == "artifact_invalid"
+
+
+def test_m21_fifty_one_commits_still_flagged_when_the_list_would_be_cut_to_fifty(tmp_path):
+    """A real rebase of 51 commits: with per_page=50 the list would be cut and the PR read as N=50 and rebase_merged."""
+    commits, pr_commits = _rebase_case(51)
+    base = sha("rebased-1")  # in a rebase the merge commit's parent is the previous rebased copy
+    work, fake = _work(tmp_path, prs=[_pr(11, MERGE)], points={base: (2, 80.0), MERGE: (1, 84.0)},
+                       commits=commits, pr_commits=pr_commits)
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    pr = _out(work)["tickets"][0]["prs"][0]
+    assert pr["status"] == "rebase_unchecked"
+    assert fake.commit_calls() == [f"repos/{REPO}/commits/{MERGE}"]
+
+
+def test_m15_formula_constants_follow_the_file_and_integers_stay_integers(tmp_path):
+    work, fake = _single_pr_work(tmp_path)
+    formula = _formula(tmp_path, k=2, weights={"legacy": 1, "arch": 0})
+    assert _run(work, fake, formula) == 0
+    text = (work / "runs" / "001" / "arch-delta.json").read_text(encoding="utf-8")
+    assert '"k": 2,' in text and '"k": 2.0' not in text
+    assert '"legacy": 1\n' in text and '"legacy": 1.0' not in text
+    assert '"arch": 0,' in text
+    assert _out(work)["formula"]["k"] == 2
+
+
+def test_m17_negative_zero_is_written_as_zero():
+    assert json.dumps(_fmt(-0.00001, 4)) == "0.0"
+    assert json.dumps(_fmt(-0.0, 4)) == "0.0"
+
+
+def test_m18_exact_half_rounds_up_not_to_even():
+    assert _fmt(0.125, 2) == 0.13  # Python's round() gives 0.12
+    assert _fmt(2.5, 0) == 3.0
+
+
+def test_m33_unmerged_pr_is_not_in_the_ticket(tmp_path):
+    unmerged = _pr(11, MERGE)
+    unmerged["merged_at"] = None
+    work, fake = _work(tmp_path, prs=[unmerged], points={BASE: (2, 80.0), MERGE: (1, 84.0)},
+                       commits=SINGLE + [_commit(BASE, [sha("older")])],
+                       pr_commits={(REPO, 11): [_commit(sha("c1"), [BASE], msg="one")]})
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    ticket = _out(work)["tickets"][0]
+    assert ticket["prs"] == []
+    assert ticket["status"] == "no_merged_pr"
+    assert fake.commit_calls() == []
+
+
+def test_m36_consecutive_prs_download_each_point_once(tmp_path):
+    """Three chained PRs have four points; after(P_k) is before(P_k+1), so only four zip downloads happen."""
+    b0, m1, m2, m3 = sha("d0"), sha("d1"), sha("d2"), sha("d3")
+    commits = [_commit(m1, [b0], msg="a"), _commit(m2, [m1], msg="b"), _commit(m3, [m2], msg="c")]
+    pr_commits = {
+        (REPO, 11): [_commit(sha("a1"), [b0], msg="a")],
+        (REPO, 12): [_commit(sha("b1"), [m1], msg="b")],
+        (REPO, 13): [_commit(sha("c1"), [m2], msg="c")],
+    }
+    work, fake = _work(tmp_path, prs=[_pr(11, m1), _pr(12, m2), _pr(13, m3)],
+                       points={b0: (2, 80.0), m1: (1, 84.0), m2: (1, 85.0), m3: (1, 86.0)},
+                       commits=commits, pr_commits=pr_commits)
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    statuses = [pr["status"] for pr in _out(work)["tickets"][0]["prs"]]
+    assert statuses == ["ok", "ok", "ok"]
+    downloads = [c for c in fake.calls if len(c) >= 3 and c[1] == "api" and c[2].endswith("/zip")]
+    assert len(downloads) == 4

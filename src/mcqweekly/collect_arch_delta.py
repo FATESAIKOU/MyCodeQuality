@@ -12,14 +12,13 @@ Exit codes: 0 complete; 2 usage, input or privacy error; 3 incomplete (a PR lack
 
 import json
 import re
-import shutil
 import time
 from pathlib import Path
 
 from mcqreport.common import ToolError, parse_utc, read_json_bytes, read_json_file
 from mcqreport.names import code_artifact_pattern, repo_slug
-from mcqweekly._artifacts import ArtifactFail, _tighten, list_artifacts
-from mcqweekly.collect_code import CodeCollector, _read_regular_json, verify_code_artifact
+from mcqweekly._artifacts import ArtifactFail, list_artifacts
+from mcqweekly.collect_code import CodeCollector, read_regular_json
 from mcqweekly.errors import TOOL_ERRORS
 from mcqweekly.fsio import ensure_private_dir, render, replace_atomically
 from mcqweekly.pacing import Pacer, QuotaStop, RateLimitStop, default_bytes_runner
@@ -110,18 +109,33 @@ def _parents(obj) -> list[str]:
 
 
 def _row(status: str, pr: int, base, head, source: list[str], tool_version=None,
-         legacy_delta=None, arch_delta=None, legacy_reason=None, arch_reason=None) -> dict:
-    """One PR's result. The delta keys match what qmetrics.code_quality.combine reads."""
+         legacy_delta=None, arch_delta=None, legacy_reason=None, arch_reason=None, note=None) -> dict:
+    """One PR's result. The delta keys match what qmetrics.code_quality.combine reads; `note` explains a status (optional)."""
     return {
         "pr": pr, "base": base, "head": head, "source": source, "tool_version": tool_version, "status": status,
         "legacy_delta": legacy_delta, "arch_delta": arch_delta,
-        "legacy_reason": legacy_reason, "arch_reason": arch_reason,
+        "legacy_reason": legacy_reason, "arch_reason": arch_reason, "note": note,
     }
 
 
-def _unavailable(status: str, pr: int, base, head, source: list[str]) -> dict:
+def _unavailable(status: str, pr: int, base, head, source: list[str], note=None) -> dict:
     """A PR whose both Δ are missing for one reason. Structural and transient both go through combine unchanged."""
-    return _row(status, pr, base, head, source, legacy_reason=status, arch_reason=status)
+    return _row(status, pr, base, head, source, legacy_reason=status, arch_reason=status, note=note)
+
+
+def _newest_by_target(repo: str, items: list, sha: str) -> dict[str, dict]:
+    """Per target, the newest non-expired artifact whose name carries this commit's rev7 (same pattern as collect-code)."""
+    pattern = code_artifact_pattern(repo)
+    best: dict[str, tuple] = {}
+    for item in items:
+        match = pattern.fullmatch(item["name"]) if isinstance(item.get("name"), str) else None
+        if match is None or item.get("expired") or match.group(3) != sha[:7]:
+            continue
+        key = (parse_utc(item["created_at"], "created_at"), item["id"])
+        target = match.group(1)
+        if target not in best or key > best[target][0]:
+            best[target] = (key, item)
+    return {target: item for target, (_key, item) in best.items()}
 
 
 class _Engine:
@@ -192,40 +206,16 @@ class _Engine:
         return [_commit_key(c) for c in chain] == expected
 
     def _point(self, repo: str, item: dict, sha: str) -> dict:
-        """The verified qmetrics-repo.json for one commit, from the artifact cache or a download (collect-code's rules)."""
-        cache_dir = self.collector.artifacts_dir / str(item["id"])
-        if cache_dir.is_symlink():
-            raise ToolError("unsafe_path", "artifact cache contains a symlink")
-        if cache_dir.exists():
-            _tighten(cache_dir)
-        else:
-            self.collector._download_and_extract(repo, item["id"], cache_dir)
-        try:
-            rev, _files = verify_code_artifact(cache_dir, repo)
-        except ArtifactFail:
-            if not self.offline:
-                shutil.rmtree(cache_dir, ignore_errors=True)
-            raise
+        """The verified qmetrics-repo.json for one commit: collect-code's cache and verify, then the rev check (C-6)."""
+        rev, _files = self.collector.ensure_verified(repo, item)
         if rev != sha:
             raise ArtifactFail("verify", "rev_mismatch")
-        return _read_regular_json(cache_dir / "qmetrics-repo.json", "bad_qmetrics")
+        return read_regular_json(self.collector.artifacts_dir / str(item["id"]) / "qmetrics-repo.json", "bad_qmetrics")
 
-    def _find(self, repo: str, items: list, sha: str) -> dict | None:
-        """The newest non-expired artifact whose name carries this commit's rev7 (same pattern as collect-code)."""
-        pattern = code_artifact_pattern(repo)
-        best = None
-        best_key = None
-        for item in items:
-            match = pattern.fullmatch(item["name"]) if isinstance(item.get("name"), str) else None
-            if match is None or item.get("expired") or match.group(3) != sha[:7]:
-                continue
-            key = (parse_utc(item["created_at"], "created_at"), item["id"])
-            if best_key is None or key > best_key:
-                best, best_key = item, key
-        return best
+    def pr_result(self, repo: str, number: int, merge_sha, known: dict) -> dict:
+        """Δ of one merged PR: rebase check (C-6), then the two points and pr_delta (C-3).
 
-    def pr_result(self, repo: str, number: int, merge_sha) -> dict:
-        """Δ of one merged PR: rebase check (C-6), then the two points and pr_delta (C-3)."""
+        `known` receives the base sha as soon as it is read, so a later failure can still report it (L-1)."""
         if not isinstance(merge_sha, str) or not SHA_RE.fullmatch(merge_sha):
             return _unavailable("fetch_failed", number, None, None, ["none", "none"])
         slug = repo_slug(repo)
@@ -237,6 +227,7 @@ class _Engine:
         if not parents:
             raise ArtifactFail("api", "bad_shape")
         base = parents[0]
+        known["base"] = base
 
         status_hint = None
         if len(parents) == 1 and len(commits) > 1:
@@ -248,32 +239,42 @@ class _Engine:
         items, err = self._listing(repo)
         if err is not None or items is None:
             return _unavailable("fetch_failed", number, base, merge_sha, ["none", "none"])
-        before_item = self._find(repo, items, base)
-        after_item = self._find(repo, items, merge_sha)
-        if before_item is None or after_item is None:
-            source = ["artifact" if before_item else "none", "artifact" if after_item else "none"]
+        before = _newest_by_target(repo, items, base)
+        after = _newest_by_target(repo, items, merge_sha)
+        shared = sorted(set(before) & set(after))
+        if not shared:
+            source = ["artifact" if before else "none", "artifact" if after else "none"]
             return _unavailable("no_artifact", number, base, merge_sha, source)
-        delta = pr_delta(self._point(repo, before_item, base), self._point(repo, after_item, merge_sha))
+        if len(shared) > 1:
+            # both points have several targets: v1 does not guess which one is the repo's (design §2.2, C-6)
+            return _unavailable("not_comparable", number, base, merge_sha, ["artifact", "artifact"], note="multi_target")
+        target = shared[0]
+        delta = pr_delta(self._point(repo, before[target], base), self._point(repo, after[target], merge_sha))
         status = delta["status"]
         if status == "ok" and status_hint is not None:
             status = status_hint
-        return _row(status, number, base, merge_sha, ["artifact", "artifact"], tool_version=delta["tool_version"],
+        return _row(status, number, base, merge_sha, [f"artifact:{target}", f"artifact:{target}"], tool_version=delta["tool_version"],
                     legacy_delta=delta["legacy_delta"], arch_delta=delta["arch_delta"],
                     legacy_reason=delta["legacy_reason"], arch_reason=delta["arch_reason"])
 
     def pr_guarded(self, repo: str, number: int, merge_sha) -> dict:
         """One PR's failure stays on that PR (C-10 isolation); a rate-limit or quota stop ends the run for every later PR."""
+        head = merge_sha if isinstance(merge_sha, str) else None
         if self.aborted is not None:
-            return _unavailable("fetch_failed", number, None, merge_sha if isinstance(merge_sha, str) else None, ["none", "none"])
+            return _unavailable("fetch_failed", number, None, head, ["none", "none"])
+        known: dict = {}
         try:
-            return self.pr_result(repo, number, merge_sha)
+            return self.pr_result(repo, number, merge_sha, known)
         except (RateLimitStop, QuotaStop) as e:
             self.aborted = "rate_limited" if isinstance(e, RateLimitStop) else "quota_unknown"
-            return _unavailable("fetch_failed", number, None, merge_sha if isinstance(merge_sha, str) else None, ["none", "none"])
+            return _unavailable("fetch_failed", number, known.get("base"), head, ["none", "none"])
         except ArtifactFail as e:
             transient = e.stage == "api" or e.code in TRANSIENT_CODES
-            status = "fetch_failed" if transient else "no_artifact"
-            return _unavailable(status, number, None, merge_sha if isinstance(merge_sha, str) else None, ["none", "none"])
+            if transient:
+                return _unavailable("fetch_failed", number, known.get("base"), head, ["none", "none"])
+            # the artifact exists but is broken (bad zip, wrong rev): still no_artifact; the note tells the two apart
+            note = "artifact_invalid" if e.stage in ("download", "verify") else None
+            return _unavailable("no_artifact", number, known.get("base"), head, ["none", "none"], note=note)
 
 
 def _fmt(value, places: int):
@@ -307,11 +308,20 @@ def _ticket_out(ticket: str, rows: list[dict], constants: dict) -> dict:
 
 
 def _pr_out(row: dict) -> dict:
-    return {
+    out = {
         "pr": row["pr"], "base": row["base"], "head": row["head"], "source": row["source"],
         "tool_version": row["tool_version"], "legacy_delta": _fmt(row["legacy_delta"], 4),
         "arch_delta": _fmt(row["arch_delta"], 4), "status": row["status"],
     }
+    if row["note"] is not None:
+        out["note"] = row["note"]
+    return out
+
+
+def _num(value) -> int | float:
+    """A formula constant as JSON: 1 stays 1 (not 1.0), 0.5 stays 0.5 (design §5.3)."""
+    number = float(value)
+    return int(number) if number.is_integer() else number
 
 
 def build_arch_delta(engine: _Engine, work_dir: Path, tickets: list[str], window: dict, constants: dict) -> dict:
@@ -347,10 +357,10 @@ def build_arch_delta(engine: _Engine, work_dir: Path, tickets: list[str], window
             "code_quality": FORMULA_VERSION,
             "legacy": LEGACY_VERSION,
             "arch": ARCH_VERSION,
-            "weights": {dim: float(constants["weights"][dim]) for dim in ("legacy", "arch")},
-            "scales": scales,
-            "scale_floors": {dim: float(constants["scale_floors"][dim]) for dim in ("legacy", "arch")},
-            "k": float(constants["k"]),
+            "weights": {dim: _num(constants["weights"][dim]) for dim in ("legacy", "arch")},
+            "scales": {dim: _num(scales[dim]) for dim in ("legacy", "arch")},
+            "scale_floors": {dim: _num(constants["scale_floors"][dim]) for dim in ("legacy", "arch")},
+            "k": _num(constants["k"]),
         },
         "qmetrics": {"tool_versions": sorted(versions)},
         "summary": {"arch_unavailable_by_reason": dict(sorted(unavailable.items())), "rebase_unchecked_prs": unchecked},
@@ -397,5 +407,4 @@ def run_collect_arch_delta(
     engine = _Engine(work_dir, cache_dir, counting, offline)
     out = build_arch_delta(engine, work_dir, tickets, window, constants)
     replace_atomically(run_dir / OUT_NAME, render(out))
-    exit_code = EXIT_INCOMPLETE if _incomplete(out, engine.aborted) else EXIT_OK
-    return exit_code
+    return EXIT_INCOMPLETE if _incomplete(out, engine.aborted) else EXIT_OK
