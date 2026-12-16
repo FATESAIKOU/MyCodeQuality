@@ -1,0 +1,17 @@
+{
+  "k": 1,
+  "kind": "mcq-arch-delta-formula",
+  "scale_floors": {
+    "arch": 0.1,
+    "legacy": 0.05
+  },
+  "scales": {
+    "arch": 0,
+    "legacy": 0
+  },
+  "schema_version": 1,
+  "weights": {
+    "arch": 0.5,
+    "legacy": 0.5
+  }
+}

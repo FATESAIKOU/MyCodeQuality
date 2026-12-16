@@ -23,5 +23,5 @@
   "schema_version": 2,
   "status": "ok",
   "ticket": "acme/widgets#201",
-  "tool_version": "0.12.0"
+  "tool_version": "0.13.0"
 }

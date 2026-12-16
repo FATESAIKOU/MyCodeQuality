@@ -22,7 +22,7 @@ CONSTANTS = {
 }
 
 
-def _report(ratios=None, score=80.0, tool="0.12.0", schema=1, formula="arch-score-v1", applicable=True,
+def _report(ratios=None, score=80.0, tool="0.13.0", schema=1, formula="arch-score-v1", applicable=True,
             counts=True):
     """A synthetic qmetrics-repo report. Default ratios are all 1/10, so legacy = 90."""
     if ratios is None:
@@ -103,7 +103,7 @@ def test_c2_null_score_is_none_not_zero():
 # ---- C-3 pr_delta ----
 
 @pytest.mark.parametrize("field, other", [
-    ("tool", {"tool": "0.13.0"}),
+    ("tool", {"tool": "0.12.0"}),
     ("schema", {"schema": 2}),
     ("formula", {"formula": "arch-score-v2"}),
 ])
@@ -123,7 +123,7 @@ def test_c3_comparable_pair_gives_after_minus_before():
     assert out["status"] == "ok"
     assert out["legacy_delta"] == pytest.approx(-10.0)
     assert out["arch_delta"] == pytest.approx(5.0)
-    assert out["tool_version"] == "0.12.0"
+    assert out["tool_version"] == "0.13.0"
 
 
 def test_c3_missing_arch_gives_arch_delta_none_with_reason():
