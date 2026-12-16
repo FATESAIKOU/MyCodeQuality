@@ -95,6 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     tb.add_argument("--to", dest="window_to", required=True, help="window end, UTC (written to the output only)")
     tb.add_argument("--costs", default=None, help="cost export directory (not supported yet)")
     tb.add_argument("--population", default=None, help="mcq-weekly-population JSON: closed_at per ticket")
+    tb.add_argument("--arch-delta", default=None, help="mcq-task-arch-delta JSON (collect-arch-delta): adds code_quality per row; its window must equal --from/--to")
     tb.add_argument("--out", required=True, help="output table JSON")
     tb.add_argument("--md", default=None, help="output Markdown table")
     # compare
@@ -249,7 +250,9 @@ def _run_table(args) -> int:
     window = {"from": args.window_from, "to": args.window_to}
     reports = _load_reports(args.reports)
     closed_at = _load_population(args.population) if args.population is not None else None
-    table = build_table(reports, window, closed_at=closed_at)
+    # build_table checks the arch-delta window before anything is written (C-8: a wrong week writes no file)
+    arch_delta = read_json_file(args.arch_delta, "arch-delta") if args.arch_delta is not None else None
+    table = build_table(reports, window, closed_at=closed_at, arch_delta=arch_delta)
     with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(render_json(table))
     if args.md is not None:

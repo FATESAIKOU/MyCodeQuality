@@ -154,6 +154,8 @@ Refs #<N>            ← 只是相關（多 PR 的單、不想自動關單時）
 
 母體（哪些單進週表）與層級 label 的慣例（寫死、不提供旗標）見 [docs/weekly-driver.md](weekly-driver.md)「母體（population）怎麼選」。
 
+週表的任務層級程式碼品質 Δ（`mcq-weekly collect-arch-delta` 與 `mcq-report table --arch-delta`，#156）見 [docs/weekly-table.md](weekly-table.md) §1 與 [docs/weekly-driver.md](weekly-driver.md) 的 `collect-arch-delta` 一節。
+
 - `mcq-report index`：寫出 `index.json`。
 
   ```bash

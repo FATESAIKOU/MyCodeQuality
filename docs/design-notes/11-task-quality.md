@@ -7,7 +7,7 @@
 
 範圍照維護者 11-24 的更正（#11 最新留言）：兩個命令各管一件事。
 
-- **程式碼品質＝整個 repo 的全體分數**：`qmetrics repo`。量某個 commit 上 `src` 全部的程式碼，不分 ticket，也不做 ticket 彙總。以 qmetrics 現有的定義為底（函式長度、巢狀深度、重複、AST 相同、測試數）。
+- **程式碼品質＝整個 repo 的全體分數**：`qmetrics repo`。量某個 commit 上 `src` 全部的程式碼，不分 ticket，也不做 ticket 彙總。以 qmetrics 現有的定義為底（函式長度、巢狀深度、重複、AST 相同、測試數）。（#156 加註：任務層級的程式碼品質 Δ 改由週表的 `code_quality` 提供，`mcq-report table --arch-delta`；`taskquality-report` 本身仍不含程式碼品質。）
 - **任務品質＝一張 ticket 的邏輯模板**：`taskquality`。`fetch` 從 GitHub 取資料存成快照，`score` 只吃快照，算執行過程指標，再帶上導入方填的輸入（token、模型、內部記錄）。比對的慣例都寫在 config 裡，換團隊只改 config。
 - 輸出全是**分項**，不加權；任務品質另給一個是非判定 `clean`。**加權的合成分先不做**，見 §8 Q1。
 - 缺值一律 `null`，不補 0；`taskquality` 的 `missing` 列出原因，`qmetrics repo` 的解析失敗列在 `parse_failures`。
@@ -21,7 +21,7 @@
 - 不用 LLM，不判讀自由文字的意思；只認設定好的格式（§4.1）。
 - 計算不讀時鐘、不讀環境變數；時間只用輸入裡的時刻。`qmetrics repo` 只讀本機 git，`taskquality score` 不連網。
 - 取不到的（token、模型用量、內部記錄、開工時刻）不猜，一律當**輸入**（§3.3）。
-- 不做 ticket 的程式碼品質彙總（已取消）。
+- 不做 ticket 的程式碼品質彙總（已取消）。（#156 加註：任務層級的程式碼品質 Δ 改由週表的 `code_quality` 提供，`mcq-report table --arch-delta`；`taskquality-report` 本身仍不含程式碼品質。）
 - 不改 `qmetrics diff`、它的 schema 2、`qmetrics gate`。
 - 不做跨 ticket 的排名或趨勢；一次只算一張 ticket、一個 commit。
 
@@ -448,7 +448,7 @@ taskquality defaults                       # 印出內建的 config（§3.5）�
 | B 加權合成分（例如 0～1000 整數，權重在 config） | 一個數字好比 | 權重沒有資料依據；換權重後新舊分數不可比；遮蔽是哪一項變差 |
 | C 只有 `clean` | 最簡單 | 丟掉程度（要修 1 輪和 5 輪一樣） |
 
-任務品質只含執行過程與導入方的輸入，不含程式碼品質（程式碼品質是 repo 全體的分數，§3.4；兩者範圍不同，不合成）。
+任務品質只含執行過程與導入方的輸入，不含程式碼品質（程式碼品質是 repo 全體的分數，§3.4；兩者範圍不同，不合成）。（#156 加註：任務層級的程式碼品質 Δ 改由週表的 `code_quality` 提供，`mcq-report table --arch-delta`；`taskquality-report` 本身仍不含程式碼品質。）
 
 推薦 A：現在還沒有夠多 ticket 的資料來定權重。累積一批之後，若要 B，可以在 config 加 `weights`，輸出多一個 `composite`，用分項算，不動既有欄位（schema 只加欄位）。
 
@@ -485,7 +485,7 @@ taskquality.cli ──> taskquality.fetch ──> gh（subprocess，runner 可�
 ## 6. 取得層、計算層與 workflow
 
 - 取得與計算分開：`fetch` 產快照，`score` 只吃快照。測試 `score` 只要手寫的合成快照；測試 `fetch` 用注入的 runner。
-- 程式碼品質與任務品質分開跑、分開看：`qmetrics repo` 量 repo 某個 commit（例如 main 的最新 commit），`taskquality` 量一張 ticket。兩者不互相輸入。
+- 程式碼品質與任務品質分開跑、分開看：`qmetrics repo` 量 repo 某個 commit（例如 main 的最新 commit），`taskquality` 量一張 ticket。兩者不互相輸入。（#156 加註：任務層級的程式碼品質 Δ 改由週表的 `code_quality` 提供，`mcq-report table --arch-delta`；`taskquality-report` 本身仍不含程式碼品質。）
 - 可重用 workflow（選配，§8 Q5）：
   - `qmetrics repo`：**建議做**，成本小。在現有的 `quality.yml` 加 `push` 時多跑一步 `qmetrics repo --rev "$SHA" --json > qmetrics-repo.json`，一起上傳成 artifact、摘要印在 job summary；只報告，不影響 gate。不需要新的權限。
   - `taskquality`：**建議本單不做**。跨 repo 抓 PR 需要比 `GITHUB_TOKEN` 更大的讀取權，權限怎麼給要另外決定；ticket 什麼時候算完也沒有現成的事件可以觸發。之後要做的形狀：`workflow_call`＋`workflow_dispatch`，輸入 `ticket`、`search-repos`、`qmetrics-ref`，步驟 fetch → score，上傳兩個 JSON；只報告。
@@ -551,12 +551,12 @@ taskquality.cli ──> taskquality.fetch ──> gh（subprocess，runner 可�
 - **Q5 可重用 workflow**：A 只把 `qmetrics repo` 加進現有 `quality.yml` 的 push（推薦；不用新權限），`taskquality` 之後另開單；B 兩個都不做；C 兩個都做，`taskquality` 只支援同 repo 的 ticket（只要 `GITHUB_TOKEN`）。
 - **Q6 結構審查（架構師）要不要另算一組指標**：A 不算，只看 `review_roles`（推薦；需要時改 config）；B 另輸出一組 `arch_*` 指標。
 - **Q7 命令名**：`taskquality` 是暫名。A 照用（推薦）；B 改成 `qmetrics task` 子命令（同一個命令比較好找，但會讓 qmetrics 依賴 GitHub 資料，職責變寬）。
-- **Q8 程式碼品質要不要掛到 ticket 上**（範圍更正後已不做）：例如任務品質報告附上 ticket 開工前後兩個 commit 的 `qmetrics repo` 差。A 不做（推薦，照更正）；B 之後另開單，以 input 的 `counters` 帶入。
+- **Q8 程式碼品質要不要掛到 ticket 上**（範圍更正後已不做）：例如任務品質報告附上 ticket 開工前後兩個 commit 的 `qmetrics repo` 差。A 不做（推薦，照更正）；B 之後另開單，以 input 的 `counters` 帶入。（#156 加註：任務層級的程式碼品質 Δ 改由週表的 `code_quality` 提供，`mcq-report table --arch-delta`；`taskquality-report` 本身仍不含程式碼品質。）
 
 ## 9. 被捨棄的方案
 
 - **計算時直接呼叫 GitHub API**：無法離線重算、測試要連網、同輸入不保證同輸出。捨棄，改成快照。
-- **ticket 下全部 PR 的程式碼品質彙總（`qmetrics ticket`）**：維護者 11-24 更正範圍後取消；程式碼品質改量 repo 全體。
+- **ticket 下全部 PR 的程式碼品質彙總（`qmetrics ticket`）**：維護者 11-24 更正範圍後取消；程式碼品質改量 repo 全體。（#156 加註：任務層級的程式碼品質 Δ 改由週表的 `code_quality` 提供，`mcq-report table --arch-delta`；`taskquality-report` 本身仍不含程式碼品質。）
 - **`qmetrics repo` 用 `diff` 從空樹量到 rev**：`diff` 的事件是「跨過門檻」與「新增」，語意是變化量，不是狀態；用空樹當 base 會把所有既有程式都當成新增。捨棄，另寫 `repo.py`，只共用 `metrics` 的基本函式。
 - **`repo` 量工作目錄而不是 commit**：同一個 commit 可能因未 commit 的檔而不同，不確定。捨棄。
 - **比率輸出浮點數**：不同語言、不同版本的序列化可能不同。捨棄，改用 num/den 整數。

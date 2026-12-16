@@ -309,6 +309,8 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
   2. **不改動既有 schema 欄位**：不修改任務品質報告、週表或 `index.json` 的任何既有欄位與語意。
   3. **不自動觸發開單或阻塞流程**：不以 `arch_score` 自動開立改善單，亦不作為 PR 或工單的自動阻塞閘門。
 
+> **#156 部分推翻（加註）**：第 1 點「不在資料層新增耦合」與第 2 點「不改動週表既有欄位」，對 `mcq-weekly-table` 的一處已不成立：#156 PR-3 起，週表（`mcq-report table --arch-delta`）新增選填鍵 `code_quality`（內含架構品質的 Δ）與頂層 `formula`，只在給旗標時出現；既有欄位與語意不變。`mcq-weekly arch-weekly`（全體架構週報）的輸出仍獨立。第 3 點（不自動開單）不變。見 `docs/design-notes/156-task-score-arch.md` §6。
+
 ---
 
 ## 8. 實作切分與驗收計畫
@@ -603,6 +605,8 @@ mcq-report arch-weekly \
 3. **最差模組清單（`worst_modules`）**：依 repo 順序展開各 `status == "ok"` repo 之 `worst_modules`（`score`、`path`、`reasons`、`lcom4_max`、`fan_out`、`complex_functions`）；若為空則標註「無低於 100 分之模組」。
 
 #### 10.4.3 與任務品質週表並列但不合併（§7）
+
+> **#156 部分推翻（加註）**：下面「資料層零耦合」一條，由 #156 PR-3 起只對 `mcq-arch-weekly` 的 JSON 成立（它不內嵌週表資料）；`mcq-weekly-table` 在給 `--arch-delta` 時多選填的 `code_quality` 與頂層 `formula`，既有欄位不變。
 - **資料層零耦合**：`mcq-arch-weekly` JSON 不內嵌 `mcq-weekly-table` 資料，亦不修改 `mcq-weekly-table`、`taskquality-report` 或 `index.json` 的任何欄位與 schema。
 - **報告層同窗口並列**：當 CLI 傳入 `--task-table <mcq-weekly-table.json>` 時，`render_md` 驗證該表為 `mcq-weekly-table`（`schema_version` 1 或 2）後，於同一份 Markdown 中**前後並列**輸出：
   - 先複用 `table.render_md(task_table)` 輸出任務品質週表（不重複實作）；
