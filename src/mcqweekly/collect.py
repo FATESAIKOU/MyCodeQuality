@@ -19,7 +19,7 @@ from pathlib import Path
 from mcqreport.common import ToolError, parse_utc, read_json_bytes, read_json_file
 from mcqreport.names import repo_slug
 from taskquality.fetch import default_runner
-from taskquality.formats import CONFIG_SCHEMA_VERSIONS, parse_pr_id, validate_config, validate_snapshot
+from taskquality.formats import CONFIG_SCHEMA_VERSIONS, parse_pr_id, render_json, validate_config, validate_snapshot
 from taskquality.score import score_ticket
 from mcqweekly import __version__ as TOOL_VERSION
 from mcqweekly._artifacts import (
@@ -232,6 +232,7 @@ class Collector:
                  sleeper, time_func):
         self.work = work
         self.artifacts = work / "artifacts"
+        self.snapshots = work / "snapshots"  # read by collect-arch-delta; written by take()
         self.costs = costs
         self.offline = offline
         self.missing_check = missing_check
@@ -355,6 +356,11 @@ class Collector:
         except ArtifactFail as e:
             self.failed.append(failed_record(ticket, e.stage, e.code))
             return
+        try:
+            self.save_snapshot(ticket, snapshot)
+        except ToolError as e:
+            self.failed.append(failed_record(ticket, "write", e.code))
+            return
         input_data = None
         if self.costs is not None:
             try:
@@ -369,6 +375,14 @@ class Collector:
             return
         self.reports.append((snapshot_name(ticket), report))
         self.prs += len(snapshot["prs"])
+
+    def save_snapshot(self, ticket: str, snapshot: dict) -> None:
+        """The verified snapshot as run's fetch writes it (render_json, 0600, atomic), so collect-arch-delta can read it back."""
+        ensure_private_dir(self.snapshots, parents=True)
+        path = self.snapshots / f"{snapshot_name(ticket)}.json"
+        if os.path.islink(path):
+            raise ToolError("unsafe_path", "snapshot path is a symlink")
+        replace_atomically(path, render_json(snapshot))
 
     def load_population(self, repo: str) -> dict:
         """C-6 / M3: the closed tickets that pass select's rule (COMPLETED, level c/d, closedAt in [from, to)), as the manifest
