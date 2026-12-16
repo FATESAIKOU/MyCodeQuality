@@ -33,6 +33,8 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 #### Unreleased
 
+- `mcq-report table --arch-delta` (#156) adds an optional `code_quality` per row, five summary keys, and a top-level `formula`. It reads the `arch-delta.json` that `mcq-weekly collect-arch-delta` writes, and its window must equal `--from`/`--to` (exit 2 `window_mismatch` otherwise, no file written). Without the flag the output is byte-identical; `schema_version` stays 2. `mcq-report compare` does not read the new keys. See [docs/weekly-table.md](docs/weekly-table.md) §1.
+- New `mcq-weekly collect-arch-delta` (#156): per-ticket code-quality Δ from the merged PRs' before and after points, run on the same `--work` as `collect`. It needs `pull-requests: read` and `contents: read` in addition to the `collect` permissions; see [docs/weekly-driver.md](docs/weekly-driver.md).
 - `mcq-report arch-weekly` (#174) is one row per `(repo, target)`: `repos[]` gains `target`, and the output `schema_version` goes 1→2. Summary keys become `total_repos` (distinct repos), `total_rows`, `scored_rows`, `null_rows`, and a new `dropped_targets`. A v1 `--prev` is still accepted and marks the week as a migration week (`migration` key and a Markdown line). Downstream readers should accept arch-weekly `schema_version` {1, 2} and key rows by `(repo, target)`. See [docs/periodic.md](docs/periodic.md) §10.1 「多 target」.
 - `mcq-weekly collect-code` (#174) caps candidates per `(repo, target, ISO week)`, not per repo, and adds `--max-targets-per-repo` (default `8`). A repo over the target cap exits 3 and lists the skipped targets in `run.json` `targets_skipped`.
 

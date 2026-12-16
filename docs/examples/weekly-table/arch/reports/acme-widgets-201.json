@@ -1,0 +1,27 @@
+{
+  "kind": "taskquality-report",
+  "metrics": {
+    "cycle_seconds": 3600,
+    "first_review_head_stale_prs": 0,
+    "fix_rounds": 0,
+    "post_merge_verdicts": 0,
+    "prs_merged": 1,
+    "prs_without_ci": 0,
+    "unparsed_verdict_lines": 0,
+    "unreviewed_merged_prs": 0
+  },
+  "prs": [
+    {
+      "ci_runs": 1,
+      "merged_at": "2026-11-23T09:00:00Z",
+      "pr": "acme/widgets#311",
+      "state": "merged",
+      "unparsed_verdict_lines": 0,
+      "verdicts": 1
+    }
+  ],
+  "schema_version": 2,
+  "status": "ok",
+  "ticket": "acme/widgets#201",
+  "tool_version": "0.12.0"
+}

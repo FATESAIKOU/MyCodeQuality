@@ -111,3 +111,4 @@ mcq-report compare <before.json> <after.json> --out <compare.json> [--md <compar
 - 比較兩週時，先看 `warnings`。出現任何警告，表示兩週用的設定或工具版本不同，數字不能直接當成「變好」或「變差」。
 - 樣本不足的指標，即使有數字也不要解讀。
 - 這個指令只比兩份表，不篩選單、不重算指標；窗（`window`）是產生表的人決定的。
+- 週表的 `code_quality`（#156，只在給了 `--arch-delta` 時有）不在 compare 內：compare 仍只比既有的指標，兩份表含新鍵與頂層 `formula` 時照常比較、新鍵被忽略；納入 compare 另案。

@@ -1,0 +1,206 @@
+{
+  "flags": {
+    "flags_null_prs": 0,
+    "merged_without_ci": [],
+    "merged_without_review": [],
+    "verdict_format_mismatch": []
+  },
+  "formula": {
+    "arch": "arch-score-v1",
+    "code_quality": "code-quality-v1",
+    "k": 1,
+    "legacy": "legacy-quality-v1",
+    "scale_floors": {
+      "arch": 0.1,
+      "legacy": 0.05
+    },
+    "scales": {
+      "arch": 0.8,
+      "legacy": 0.3
+    },
+    "weights": {
+      "arch": 0.5,
+      "legacy": 0.5
+    }
+  },
+  "incomplete": false,
+  "incomplete_reasons": [],
+  "kind": "mcq-weekly-table",
+  "rows": [
+    {
+      "ci_billable_minutes": null,
+      "ci_first_green": null,
+      "ci_jobs_incomplete": null,
+      "ci_runner_seconds": null,
+      "closed_at": null,
+      "code_quality": {
+        "arch_delta": 0.8125,
+        "arch_status": "ok",
+        "delta": 1.01,
+        "flags": [
+          "rebase_unchecked"
+        ],
+        "legacy_delta": 0.3
+      },
+      "config_digest": null,
+      "cycle_seconds": 3600,
+      "first_review_head_stale_prs": 0,
+      "fix_prs_within_7d": 0,
+      "fix_rounds": 0,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_without_ci": 0,
+      "review_first_pass": null,
+      "review_rounds": 1,
+      "status": "ok",
+      "ticket": "acme/widgets#201",
+      "tool_version": "0.12.0",
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0,
+      "usage": null
+    },
+    {
+      "ci_billable_minutes": null,
+      "ci_first_green": null,
+      "ci_jobs_incomplete": null,
+      "ci_runner_seconds": null,
+      "closed_at": null,
+      "code_quality": {
+        "arch_delta": null,
+        "arch_status": "no_modules",
+        "delta": -1.5,
+        "legacy_delta": -0.9
+      },
+      "config_digest": null,
+      "cycle_seconds": 3600,
+      "first_review_head_stale_prs": 0,
+      "fix_prs_within_7d": 0,
+      "fix_rounds": 0,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_without_ci": 0,
+      "review_first_pass": null,
+      "review_rounds": 1,
+      "status": "ok",
+      "ticket": "acme/widgets#202",
+      "tool_version": "0.12.0",
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0,
+      "usage": null
+    },
+    {
+      "ci_billable_minutes": null,
+      "ci_first_green": null,
+      "ci_jobs_incomplete": null,
+      "ci_runner_seconds": null,
+      "closed_at": null,
+      "code_quality": null,
+      "config_digest": null,
+      "cycle_seconds": 3600,
+      "first_review_head_stale_prs": 0,
+      "fix_prs_within_7d": 0,
+      "fix_rounds": 0,
+      "post_merge_verdicts": 0,
+      "prs_merged": 2,
+      "prs_without_ci": 0,
+      "review_first_pass": null,
+      "review_rounds": 2,
+      "status": "ok",
+      "ticket": "acme/widgets#203",
+      "tool_version": "0.12.0",
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0,
+      "usage": null
+    },
+    {
+      "ci_billable_minutes": null,
+      "ci_first_green": null,
+      "ci_jobs_incomplete": null,
+      "ci_runner_seconds": null,
+      "closed_at": null,
+      "code_quality": null,
+      "config_digest": null,
+      "cycle_seconds": 3600,
+      "first_review_head_stale_prs": 0,
+      "fix_prs_within_7d": 0,
+      "fix_rounds": 0,
+      "post_merge_verdicts": 0,
+      "prs_merged": 1,
+      "prs_without_ci": 0,
+      "review_first_pass": null,
+      "review_rounds": 1,
+      "status": "ok",
+      "ticket": "acme/widgets#204",
+      "tool_version": "0.12.0",
+      "unparsed_verdict_lines": 0,
+      "unreviewed_merged_prs": 0,
+      "usage": null
+    }
+  ],
+  "schema_version": 2,
+  "summary": {
+    "arch_delta_sum": 0.8125,
+    "arch_unavailable_by_reason": {
+      "no_modules": 1
+    },
+    "ci_billable_minutes": 0,
+    "ci_billable_minutes_null_rows": 4,
+    "ci_first_green": {
+      "den": 0,
+      "null_rows": 4,
+      "num": 0,
+      "sample_sufficient": false
+    },
+    "ci_jobs_incomplete": 0,
+    "ci_jobs_incomplete_null_rows": 4,
+    "ci_runner_seconds": 0,
+    "ci_runner_seconds_null_rows": 4,
+    "code_quality_delta": -0.49,
+    "code_quality_delta_null_rows": 2,
+    "cycle_seconds_dist": {
+      "median": null,
+      "n": 4,
+      "p90": null,
+      "sample_sufficient": false
+    },
+    "first_review_head_stale_prs": 0,
+    "first_review_head_stale_prs_null_rows": 0,
+    "fix_prs_within_7d": 0,
+    "fix_prs_within_7d_null_rows": 0,
+    "fix_rounds": 0,
+    "fix_rounds_null_rows": 0,
+    "legacy_delta_sum": -0.6,
+    "post_merge_verdicts": 0,
+    "post_merge_verdicts_null_rows": 0,
+    "prs_merged": 5,
+    "prs_merged_null_rows": 0,
+    "prs_without_ci": 0,
+    "prs_without_ci_null_rows": 0,
+    "review_first_pass": {
+      "den": 0,
+      "null_rows": 4,
+      "num": 0,
+      "sample_sufficient": false
+    },
+    "review_rounds": 5,
+    "review_rounds_dist": {
+      "median": null,
+      "n": 4,
+      "p90": null,
+      "sample_sufficient": false
+    },
+    "review_rounds_null_rows": 0,
+    "tickets": 4,
+    "unparsed_verdict_lines": 0,
+    "unparsed_verdict_lines_null_rows": 0,
+    "unreviewed_merged_prs": 0,
+    "unreviewed_merged_prs_null_rows": 0,
+    "usage_by_role_model": null,
+    "usage_null_rows": 4
+  },
+  "tool_version": "0.12.0",
+  "window": {
+    "from": "2026-11-21T00:00:00Z",
+    "to": "2026-11-28T00:00:00Z"
+  }
+}

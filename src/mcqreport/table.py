@@ -2,11 +2,14 @@
 
 Pure functions: no I/O and no clock. `mcq-report table` reads and validates the files; this module only computes.
 Public API:
-- build_table(reports, window, closed_at=None, incomplete_reasons=None) -> dict: the table as a plain dict (render_json-ready).
+- build_table(reports, window, closed_at=None, incomplete_reasons=None, arch_delta=None) -> dict: the table as a plain dict
+  (render_json-ready). arch_delta is the parsed mcq-task-arch-delta dict (#156 PR-3), checked here; None keeps the old table.
 - render_md(table) -> str: the human-readable Markdown table.
 """
 
 import json
+import math
+from decimal import ROUND_HALF_UP, Decimal
 
 from mcqreport import __version__ as TOOL_VERSION
 from mcqreport.common import ToolError, parse_utc
@@ -16,6 +19,14 @@ SCHEMA_VERSION = 2
 # Accepted input: a taskquality-report with this schema_version (D-13/D-14). A contract constant, not an
 # import: mcqreport does not import taskquality. tests/ pin it to taskquality.SCHEMA_VERSION.
 REPORT_SCHEMA_VERSION = 2
+# Accepted --arch-delta input (#156 PR-3, design §5.3): the file mcq-weekly collect-arch-delta writes. Contract
+# constants again (mcqreport does not import mcqweekly); tests/ pin them to mcqweekly.collect_arch_delta.
+ARCH_DELTA_KIND = "mcq-task-arch-delta"
+ARCH_DELTA_SCHEMA_VERSION = 1
+ARCH_DELTA_KEYS = frozenset({"kind", "schema_version", "window", "formula", "qmetrics", "summary", "tickets"})
+CODE_QUALITY_KEYS = frozenset({"delta", "legacy_delta", "arch_delta", "arch_status"})
+# decimal places of each summed column (design §5.4): delta is written at 2, the two components at 4
+CODE_QUALITY_SUM_PLACES = {"code_quality_delta": 2, "arch_delta_sum": 4, "legacy_delta_sum": 4}
 SAMPLE_MIN = 20
 WEEK_SECONDS = 7 * 86400
 DASH = "—"
@@ -269,7 +280,110 @@ def _reason_key(item):
     return (1, str(item.get("ticket", "")).lower(), str(item.get("reason", "")))
 
 
-def build_table(reports, window, closed_at=None, incomplete_reasons=None):
+def _finite_number(value, field):
+    """A code_quality number: a finite int or float (bools, NaN, Infinity and null are rejected)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ToolError("bad_arch_delta", f"{field} must be a finite number")
+    return value
+
+
+def _check_arch_window(arch_window, window):
+    """The arch-delta window must be the table's window (same instants), or the two weeks would be mixed (C-8)."""
+    if not isinstance(arch_window, dict):
+        raise ToolError("bad_arch_delta", "--arch-delta window must be an object")
+    for key in ("from", "to"):
+        arch_time = parse_utc(arch_window.get(key), f"--arch-delta window.{key}")
+        if arch_time != parse_utc(window[key], f"--{key}"):
+            raise ToolError(
+                "window_mismatch",
+                f"--arch-delta window.{key} differs from the table window; pass the arch-delta of the same week",
+            )
+
+
+def _check_code_quality(cq, ticket):
+    """One ticket's code_quality (design §5.3): null, or the four keys. arch_delta is null unless arch_status is ok."""
+    if cq is None:
+        return None
+    if not isinstance(cq, dict) or set(cq) != CODE_QUALITY_KEYS:
+        raise ToolError("bad_arch_delta", f"{ticket}: code_quality must have exactly {sorted(CODE_QUALITY_KEYS)}")
+    arch_status = cq["arch_status"]
+    if not isinstance(arch_status, str) or not arch_status:
+        raise ToolError("bad_arch_delta", f"{ticket}: arch_status must be a non-empty string")
+    arch_delta = None if cq["arch_delta"] is None else _finite_number(cq["arch_delta"], f"{ticket}: arch_delta")
+    if (arch_status == "ok") != (arch_delta is not None):
+        raise ToolError("bad_arch_delta", f"{ticket}: arch_delta is a number exactly when arch_status is ok")
+    return {
+        "delta": _finite_number(cq["delta"], f"{ticket}: delta"),
+        "legacy_delta": _finite_number(cq["legacy_delta"], f"{ticket}: legacy_delta"),
+        "arch_delta": arch_delta,
+        "arch_status": arch_status,
+    }
+
+
+def _arch_index(arch_delta):
+    """Shape-check an arch-delta and return {ticket: code_quality dict or None} (design §5.3).
+
+    A ticket's optional flags go inside its code_quality dict, so the Markdown cell can show them.
+    """
+    if not isinstance(arch_delta, dict) or arch_delta.get("kind") != ARCH_DELTA_KIND:
+        raise ToolError("bad_arch_delta", f"--arch-delta is not a {ARCH_DELTA_KIND}")
+    version = arch_delta.get("schema_version")
+    if type(version) is not int or version != ARCH_DELTA_SCHEMA_VERSION:
+        raise ToolError("bad_arch_delta", f"--arch-delta schema_version {version!r} must be {ARCH_DELTA_SCHEMA_VERSION}")
+    if set(arch_delta) != ARCH_DELTA_KEYS:
+        raise ToolError("bad_arch_delta", f"--arch-delta top-level keys must be {sorted(ARCH_DELTA_KEYS)}")
+    if not isinstance(arch_delta["formula"], dict):
+        raise ToolError("bad_arch_delta", "--arch-delta formula must be an object")
+    tickets = arch_delta["tickets"]
+    if not isinstance(tickets, list):
+        raise ToolError("bad_arch_delta", "--arch-delta tickets must be a list")
+    index = {}
+    for item in tickets:
+        ticket = item.get("ticket") if isinstance(item, dict) else None
+        if not isinstance(ticket, str) or "code_quality" not in item:
+            raise ToolError("bad_arch_delta", "each --arch-delta ticket needs a string ticket and a code_quality key")
+        if ticket in index:
+            raise ToolError("duplicate_ticket", f"more than one --arch-delta entry for {ticket}")
+        cq = _check_code_quality(item["code_quality"], ticket)
+        if cq is not None and "flags" in item:
+            flags = item["flags"]
+            if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags):
+                raise ToolError("bad_arch_delta", f"{ticket}: flags must be a list of strings")
+            cq["flags"] = list(flags)
+        index[ticket] = cq
+    return index
+
+
+def _exact_sum(values, places):
+    """Decimal sum of already-written values (each one's repr is its written decimal), rounded half-up to `places`.
+
+    No value present -> None (unknown, not 0). A zero result is written as 0.0, never -0.0.
+    """
+    present = [v for v in values if v is not None]
+    if not present:
+        return None
+    total = sum((Decimal(repr(v)) for v in present), Decimal(0))
+    value = float(total.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+    return 0.0 if value == 0 else value
+
+
+def _summarize_code_quality(rows):
+    """The five summary keys of a table with --arch-delta (C-8). Sums only count rows whose code_quality is not null."""
+    present = [r["code_quality"] for r in rows if r["code_quality"] is not None]
+    by_reason = {}
+    for cq in present:
+        if cq["arch_status"] != "ok":
+            by_reason[cq["arch_status"]] = by_reason.get(cq["arch_status"], 0) + 1
+    return {
+        "code_quality_delta": _exact_sum([cq["delta"] for cq in present], CODE_QUALITY_SUM_PLACES["code_quality_delta"]),
+        "code_quality_delta_null_rows": len(rows) - len(present),
+        "arch_delta_sum": _exact_sum([cq["arch_delta"] for cq in present], CODE_QUALITY_SUM_PLACES["arch_delta_sum"]),
+        "legacy_delta_sum": _exact_sum([cq["legacy_delta"] for cq in present], CODE_QUALITY_SUM_PLACES["legacy_delta_sum"]),
+        "arch_unavailable_by_reason": dict(sorted(by_reason.items())),
+    }
+
+
+def build_table(reports, window, closed_at=None, incomplete_reasons=None, arch_delta=None):
     """Build the weekly table dict.
 
     reports: taskquality-report dicts (already read, with kind and schema_version checked; one per ticket).
@@ -277,11 +391,20 @@ def build_table(reports, window, closed_at=None, incomplete_reasons=None):
     closed_at: optional {ticket: UTC string or None}; a missing ticket gives null.
     incomplete_reasons: optional [{"repo" or "ticket": ..., "reason": ...}] from the driver (#63).
         Any reason makes the table incomplete. None (standalone mcq-report table) gives [] and false.
+    arch_delta: optional mcq-task-arch-delta dict (#156 PR-3). None keeps the table byte-identical to the old form;
+        given, every row gets code_quality, the summary gets the five code_quality keys, and `formula` is added at the
+        top. Its window must equal `window` (ToolError window_mismatch otherwise).
     """
     tickets = [r["ticket"] for r in reports]
     if len(set(tickets)) != len(tickets):
         raise ToolError("duplicate_ticket", "more than one report for the same ticket")
+    if arch_delta is not None:
+        arch_index = _arch_index(arch_delta)
+        _check_arch_window(arch_delta["window"], window)
     rows = [_row(r, (closed_at or {}).get(r["ticket"])) for r in sorted(reports, key=lambda r: r["ticket"])]
+    if arch_delta is not None:
+        for row in rows:
+            row["code_quality"] = arch_index.get(row["ticket"])
 
     summary = _summarize_counts(rows)
     for key in RATIO_FIELDS:
@@ -291,10 +414,12 @@ def build_table(reports, window, closed_at=None, incomplete_reasons=None):
     summary["tickets"] = len(rows)
     summary["usage_null_rows"] = sum(1 for r in rows if r["usage"] is None)
     summary["usage_by_role_model"] = _summarize_usage(rows)
+    if arch_delta is not None:
+        summary.update(_summarize_code_quality(rows))
 
     unique = {json.dumps(item, sort_keys=True): dict(item) for item in (incomplete_reasons or [])}
     reasons = sorted(unique.values(), key=_reason_key)
-    return {
+    out = {
         "kind": KIND,
         "schema_version": SCHEMA_VERSION,
         "tool_version": TOOL_VERSION,
@@ -305,6 +430,9 @@ def build_table(reports, window, closed_at=None, incomplete_reasons=None):
         "summary": summary,
         "flags": _flags(reports),
     }
+    if arch_delta is not None:
+        out["formula"] = arch_delta["formula"]
+    return out
 
 
 # --- Markdown ----------------------------------------------------------------
@@ -346,23 +474,51 @@ def _md_row(cells):
     return "| " + " | ".join(cells) + " |"
 
 
+def _code_quality_text(cq):
+    """The code_quality cell: the delta, then [arch0:<reason>] when the architecture term is 0, then each flag."""
+    if cq is None:
+        return DASH
+    text = str(cq["delta"])
+    if cq["arch_status"] != "ok":
+        text += f" [arch0:{_cell(cq['arch_status'])}]"
+    for flag in cq.get("flags", []):
+        text += f" [{_cell(flag)}]"
+    return text
+
+
+def _code_quality_total_text(s):
+    """The 合計 cell for code_quality: the summed delta, and how many rows were not computed."""
+    text = DASH if s["code_quality_delta"] is None else str(s["code_quality_delta"])
+    if s["code_quality_delta_null_rows"] > 0:
+        text += f"（{s['code_quality_delta_null_rows']} 列未算）"
+    return text
+
+
 def render_md(table):
-    """Markdown table: one line per ticket, then a 合計 line from the summary. Null values show as —."""
+    """Markdown table: one line per ticket, then a 合計 line from the summary. Null values show as —.
+
+    A table with `formula` (built with --arch-delta) gets one more column, code_quality, and a note when some tickets
+    have an architecture term of 0. Without `formula` the output is the same as before #156 PR-3.
+    """
     s = table["summary"]
     usage_total = s["usage_by_role_model"]
+    with_cq = "formula" in table
+    header = ["單", "模型", "角色", "成本", "審查輪數", "一次過", "CI 首綠", "未審先合", "無 CI 合併", "首審過期（Q-8）", "7 天內修正（Q-9）", "CI 秒", "CI 計費分"]
+    if with_cq:
+        header.append("code_quality")
     lines = [
         "# 每週表（mcq-weekly-table）",
         "",
         f"窗：{table['window']['from']} ～ {table['window']['to']}；單數：{s['tickets']}",
         "",
-        _md_row(["單", "模型", "角色", "成本", "審查輪數", "一次過", "CI 首綠", "未審先合", "無 CI 合併", "首審過期（Q-8）", "7 天內修正（Q-9）", "CI 秒", "CI 計費分"]),
-        _md_row(["---"] * 13),
+        _md_row(header),
+        _md_row(["---"] * len(header)),
     ]
     for r in table["rows"]:
         usage = r["usage"] or []
         models = [f"{e['provider']}/{e['model']}" for e in usage]
         roles = [e["role"] for e in usage]
-        lines.append(_md_row([
+        cells = [
             _cell(r["ticket"]),
             _join(models) if r["usage"] is not None else DASH,
             _join(roles) if r["usage"] is not None else DASH,
@@ -376,7 +532,10 @@ def render_md(table):
             _count_text(r["fix_prs_within_7d"]),
             _cost_seconds_text(r["ci_runner_seconds"], r["ci_jobs_incomplete"]),
             _count_text(r["ci_billable_minutes"]),
-        ]))
+        ]
+        if with_cq:
+            cells.append(_code_quality_text(r["code_quality"]))
+        lines.append(_md_row(cells))
 
     rr = s["review_rounds_dist"]
     rr_text = f"中位 {_count_text(rr['median'])}、P90 {_count_text(rr['p90'])}"
@@ -387,7 +546,7 @@ def render_md(table):
     cf_text = _ratio_text(cf) + ("" if cf["sample_sufficient"] or cf["den"] == 0 else "（樣本不足）")
     total_models = [f"{e['provider']}/{e['model']}" for e in usage_total] if usage_total is not None else []
     total_roles = [e["role"] for e in usage_total] if usage_total is not None else []
-    lines.append(_md_row([
+    total_cells = [
         "合計",
         _join(total_models) if usage_total is not None else DASH,
         _join(total_roles) if usage_total is not None else DASH,
@@ -401,9 +560,15 @@ def render_md(table):
         str(s["fix_prs_within_7d"]),
         _cost_seconds_text(s["ci_runner_seconds"], s["ci_jobs_incomplete"]),
         _count_text(s["ci_billable_minutes"]),
-    ]))
+    ]
+    if with_cq:
+        total_cells.append(_code_quality_total_text(s))
+    lines.append(_md_row(total_cells))
     if s["ci_runner_seconds_null_rows"] > 0:
         lines.append(
             f"> CI 成本：{s['ci_runner_seconds_null_rows']} 列沒有 job 時間資料（舊快照或資料不全），總計只含其餘列。"
         )
+    if with_cq and s["arch_unavailable_by_reason"]:
+        counts = "、".join(f"{_cell(reason)} {n} 列" for reason, n in s["arch_unavailable_by_reason"].items())
+        lines.append(f"> 架構項 0（算不出，貢獻 0）：{counts}。")
     return "\n".join(lines) + "\n"
