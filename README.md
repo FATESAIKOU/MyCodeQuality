@@ -31,12 +31,15 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
-#### Unreleased
+#### 0.13.0
 
 - `mcq-report table --arch-delta` (#156) adds an optional `code_quality` per row, five summary keys, and a top-level `formula`. It reads the `arch-delta.json` that `mcq-weekly collect-arch-delta` writes, and its window must equal `--from`/`--to` (exit 2 `window_mismatch` otherwise, no file written). Without the flag the output is byte-identical; `schema_version` stays 2. `mcq-report compare` does not read the new keys. See [docs/weekly-table.md](docs/weekly-table.md) §1.
 - New `mcq-weekly collect-arch-delta` (#156): per-ticket code-quality Δ from the merged PRs' before and after points, run on the same `--work` as `collect`. It needs `pull-requests: read` and `contents: read` in addition to the `collect` permissions; see [docs/weekly-driver.md](docs/weekly-driver.md).
 - `mcq-report arch-weekly` (#174) is one row per `(repo, target)`: `repos[]` gains `target`, and the output `schema_version` goes 1→2. Summary keys become `total_repos` (distinct repos), `total_rows`, `scored_rows`, `null_rows`, and a new `dropped_targets`. A v1 `--prev` is still accepted and marks the week as a migration week (`migration` key and a Markdown line). Downstream readers should accept arch-weekly `schema_version` {1, 2} and key rows by `(repo, target)`. See [docs/periodic.md](docs/periodic.md) §10.1 「多 target」.
 - `mcq-weekly collect-code` (#174) caps candidates per `(repo, target, ISO week)`, not per repo, and adds `--max-targets-per-repo` (default `8`). A repo over the target cap exits 3 and lists the skipped targets in `run.json` `targets_skipped`.
+- Task-level code quality (#156): the frozen formula `code-quality-v1` combines the legacy ratios (`legacy-quality-v1`) and the architecture score (`arch-score-v1`) per merged PR (merge commit against its first parent), with weights `legacy 0.5` / `arch 0.5`, `k` 1, no clipping, and scales `max(frozen, floor)`. The frozen scales are `0` for both, so the effective scales are the floors `0.05` (legacy) and `0.10` (arch); the constants file for `collect-arch-delta --formula` is [docs/examples/weekly-driver/arch-delta-formula.json](docs/examples/weekly-driver/arch-delta-formula.json). `collect` now also saves the verified task snapshot under `<work>/snapshots/` so that `collect-arch-delta` can run on the same `--work` (#191).
+- Known limits of the acceptance run (2 repositories, 4 weeks, 435 tickets, 1029 PRs): 63% of tickets get a legacy delta, but only 15% of PRs (154) have the architecture delta; 571 PRs are `no_modules` and 295 are `no_artifact` (one repository keeps artifacts for 1 day). `|ΔL|` and `|ΔA|` have median 0 (non-zero medians 0.0057 and 0.015), so ticket deltas are small. `collect-arch-delta` took about 147 minutes and 1,286 API answers; plan a run of at least 2.5 hours. Re-running on the same `--work` repeats the API calls (no resume). Better architecture coverage will come as a later formula version.
+- `tool_version` is `0.13.0`. Downstream: pin to the `v0.13.0` tag, not a commit.
 
 #### 0.12.0
 

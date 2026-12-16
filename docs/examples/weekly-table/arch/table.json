@@ -54,7 +54,7 @@
       "review_rounds": 1,
       "status": "ok",
       "ticket": "acme/widgets#201",
-      "tool_version": "0.12.0",
+      "tool_version": "0.13.0",
       "unparsed_verdict_lines": 0,
       "unreviewed_merged_prs": 0,
       "usage": null
@@ -83,7 +83,7 @@
       "review_rounds": 1,
       "status": "ok",
       "ticket": "acme/widgets#202",
-      "tool_version": "0.12.0",
+      "tool_version": "0.13.0",
       "unparsed_verdict_lines": 0,
       "unreviewed_merged_prs": 0,
       "usage": null
@@ -107,7 +107,7 @@
       "review_rounds": 2,
       "status": "ok",
       "ticket": "acme/widgets#203",
-      "tool_version": "0.12.0",
+      "tool_version": "0.13.0",
       "unparsed_verdict_lines": 0,
       "unreviewed_merged_prs": 0,
       "usage": null
@@ -131,7 +131,7 @@
       "review_rounds": 1,
       "status": "ok",
       "ticket": "acme/widgets#204",
-      "tool_version": "0.12.0",
+      "tool_version": "0.13.0",
       "unparsed_verdict_lines": 0,
       "unreviewed_merged_prs": 0,
       "usage": null
@@ -198,7 +198,7 @@
     "usage_by_role_model": null,
     "usage_null_rows": 4
   },
-  "tool_version": "0.12.0",
+  "tool_version": "0.13.0",
   "window": {
     "from": "2026-11-21T00:00:00Z",
     "to": "2026-11-28T00:00:00Z"
