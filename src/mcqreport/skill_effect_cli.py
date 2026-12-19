@@ -1,7 +1,7 @@
 """`mcq-report skill-effect` (#194 PR-2'): input checks, the output shapes and the Markdown.
 
 The computation lives in mcqreport.skill_effect (PR-1). This module checks the files (C-1a, C-11, C-13), joins them,
-and writes the output from explicit whitelists, so no login name can reach it (C-9, C-14). Stdlib only.
+and writes the output from explicit whitelists, so no repo name can reach it (C-9, C-14). Stdlib only.
 The design is docs/design-notes/194-skill-effect.md; the example is docs/examples/skill-effect/.
 """
 
@@ -11,18 +11,18 @@ from mcqreport.private_path import private_location
 from mcqreport.table import ARCH_DELTA_KIND, SAMPLE_MIN
 
 PR_META_KIND = "mcq-task-pr-meta"
-PR_META_SCHEMA_VERSION = 1
+PR_META_SCHEMA_VERSION = 2
 PR_META_KEYS = frozenset({"kind", "schema_version", "window", "prs"})
-PR_META_ROW_KEYS = frozenset({"pr", "author_login", "additions", "deletions", "base_sha"})
+PR_META_ROW_KEYS = frozenset({"pr", "additions", "deletions", "base_sha"})
 OUT_KIND = "mcq-skill-effect"
-OUT_SCHEMA_VERSION = 1
+OUT_SCHEMA_VERSION = 2
 GROUP_LABELS = {"with": "with（有技能）", "without": "without（無技能）"}
 METRIC_COLUMNS = (
     ("first_review_pass", "審查一次過"), ("ci_first_green", "CI 首綠"), ("arch_delta", "arch_delta"),
     ("legacy_delta", "legacy_delta"), ("diff_lines", "diff 行數"),
 )
 CONCLUSION = "本表只報數與 n，不做顯著性判斷。"
-LIMITATION = "限制：不調整票的規模與類型；前後比較只能描述，不能歸因給技能。"
+LIMITATION = "限制：只比較可歸屬的整體組別，不提供每 worker 指標；不調整票的規模與類型，時間、模型、任務與審查者也可能改變，組間比較只能描述，不能歸因給技能。"
 
 
 def window_times(from_text, to_text) -> dict:
@@ -67,7 +67,7 @@ def load_pr_meta(obj, window) -> dict:
         raise ToolError("pr_meta_bad_shape", f"--pr-meta top-level keys must be exactly {sorted(PR_META_KEYS)}")
     version = obj["schema_version"]
     if obj["kind"] != PR_META_KIND or type(version) is not int or version != PR_META_SCHEMA_VERSION:
-        raise ToolError("bad_pr_meta", f"--pr-meta must be {PR_META_KIND} with schema_version {PR_META_SCHEMA_VERSION}")
+        raise ToolError("pr_meta_bad_shape", f"--pr-meta must be {PR_META_KIND} with schema_version {PR_META_SCHEMA_VERSION}")
     _same_window(obj["window"], window, "--pr-meta")
     for row in _list(obj["prs"], "pr-meta prs"):
         if not isinstance(row, dict) or set(row) != PR_META_ROW_KEYS:
@@ -92,6 +92,7 @@ def _fixed(obj):
 
 def _groups_out(groups) -> dict:
     out = {name: se.summarize(groups[name]) for name in ("with", "without")}
+    out["shared"] = {"n": len(groups["shared"])}
     out["unattributed"] = {"n": len(groups["unattributed"])}
     return out
 
@@ -110,6 +111,7 @@ def _summary_out(rows, groups, unjoined) -> dict:
         "merged_prs": len(rows),
         "with_n": len(groups["with"]),
         "without_n": len(groups["without"]),
+        "shared_n": len(groups["shared"]),
         "unattributed_n": len(groups["unattributed"]),
         "unjoined_prs": unjoined,
         "null_by_reason": se.summarize(rows)["null_by_reason"],
@@ -150,7 +152,7 @@ def render_md(out) -> str:
     lines = [
         f"# 技能效果量測（{window['from']} 至 {window['to']}）",
         "",
-        f"- 母體（merged PR）：{summary['merged_prs']}；未歸屬：{summary['unattributed_n']}；接合不上：{summary['unjoined_prs']}",
+        f"- 母體（merged PR）：{summary['merged_prs']}；共用：{summary['shared_n']}；未歸屬：{summary['unattributed_n']}；接合不上：{summary['unjoined_prs']}",
         f"- 樣本門檻：{out['formula']['sample_min']}；不足的格子只列數，不出中位數與比率的結論。",
         "",
         "| " + " | ".join(header) + " |",
@@ -160,7 +162,7 @@ def render_md(out) -> str:
         stats = out["groups"][name]
         cells = [GROUP_LABELS[name], str(stats["n"])] + [_cell(stats[metric]) for metric, _ in METRIC_COLUMNS]
         lines.append("| " + " | ".join(cells) + " |")
-    lines += ["", CONCLUSION, "", LIMITATION, ""]
+    lines += ["", LIMITATION, "", CONCLUSION, ""]
     return "\n".join(lines)
 
 

@@ -25,13 +25,13 @@ WINDOW = {"from": "2026-11-21T00:00:00Z", "to": "2026-11-28T00:00:00Z"}
 LOGINS = ["acme-bot-1", "acme-bot-2", "acme-human-9"]
 TOP_KEYS = {"kind", "schema_version", "window", "formula", "groups", "workers", "summary"}
 GROUP_KEYS = {"n", "null_by_reason", "arch_delta", "legacy_delta", "diff_lines", "first_review_pass", "ci_first_green"}
-RATIO_KEYS = {"num", "den", "null_rows", "sample_sufficient"}
+RATIO_KEYS = {"n", "num", "den", "null_rows", "sample_sufficient"}
 DIST_KEYS = {"n", "median", "p90", "sample_sufficient"}
-SUMMARY_KEYS = {"merged_prs", "with_n", "without_n", "unattributed_n", "unjoined_prs", "null_by_reason"}
+SUMMARY_KEYS = {"merged_prs", "with_n", "without_n", "shared_n", "unattributed_n", "unjoined_prs", "null_by_reason"}
 WORKER_KEYS = {"skill_from", "n_with", "n_without"}
 FORBIDDEN_WORDS = ("p_value", "ci_low", "ci_high", "significant", "有效", "無效")
 CONCLUSION = "本表只報數與 n，不做顯著性判斷。"
-LIMITATION = "限制：不調整票的規模與類型；前後比較只能描述，不能歸因給技能。"
+LIMITATION = "限制：只比較可歸屬的整體組別，不提供每 worker 指標；不調整票的規模與類型，時間、模型、任務與審查者也可能改變，組間比較只能描述，不能歸因給技能。"
 
 
 def _work(tmp_path):
@@ -114,7 +114,7 @@ def test_C1a_wrong_kind_is_bad_pr_meta(tmp_path, capsys):
     work = _work(tmp_path)
     _set_pr_meta(work, lambda d: d.update(kind="mcq-other"))
     rc, err = _run(_argv(work), capsys)
-    assert rc == 2 and "bad_pr_meta" in err
+    assert rc == 2 and "pr_meta_bad_shape" in err
 
 
 # ---- C-8: table and compare bytes do not change ----
@@ -146,8 +146,9 @@ def test_C9_top_and_nested_keys_are_exactly_the_whitelist(tmp_path, capsys):
     assert _run(_argv(work), capsys)[0] == 0
     out = _out(work)
     assert set(out) == TOP_KEYS
-    assert set(out["groups"]) == {"with", "without", "unattributed"}
+    assert set(out["groups"]) == {"with", "without", "shared", "unattributed"}
     assert set(out["groups"]["unattributed"]) == {"n"}
+    assert set(out["groups"]["shared"]) == {"n"}
     for name in ("with", "without"):
         group = out["groups"][name]
         assert set(group) == GROUP_KEYS
@@ -185,7 +186,7 @@ def test_C9_markdown_shows_numbers_when_the_sample_is_sufficient(tmp_path, capsy
         "window": WINDOW,
         "formula": {"config_digest": "synthetic", "sample_min": table.SAMPLE_MIN},
         "groups": {"with": _sufficient_group(), "without": _sufficient_group()},
-        "summary": {"merged_prs": 40, "unattributed_n": 0, "unjoined_prs": 0},
+        "summary": {"merged_prs": 40, "shared_n": 0, "unattributed_n": 0, "unjoined_prs": 0},
     }
     md = render_md(out)
     assert "0.5000 (n=20)" in md
@@ -300,7 +301,7 @@ def test_C14_workers_carry_no_logins(tmp_path, capsys):
 
 def test_C14_roster_conflict_error_names_no_login(tmp_path, capsys):
     work = _work(tmp_path)
-    _rewrite(work / "roster.json", lambda d: d["workers"]["w2"].update(logins=["ACME-BOT-1"]))
+    _rewrite(work / "roster.json", lambda d: d["workers"]["w2"].update(repos=["ACME/REPO-A"]))
     rc, err = _run(_argv(work), capsys)
     assert rc == 2 and "roster_conflict" in err
     assert not re.search(r"acme-bot-1|acme-bot-2|acme-human-9", err, re.IGNORECASE)
@@ -331,7 +332,7 @@ def test_C17_population_pr_without_arch_row_is_counted_not_zeroed(tmp_path, caps
     rc, _ = _run(_argv(work, **{"arch-delta": str(arch)}), capsys)
     assert rc == 0
     reasons = _out(work)["summary"]["null_by_reason"]["arch_delta"]
-    assert reasons.get("no_arch_row") == 1
+    assert reasons.get("no_arch_row") == 2
 
 
 def _rewrite_to(src, dst, mutate):
@@ -346,7 +347,7 @@ def test_C16_example_logins_and_repo_are_synthetic():
     for name in ("roster-synthetic.json", "pr-meta.json"):
         text = (EX / name).read_text(encoding="utf-8")
         assert set(re.findall(r'"(acme-[a-z0-9-]+)"', text)) <= set(LOGINS)
-    assert "acme/widgets#" in (EX / "pr-meta.json").read_text(encoding="utf-8")
+    assert "acme/repo-a#" in (EX / "pr-meta.json").read_text(encoding="utf-8")
 
 
 def _documented_command():
@@ -372,3 +373,56 @@ def test_C16_documented_command_reproduces_the_example_bytes(tmp_path, capsys, m
 def test_C16_the_example_command_also_documents_the_private_copy_step():
     text = (ROOT / "docs" / "skill-effect.md").read_text(encoding="utf-8")
     assert "cp docs/examples/skill-effect/pr-meta.json <work>/pr-meta.json" in text
+
+
+def test_C1a_v1_pr_meta_is_rejected(tmp_path, capsys):
+    work = _work(tmp_path)
+    _set_pr_meta(work, lambda d: d.update(schema_version=1))
+    rc, err = _run(_argv(work), capsys)
+    assert rc == 2 and "pr_meta_bad_shape" in err
+
+
+def test_C9_C17_summary_counts_and_shared_nulls(tmp_path, capsys):
+    work = _work(tmp_path)
+    assert _run(_argv(work), capsys)[0] == 0
+    out = _out(work)
+    summary, groups = out["summary"], out["groups"]
+    assert out["schema_version"] == 2
+    assert summary["merged_prs"] == sum(groups[g]["n"] for g in ("with", "without", "shared", "unattributed"))
+    assert groups["shared"] == {"n": 1}
+    assert summary["null_by_reason"]["diff_lines"] == {"pr_meta_null": 1}
+    assert summary["unjoined_prs"] == 1
+    for name in ("with", "without"):
+        group = groups[name]
+        for metric in ("first_review_pass", "ci_first_green", "arch_delta", "legacy_delta", "diff_lines"):
+            assert sum(group["null_by_reason"][metric].values()) == group["n"] - group[metric]["n"]
+
+
+@pytest.mark.parametrize("case", ["normal", "bad_time", "duplicate_ticket", "file_error", "bad_worker", "bad_cutover_worker"])
+def test_C14_stdout_stderr_and_reports_hide_every_repo(case, tmp_path, capsys):
+    work = _work(tmp_path)
+    reports = tmp_path / "reports"
+    shutil.copytree(EX / "reports", reports)
+    sensitive = ["acme/repo-a", "acme/repo-b", "acme/repo-shared", "acme/repo-other"]
+    argv = _argv(work, reports=str(reports))
+    if case == "bad_time":
+        report = sorted(reports.glob("*.json"))[0]
+        _rewrite(report, lambda d: d["prs"][0].update(merged_at="AcMe/RePo-A"))
+    elif case == "duplicate_ticket":
+        first = sorted(reports.glob("*.json"))[0]
+        shutil.copy(first, reports / "copy.json")
+    elif case == "file_error":
+        argv = _argv(work, reports=str(tmp_path / "AcMe" / "RePo-A"))
+    elif case == "bad_worker":
+        _rewrite(work / "roster.json", lambda d: d["workers"].update({"AcMe/RePo-A": {"repos": []}}))
+    elif case == "bad_cutover_worker":
+        _rewrite(work / "cutover.json", lambda d: d["workers"].update({"AcMe/RePo-A": {"skill_from": None}}))
+    rc = cli.main(argv)
+    captured = capsys.readouterr()
+    text = captured.out + captured.err
+    if case == "normal":
+        assert rc == 0
+        text += _all_output(work)
+    else:
+        assert rc == 2
+    assert all(repo not in text.lower() for repo in sensitive)

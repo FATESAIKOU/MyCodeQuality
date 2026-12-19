@@ -110,8 +110,8 @@ def build_parser() -> argparse.ArgumentParser:
     se_ = sub.add_parser("skill-effect", help="skill effect: PR quality with and without a skill (#194); private inputs stay outside git worktrees")
     se_.add_argument("--reports", required=True, help="directory of taskquality-report *.json (one per ticket)")
     se_.add_argument("--arch-delta", required=True, help="mcq-task-arch-delta JSON (collect-arch-delta); its window must equal --from/--to")
-    se_.add_argument("--pr-meta", required=True, help="mcq-task-pr-meta JSON (private: author logins); its window must equal --from/--to")
-    se_.add_argument("--roster", required=True, help="mcq-worker-roster-v1 JSON (private: logins per worker)")
+    se_.add_argument("--pr-meta", required=True, help="mcq-task-pr-meta JSON (private: PR metadata); its window must equal --from/--to")
+    se_.add_argument("--roster", required=True, help="mcq-worker-roster-v2 JSON (private: repos per worker)")
     se_.add_argument("--cutover", required=True, help="mcq-skill-cutover-v1 JSON (private: skill_from per worker)")
     se_.add_argument("--from", dest="window_from", required=True, help="window start, UTC (written to the output only)")
     se_.add_argument("--to", dest="window_to", required=True, help="window end, UTC (written to the output only)")
@@ -211,26 +211,27 @@ def _run_select(args) -> int:
     return EXIT_OK
 
 
-def _load_reports(directory):
+def _load_reports(directory, private_labels=False):
     """Every *.json in the directory: a taskquality-report, one per ticket. Sorted by file name."""
     if not os.path.isdir(directory):
-        raise ToolError("bad_reports_dir", f"not a directory: {directory}")
+        raise ToolError("bad_reports_dir", "reports directory unavailable" if private_labels else f"not a directory: {directory}")
     reports, seen = [], set()
     for name in sorted(os.listdir(directory)):
         path = os.path.join(directory, name)
         if not name.endswith(".json") or not os.path.isfile(path):
             continue
-        report = read_json_file(path, name)
+        label = "report" if private_labels else name
+        report = read_json_file(path, label)
         if not isinstance(report, dict) or report.get("kind") != "taskquality-report":
-            raise ToolError("bad_report", f"{name} is not a taskquality-report")
+            raise ToolError("bad_report", f"{label} is not a taskquality-report")
         version = report.get("schema_version")
         if type(version) is not int or version != REPORT_SCHEMA_VERSION:
-            raise ToolError("bad_schema_version", f"{name} schema_version {version!r} must be {REPORT_SCHEMA_VERSION}")
+            raise ToolError("bad_schema_version", f"{label} schema_version must be {REPORT_SCHEMA_VERSION}" if private_labels else f"{name} schema_version {version!r} must be {REPORT_SCHEMA_VERSION}")
         ticket = report.get("ticket")
         if not isinstance(ticket, str):
-            raise ToolError("bad_report", f"{name} needs a string ticket")
+            raise ToolError("bad_report", f"{label} needs a string ticket")
         if ticket in seen:
-            raise ToolError("duplicate_ticket", f"more than one report for {ticket}")
+            raise ToolError("duplicate_ticket", "more than one report for ticket" if private_labels else f"more than one report for {ticket}")
         seen.add(ticket)
         reports.append(report)
     return reports
@@ -286,7 +287,7 @@ def _run_compare(args) -> int:
 
 def _run_skill_effect(args) -> int:
     skill_effect_cli.check_private_paths(args)
-    reports = _load_reports(args.reports)
+    reports = _load_reports(args.reports, private_labels=True)
     skill_effect_cli.write_outputs(args, reports)
     return EXIT_OK
 
@@ -359,14 +360,17 @@ def main(argv=None) -> int:
             return _run_skill_effect(args)
         return _run_select(args)
     except ToolError as e:
-        sys.stderr.write(f"mcq-report: error {e.code}: {_one_line(e.message)}\n")
+        message = "invalid timestamp" if "args" in locals() and args.cmd == "skill-effect" and e.code == "bad_time" else e.message
+        sys.stderr.write(f"mcq-report: error {e.code}: {_one_line(message)}\n")
         return EXIT_TOOL_ERROR
     except OSError as e:
-        sys.stderr.write(f"mcq-report: error unreadable: {_one_line(str(e))}\n")
+        detail = e.strerror if "args" in locals() and args.cmd == "skill-effect" else str(e)
+        sys.stderr.write(f"mcq-report: error unreadable: {_one_line(str(detail))}\n")
         return EXIT_TOOL_ERROR
     except (ValueError, OverflowError, RecursionError) as e:
         # Last line of defence for input that slips past the explicit checks: still one line, still exit 2.
-        sys.stderr.write(f"mcq-report: error bad_input: {_one_line(str(e))}\n")
+        detail = "invalid input" if "args" in locals() and args.cmd == "skill-effect" else str(e)
+        sys.stderr.write(f"mcq-report: error bad_input: {_one_line(detail)}\n")
         return EXIT_TOOL_ERROR
 
 
