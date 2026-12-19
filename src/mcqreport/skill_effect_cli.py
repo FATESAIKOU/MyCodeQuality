@@ -22,6 +22,7 @@ METRIC_COLUMNS = (
     ("legacy_delta", "legacy_delta"), ("diff_lines", "diff 行數"),
 )
 CONCLUSION = "本表只報數與 n，不做顯著性判斷。"
+LIMITATION = "限制：不調整票的規模與類型；前後比較只能描述，不能歸因給技能。"
 
 
 def window_times(from_text, to_text) -> dict:
@@ -159,7 +160,7 @@ def render_md(out) -> str:
         stats = out["groups"][name]
         cells = [GROUP_LABELS[name], str(stats["n"])] + [_cell(stats[metric]) for metric, _ in METRIC_COLUMNS]
         lines.append("| " + " | ".join(cells) + " |")
-    lines += ["", CONCLUSION, ""]
+    lines += ["", CONCLUSION, "", LIMITATION, ""]
     return "\n".join(lines)
 
 

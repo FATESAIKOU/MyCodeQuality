@@ -14,8 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from mcqreport import cli
+from mcqreport import cli, table
 from mcqreport.common import read_json_file
+from mcqreport.skill_effect_cli import render_md
 
 ROOT = Path(__file__).resolve().parent.parent
 EX = ROOT / "docs" / "examples" / "skill-effect"
@@ -30,6 +31,7 @@ SUMMARY_KEYS = {"merged_prs", "with_n", "without_n", "unattributed_n", "unjoined
 WORKER_KEYS = {"skill_from", "n_with", "n_without"}
 FORBIDDEN_WORDS = ("p_value", "ci_low", "ci_high", "significant", "有效", "無效")
 CONCLUSION = "本表只報數與 n，不做顯著性判斷。"
+LIMITATION = "限制：不調整票的規模與類型；前後比較只能描述，不能歸因給技能。"
 
 
 def _work(tmp_path):
@@ -162,8 +164,34 @@ def test_C9_markdown_has_the_conclusion_and_no_test_words(tmp_path, capsys):
     _run(_argv(work), capsys)
     md = (work / "skill-effect.md").read_text(encoding="utf-8")
     assert CONCLUSION in md
+    assert LIMITATION in md
     for word in FORBIDDEN_WORDS:
         assert word not in md, word
+
+
+def _sufficient_group():
+    """A group whose every metric has n = den = 20, the first size where the Markdown gives numbers (design §4.1)."""
+    dist = {"n": 20, "median": 0.5, "p90": 0.9, "sample_sufficient": True}
+    ratio = {"num": 12, "den": 20, "null_rows": 0, "sample_sufficient": True}
+    return {"n": 20, "null_by_reason": {}, "first_review_pass": ratio, "ci_first_green": ratio,
+            "arch_delta": dist, "legacy_delta": dist, "diff_lines": dist}
+
+
+def test_C9_markdown_shows_numbers_when_the_sample_is_sufficient(tmp_path, capsys):
+    work = _work(tmp_path)
+    _run(_argv(work), capsys)
+    assert _out(work)["formula"]["sample_min"] == table.SAMPLE_MIN
+    out = {
+        "window": WINDOW,
+        "formula": {"config_digest": "synthetic", "sample_min": table.SAMPLE_MIN},
+        "groups": {"with": _sufficient_group(), "without": _sufficient_group()},
+        "summary": {"merged_prs": 40, "unattributed_n": 0, "unjoined_prs": 0},
+    }
+    md = render_md(out)
+    assert "0.5000 (n=20)" in md
+    assert "12/20" in md
+    assert "樣本不足" not in md
+    assert CONCLUSION in md and LIMITATION in md
 
 
 def test_C9_forbidden_words_never_reach_the_json(tmp_path, capsys):

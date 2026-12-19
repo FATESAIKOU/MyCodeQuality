@@ -26,8 +26,8 @@ from mcqreport.drift_policy import read_policy
 from mcqreport.index import build_index
 from mcqreport.names import code_name, task_name
 from mcqreport.private_path import private_location
-from mcqreport import skill_effect_cli
 from mcqreport.selection import EVENTS, select_tickets, summary_text
+from mcqreport import skill_effect_cli
 from mcqreport.table import REPORT_SCHEMA_VERSION, build_table, render_md
 from mcqreport.wfparse import MAX_BYTES as TEMPLATE_MAX_BYTES
 
