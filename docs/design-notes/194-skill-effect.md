@@ -170,7 +170,7 @@
 
 - `with`：`skill_from` 非 `null` 且 `merged_at ≥ skill_from`（重建後，有技能）。
 - `without`：其餘歸屬的 PR，即重建前（`merged_at < skill_from`）**或** `skill_from` 為 `null` 的 worker。
-- `unattributed`：PR 作者不在 roster（不計入任一組，只計數）。
+- `unattributed`：PR 作者不在 roster（不計入任一組，只計數）。輸出形狀為 `{"n": k}`，**不算比率**（§5.2）。
 - `unjoined`：§1.3 接合不上的 PR（不計入任一組，只計數）。
 
 **前後比較**與**有／無並列**是同一張表的兩種切法：`with` vs `without` 是並列（同期間）；同一 worker 的 `without` vs `with` 是前後。v1 兩種都輸出，但**不計算它們之間的差**作為結論欄位（§4.3）。
@@ -210,7 +210,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 頂層鍵集合固定（白名單，完全相等）：`kind`、`schema_version`、`window`、`formula`、`groups`、`workers`、`summary`。
 
 - `formula`：只記 `sample_min`（20）與 `config_digest`（各票共同的 taskquality 設定 digest，§3.1）。**不記 `ci_workflows`、`ci_green_conclusions`**。
-- `groups`：`with`、`without`、`unattributed` 各一物件，內含 §4.2 的指標；每個數值指標（`arch_delta`、`legacy_delta`、diff 行數）各自一個物件，不做合成。
+- `groups`：`with`、`without` 各一物件，內含 §4.2 的指標；每個數值指標（`arch_delta`、`legacy_delta`、diff 行數）各自一個物件，不做合成。`unattributed` 只有 `{"n": k}`（k＝PR 作者不在 roster 的 merged PR 數），不含比率或指標，避免把無法歸屬的 PR 混進比較。
 - `workers`：每個 worker 邏輯編號 → `{skill_from, n_with, n_without}`；**不含登入名**（C-14）。
 - `summary`：母體 merged PR 數、各組 `n`、`unjoined_prs`、各 `null_by_reason` 的加總。
 
@@ -228,12 +228,12 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 
 - **C-1a**（PR-2' 起，讀取端）：`mcq-report skill-effect` 讀 pr-meta 時，頂層與每 PR 的鍵集合必須**完全相等**於 §2.2 白名單；缺鍵或多鍵 → exit 2 `pr_meta_bad_shape`。取不到的值為 `null`，是合法值，不算格式錯誤。這是第一次讀數（手動產出的檔）的唯一把關。*改壞例*：讀取端不檢查鍵集合 → 「手動檔缺 `deletions` → exit 2」測試轉紅；把 `null` 值當錯誤拒絕 → 「`null` 合法」測試轉紅。
 - **C-1b**（PR-3' 起，寫出端）：`collect-pr-meta` 寫出的檔，頂層與每 PR 的鍵集合完全相等於 §2.2 白名單；取不到的欄位為 `null`，不省略。*改壞例*：寫出時省略 `deletions` 鍵 → 鍵集合測試轉紅。
-- **C-2**：PR 作者對照：登入名恰屬一個 worker → 歸屬；屬於 0 個 → `unattributed` 計數；屬於 2 個以上 → exit 2 `roster_conflict`，不猜。錯誤訊息（含 `roster_conflict`）只寫 worker 邏輯編號與衝突個數，**不印登入名**；衝突測試同時斷言 stderr 不含 roster 的合成登入名。*改壞例*：改成「取第一個符合的 worker」→ 「衝突拒絕」測試轉紅；錯誤訊息改印登入名 → stderr 斷言轉紅。
-- **C-3**：分組只看 `merged_at` 與 `skill_from`：`merged_at ≥ skill_from` → `with`，否則 `without`（母體只含 merged PR，故沒有未合併的組）。*改壞例*：改用 `created_at` 分組 → 邊界測試（建立於切點前、合併於切點後）轉紅。
+- **C-2**：PR 作者對照：登入名恰屬一個 worker → 歸屬；屬於 0 個 → `unattributed` 計數；屬於 2 個以上 → exit 2 `roster_conflict`，不猜。登入名**不分大小寫**（GitHub 登入名不分大小寫；roster 手寫與 pr-meta 來自 API，大小寫漂移不應靜默落進 `unattributed`）：roster 載入與歸屬查表一律先轉小寫，衝突偵測也用小寫後的鍵（`Acme-Bot` 與 `acme-bot` 分在兩個 worker → `roster_conflict`）。錯誤訊息（含 `roster_conflict`）只寫 worker 邏輯編號與衝突個數，**不印登入名**；衝突測試同時斷言 stderr 不含 roster 的合成登入名。*改壞例*：改成「取第一個符合的 worker」→ 「衝突拒絕」測試轉紅；錯誤訊息改印登入名 → stderr 斷言轉紅。
+- **C-3**：分組只看 `merged_at` 與 `skill_from`：`merged_at ≥ skill_from` → `with`，否則 `without`（母體只含 merged PR，故沒有未合併的組）。 切點檔沒有列出某個歸屬到的 worker → exit 2 `cutover_missing`，不以「無切點」當 `without`。*改壞例*：改用 `created_at` 分組 → 邊界測試（建立於切點前、合併於切點後）轉紅。
 - **C-4**：比率只算非 `null` 的 PR；`null` 進 `null_by_reason`，不進 `num` 也不進 `den`。*改壞例*：把 `null` 當 `false` → 「null 不進分母」測試轉紅。
-- **C-5**（對帳）：對每張票，若**票層比率非 `null`**，則該票的逐 PR 值加總必須等於票層 `{num, den}`。子集合：審查一次過＝該票 merged 且 `verdicts ≠ 0` 的 PR；CI 首綠＝該票 merged 且 `ci_first_green` 非 `null` 的 PR。票層比率為 `null` 的票不比對（只看非 `null` 的票）。兩層 null 處理差異見 §3.1，屬刻意。*改壞例*：CI 首綠對帳不排除票層為 `null`（`ci_incomplete`）的票 → 含 `ci_incomplete` 票的對帳測試轉紅；審查一次過的 `den` 把 `null` 的 PR 也算進去 → C-4 測試轉紅。
+- **C-5**（對帳）：對每張票，若**票層比率非 `null`**，則該票的逐 PR 值加總必須等於票層 `{num, den}`。子集合：審查一次過＝該票 merged 且 `verdicts ≠ 0` 的 PR；CI 首綠＝該票 merged 且 `ci_first_green` 非 `null` 的 PR。票層比率為 `null` 的票不比對（只看非 `null` 的票）。兩層 null 處理差異見 §3.1，屬刻意。（逐 PR 加總）不符 → exit 2 `reconcile_mismatch`，不猜。*改壞例*：CI 首綠對帳不排除票層為 `null`（`ci_incomplete`）的票 → 含 `ci_incomplete` 票的對帳測試轉紅；審查一次過的 `den` 把 `null` 的 PR 也算進去 → C-4 測試轉紅。
 - **C-6**：`SAMPLE_MIN` 由 `mcqreport.table` 匯入；比率的 `sample_sufficient` 以 `den` 判斷、數值以 `n` 判斷；`n < SAMPLE_MIN` → `sample_sufficient: false`，數值的 `median`、`p90` 為 `null`。*改壞例*：把門檻寫死成 10 → 「與 table 同門檻」測試轉紅。
-- **C-7**：各票的 taskquality-report `config_digest` 必須相同，且都有值；否則 exit 2 `config_mismatch`。`formula` 只記該 digest（§5.2）。*改壞例*：不寫 `formula.config_digest` → 結構測試轉紅；混入另一個 digest → exit 2 測試轉紅。
+- **C-7**：各票的 taskquality-report `config_digest` 必須相同，且都有值；否則 exit 2 `config_mismatch`。窗內一張報告都沒有 → exit 2 `no_reports`（不猜空母體）。`formula` 只記該 digest（§5.2）。*改壞例*：不寫 `formula.config_digest` → 結構測試轉紅；混入另一個 digest → exit 2 測試轉紅。
 - **C-8**（194，不同於 156 C-8）：`mcq-report table`（含 `--arch-delta`）與 `compare` 的既有黃金檔位元組不變。*改壞例*：在 `table` 的輸出加一個 `skill_effect` 鍵 → 黃金檔測試轉紅。
 - **C-9**（PR-2' 起）：`mcq-skill-effect` 的頂層與各層鍵集合白名單完全相等（§5.2；`groups` 只含 `with`、`without`、`unattributed`）；Markdown 含固定結論句，不含 `p_value`、`ci_low`、`ci_high`、`significant` 等字樣。*改壞例*：加入 `p_value` → 鍵集合測試轉紅。
 - **C-10**：同輸入兩次執行位元組相同；輸出不含生成時間。*改壞例*：加 `generated_at` → 確定性測試轉紅。

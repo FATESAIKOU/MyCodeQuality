@@ -2,22 +2,27 @@
 
 Pure functions: no I/O, no clock, no network. The design is docs/design-notes/194-skill-effect.md.
 Public API:
-- load_roster(roster) -> dict: login -> worker (C-2; a login under two workers is roster_conflict).
+- load_roster(roster) -> dict: lowercased login -> worker (C-2; logins are case-insensitive; a login under two
+  workers is roster_conflict).
 - load_cutover(cutover) -> dict: worker -> datetime or None (C-15; skill_from must be UTC ...Z).
 - common_config_digest(reports) -> str (C-7).
 - normalize_pr(pr) -> str: "owner/repo#N" with owner/repo lowercased (C-17).
 - join_population(reports, arch_tickets, pr_meta) -> (rows, unjoined_prs): merged PRs of the window joined to
   arch-delta and pr-meta (C-17).
 - reconcile_tickets(reports) -> None: per-PR sums must match the ticket-level ratios (C-5).
-- attribute(rows, login_index, cutover) -> dict: "with", "without", "unattributed" lists (C-2, C-3).
+- attribute(rows, login_index, cutover) -> dict: "with", "without", "unattributed" lists (C-2, C-3; the
+  login lookup is case-insensitive).
 - summarize(rows) -> dict: n, ratios, distributions, null_by_reason (C-4, C-6).
 
 mcqreport does not import taskquality or mcqweekly. SAMPLE_MIN and the nearest-rank helper come from mcqreport.table.
 """
 
+import math
 import re
 
 from mcqreport.common import ToolError, parse_utc
+
+# 刻意共用 table 的 nearest-rank 與樣本門檻（C-6）；test_C6_dist_has_table_shape 鎖住同形。
 from mcqreport.table import SAMPLE_MIN, _nearest_rank
 
 ROSTER_KIND = "mcq-worker-roster-v1"
@@ -37,8 +42,10 @@ def _req(obj, key, label):
 
 
 def _number(value):
-    """A JSON number (not a bool); anything else is None."""
-    return value if isinstance(value, int | float) and not isinstance(value, bool) else None
+    """A finite JSON number (not a bool); anything else, including NaN and inf, is None."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return value if not isinstance(value, float) or math.isfinite(value) else None
 
 
 def _flag(value):
@@ -58,9 +65,10 @@ def load_roster(roster) -> dict:
         if not isinstance(logins, list) or not all(isinstance(x, str) and x for x in logins):
             raise ToolError("bad_roster", f"worker {worker} needs a list of non-empty login strings")
         for login in logins:
-            if login in index and index[login] != worker:
-                conflicts.append((index[login], worker))
-            index[login] = worker
+            key = login.lower()
+            if key in index and index[key] != worker:
+                conflicts.append((index[key], worker))
+            index[key] = worker
     if conflicts:
         involved = sorted({w for pair in conflicts for w in pair})
         raise ToolError(
@@ -152,7 +160,8 @@ def _arch_fields(arch_row) -> dict:
             "arch_delta": None, "legacy_delta": None,
             "arch_delta_reason": "no_arch_row", "legacy_delta_reason": "no_arch_row",
         }
-    status = arch_row.get("status") or "unknown"
+    status = arch_row.get("status")
+    status = status if isinstance(status, str) and status else "unknown"
     fields = {}
     for metric in ("arch_delta", "legacy_delta"):
         value = _number(arch_row.get(metric))
@@ -213,7 +222,7 @@ def attribute(rows, login_index, cutover) -> dict:
     groups = {"with": [], "without": [], "unattributed": []}
     for row in rows:
         login = row["author_login"]
-        worker = login_index.get(login) if isinstance(login, str) else None
+        worker = login_index.get(login.lower()) if isinstance(login, str) else None
         if worker is None:
             groups["unattributed"].append(row)
             continue

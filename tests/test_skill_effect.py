@@ -76,6 +76,25 @@ def test_C2_login_under_two_workers_is_roster_conflict_and_never_names_the_login
     assert "acme-bot-1" not in exc.value.message
 
 
+def test_C2_login_match_ignores_case_in_roster_and_in_the_pr_author():
+    roster = {"schema": "mcq-worker-roster-v1", "workers": {"w1": {"logins": ["Acme-Bot-1"]}}}
+    assert se.load_roster(roster) == {"acme-bot-1": "w1"}
+    reports = [report([pr_entry(21, merged_at="2026-11-21T00:00:00Z")])]
+    rows, _ = se.join_population(reports, [arch_ticket([arch_row(21)])], {"prs": [meta_row(21, "ACME-bot-1")]})
+    groups = se.attribute(rows, se.load_roster(roster), cutover_index())
+    assert groups["unattributed"] == []
+    assert [r["pr"] for r in groups["with"]] == ["acme/widgets#21"]
+
+
+def test_C2_case_differing_login_under_two_workers_is_roster_conflict():
+    roster = {"schema": "mcq-worker-roster-v1",
+              "workers": {"w1": {"logins": ["Acme-Bot"]}, "w2": {"logins": ["acme-bot"]}}}
+    with pytest.raises(ToolError) as exc:
+        se.load_roster(roster)
+    assert exc.value.code == "roster_conflict"
+    assert "Acme-Bot" not in exc.value.message and "acme-bot" not in exc.value.message
+
+
 def test_C2_login_not_in_roster_is_unattributed_and_counted():
     reports, arch, meta = scenario()
     rows, _ = se.join_population(reports, arch, meta)
@@ -179,6 +198,17 @@ def test_C6_ratio_sufficiency_is_by_den_against_table_min():
     assert se.ratio([True] * 20)["sample_sufficient"] is True
 
 
+def test_C6_median_and_p90_are_nearest_rank_values():
+    result = se.dist(list(range(1, 21)))
+    assert (result["median"], result["p90"]) == (10, 18)
+
+
+def test_C6_dist_has_table_shape_for_the_same_values():
+    for values in (list(range(19)), list(range(1, 21)), [3, None, 1, 7, 9] * 5):
+        expected = table._summarize_dist([{"x": v} for v in values], "x")
+        assert se.dist(values) == expected
+
+
 def test_C6_distribution_hides_median_below_min():
     below = se.dist(list(range(19)))
     assert (below["n"], below["median"], below["p90"], below["sample_sufficient"]) == (19, None, None, False)
@@ -273,6 +303,48 @@ def test_C17_open_prs_are_not_in_the_population():
     reports = [report([pr_entry(18, state="open", merged_at=None)])]
     rows, unjoined = se.join_population(reports, [], {"prs": []})
     assert rows == [] and unjoined == 0
+
+
+@pytest.mark.parametrize("status", [["transient"], {"why": "x"}, 7, ""])
+def test_C17_non_string_arch_status_is_unknown_and_never_crashes(status):
+    reports = [report([pr_entry(22)])]
+    arch = [arch_ticket([arch_row(22, arch=None, legacy=None, status=status)])]
+    rows, _ = se.join_population(reports, arch, {"prs": [meta_row(22, "acme-bot-1")]})
+    assert rows[0]["arch_delta_reason"] == "unknown"
+    assert se.summarize(rows)["null_by_reason"]["arch_delta"] == {"unknown": 1}
+
+
+# M-3: type guards for verdict flags and numbers
+
+@pytest.mark.parametrize("value", ["yes", "true", 1, 0, [True]])
+def test_M3_non_bool_verdict_flag_is_unknown(value):
+    assert se._flag(value) is None
+
+
+@pytest.mark.parametrize("value", ["10", True, False, None])
+def test_M3_non_number_is_none(value):
+    assert se._number(value) is None
+
+
+def test_M3_bool_additions_make_diff_lines_null():
+    reports = [report([pr_entry(23)])]
+    meta = {"prs": [{**meta_row(23, "acme-bot-1"), "additions": True}]}
+    rows, _ = se.join_population(reports, [arch_ticket([arch_row(23)])], meta)
+    assert rows[0]["diff_lines"] is None
+
+
+# L-3: NaN and infinity are not numbers
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_L3_non_finite_number_is_none(value):
+    assert se._number(value) is None
+    assert se._number(2.5) == 2.5
+
+
+def test_C17_diff_lines_are_the_sum_of_additions_and_deletions():
+    reports = [report([pr_entry(24)])]
+    rows, _ = se.join_population(reports, [arch_ticket([arch_row(24)])], {"prs": [meta_row(24, "acme-bot-1")]})
+    assert rows[0]["diff_lines"] == 13
 
 
 def test_C17_diff_lines_null_when_either_side_is_missing():
