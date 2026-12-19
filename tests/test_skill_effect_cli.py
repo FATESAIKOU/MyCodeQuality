@@ -33,7 +33,7 @@ WORKER_NO_METRIC_KEYS = WORKER_KEYS | {"config_changed"}  # a cutover, but the c
 WORKER_COMPARE_KEYS = WORKER_NO_METRIC_KEYS | {"with", "without"}
 FORBIDDEN_WORDS = ("p_value", "ci_low", "ci_high", "significant", "有效", "無效")
 CONCLUSION = "本表只報數與 n，不做顯著性判斷。"
-LIMITATION = "限制：只比較可歸屬的整體組別，不提供每 worker 指標；不調整票的規模與類型，時間、模型、任務與審查者也可能改變，組間比較只能描述，不能歸因給技能。各 repo 的 CI／評分設定可能不同（見 config_digest_count），組間差異含設定差異。"
+LIMITATION = "限制：只比較可歸屬的整體組別；不調整票的規模與類型，時間、模型、任務與審查者也可能改變，組間比較只能描述，不能歸因給技能。各 repo 的 CI／評分設定可能不同（見 config_digest_count），組間差異含設定差異。"
 
 
 def _work(tmp_path):
@@ -390,11 +390,24 @@ def test_C9_only_workers_with_a_cutover_get_metrics(tmp_path, capsys):
 
 
 def test_C9_same_config_worker_shows_before_and_after(tmp_path, capsys):
+    # w1 (repo-a): 313 and an added 312 merge before the cutover (ci_first_green true, false); 311 after (true).
+    # Counts differ (2 before, 1 after) and the before/after ci_first_green differ, so swapping the sides goes red.
     work = _work(tmp_path)
-    _run(_argv(work), capsys)
+    before_pr = {"ci_first_green": False, "first_review_pass": True, "merged_at": "2026-11-21T12:00:00Z",
+                 "pr": "acme/repo-a#312", "state": "merged", "verdicts": 1}
+    def add_before_pr(d):
+        d["prs"].append(before_pr)
+        d["metrics"]["ci_first_green"] = {"den": 2, "num": 1}  # the ticket level must add up to its PR rows
+        d["metrics"]["review_first_pass"] = {"den": 2, "num": 2}
+    reports = _reports_copy(tmp_path, "acme-widgets-204.json", add_before_pr)
+    _set_pr_meta(work, lambda d: d["prs"].append({"additions": 3, "base_sha": "7777777777777777777777777777777777777777",
+                                                  "deletions": 1, "pr": "acme/repo-a#312"}))
+    rc, err = _run(_argv(work, reports=str(reports)), capsys)
+    assert rc == 0, err
     w1 = _out(work)["workers"]["w1"]
     assert w1["config_changed"] is False
-    assert (w1["without"]["n"], w1["with"]["n"]) == (1, 1)
+    assert (w1["without"]["n"], w1["with"]["n"]) == (2, 1)
+    assert w1["without"]["ci_first_green"] == {"n": 2, "num": 1, "den": 2, "null_rows": 0, "sample_sufficient": False}
     assert w1["with"]["ci_first_green"] == {"n": 1, "num": 1, "den": 1, "null_rows": 0, "sample_sufficient": False}
 
 

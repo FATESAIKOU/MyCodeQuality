@@ -229,7 +229,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 ### 5.3 Markdown
 
 - 先列「主要比較（同 repo 切點前後）」：每個有切點且 `config_changed: false` 的 worker 一組兩列（`W 切點前（without）`、`W 切點後（with）`）；`config_changed: true` 的 worker 只列一句「窗內 config_digest 有變動，前後指標不計入主要比較」。再列「參考（跨 repo 合計）」，段下固定寫「跨 repo 合計含設定差異，僅供參考。」，列＝`with`／`without`。每格寫 `num/den`（比率）或 `median (n=…)`（數值）；`sample_sufficient: false` 的格子標「樣本不足」。限制段加一句「各 repo 的 CI／評分設定可能不同（見 config_digest_count），組間差異含設定差異。」
-- 列出 shared、unattributed 與母體外 arch 列數，說明只比較可歸屬的整體組別、未提供每 worker 指標及 §4.4 的限制。最後一段固定寫：「本表只報數與 n，不做顯著性判斷。」
+- 列出 shared、unattributed 與母體外 arch 列數，說明只比較可歸屬的整體組別及 §4.4 的限制。最後一段固定寫：「本表只報數與 n，不做顯著性判斷。」
 
 ### 5.4 確定性
 

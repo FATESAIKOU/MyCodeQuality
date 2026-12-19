@@ -22,7 +22,7 @@ METRIC_COLUMNS = (
     ("legacy_delta", "legacy_delta"), ("diff_lines", "diff 行數"),
 )
 CONCLUSION = "本表只報數與 n，不做顯著性判斷。"
-LIMITATION = "限制：只比較可歸屬的整體組別，不提供每 worker 指標；不調整票的規模與類型，時間、模型、任務與審查者也可能改變，組間比較只能描述，不能歸因給技能。各 repo 的 CI／評分設定可能不同（見 config_digest_count），組間差異含設定差異。"
+LIMITATION = "限制：只比較可歸屬的整體組別；不調整票的規模與類型，時間、模型、任務與審查者也可能改變，組間比較只能描述，不能歸因給技能。各 repo 的 CI／評分設定可能不同（見 config_digest_count），組間差異含設定差異。"
 
 
 def window_times(from_text, to_text) -> dict:
