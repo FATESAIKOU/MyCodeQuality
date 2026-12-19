@@ -16,7 +16,7 @@
 4. **歸屬**：PR 作者登入名 → worker（私有對照表）→ 該 PR 合併時刻相對該 worker 的切點，決定它屬於「有技能」或「無技能」。
 5. **輸出**：新子命令 `mcq-report skill-effect`，輸出獨立的 `mcq-skill-effect` JSON 與 Markdown；**不併入週表，不動 `mcq-weekly-table` 與 `compare` 的任何位元組**。
 6. **樣本**：沿用 `mcqreport.table` 的 `SAMPLE_MIN = 20`，不足就標示、不出中位數；只報數與 n，**不做顯著性、不寫「有效／無效」的結論**。
-7. **窗口**：建議累積窗，單週只作週報附錄（D4，待 PMO 確認）。
+7. **窗口**：建議累積窗，單週只作週報附錄（D4，PMO 12-19 已確認）。
 
 ## 1. PR → worker／時刻歸屬
 
@@ -285,7 +285,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 
 ### 需要 PM 或 PMO 決定（D-n）
 
-- **D4（建議，待 PMO 確認）**：窗口採**累積窗**：切點前後各自一個區間，由 `--from`／`--to` 與切點檔決定；**單週只作週報附錄**。理由：單週的 `with`／`without` 樣本很可能低於 `SAMPLE_MIN`（§10 尚未量過），累積窗才有機會達到門檻；單週仍可與週表對齊看趨勢。
+- **D4（PMO 12-19 已確認）**：窗口採**累積窗**：切點前後各自一個區間，由 `--from`／`--to` 與切點檔決定；**單週只作週報附錄**。理由：單週的 `with`／`without` 樣本很可能低於 `SAMPLE_MIN`（§10 尚未量過），累積窗才有機會達到門檻；單週仍可與週表對齊看趨勢。
 - D5：是否之後把作者與 diff 欄位併進 snapshot（另案，需改 snapshot 契約與其黃金檔）。本設計**不要求**。
 - D6：roster 與切點檔由誰維護、放哪個工作目錄。
 - 已由 PM 裁定（不再待定）：code_quality 用逐 PR 的 `arch_delta`／`legacy_delta` 分量（不用票層合成 `delta`）；一致性只用 `config_digest`，不新增設定輸入。
@@ -320,4 +320,4 @@ mcq-report skill-effect --reports <工作目錄>/reports --arch-delta <工作目
 ## 11. 複審裁定與未決
 
 - 架構師複審接受：§1.2 用旁路 artifact 而非改 snapshot（代價是多一次 `pulls/<n>` 呼叫）；§4.3 不輸出兩組的差；§3.1 的 CI 首綠沿用 taskquality 現行定義；§1.3 字串鍵接合與 §4.1 母體定義（附本次的正規化與 `no_arch_row` 修正）。
-- 未決：D4 累積窗（待 PMO 確認）；§10 的一次性 `gh` 是否需要本人單次授權（待 PM／PMO 判斷）。
+- 未決：§10 的一次性 `gh` 是否需要本人單次授權（待 PM／PMO 判斷）。
