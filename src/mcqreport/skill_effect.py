@@ -2,16 +2,14 @@
 
 Pure functions: no I/O, no clock, no network. The design is docs/design-notes/194-skill-effect.md.
 Public API:
-- load_roster(roster) -> dict: lowercased login -> worker (C-2; logins are case-insensitive; a login under two
-  workers is roster_conflict).
+- load_roster(roster) -> dict: lowercased repo -> worker, or None for shared (C-2).
 - load_cutover(cutover) -> dict: worker -> datetime or None (C-15; skill_from must be UTC ...Z).
 - common_config_digest(reports) -> str (C-7).
 - normalize_pr(pr) -> str: "owner/repo#N" with owner/repo lowercased (C-17).
 - join_population(reports, arch_tickets, pr_meta) -> (rows, unjoined_prs): merged PRs of the window joined to
   arch-delta and pr-meta (C-17).
 - reconcile_tickets(reports) -> None: per-PR sums must match the ticket-level ratios (C-5).
-- attribute(rows, login_index, cutover) -> dict: "with", "without", "unattributed" lists (C-2, C-3; the
-  login lookup is case-insensitive).
+- attribute(rows, repo_index, cutover) -> dict: with, without, shared and unattributed lists (C-2, C-3).
 - summarize(rows) -> dict: n, ratios, distributions, null_by_reason (C-4, C-6).
 
 mcqreport does not import taskquality or mcqweekly. SAMPLE_MIN and the nearest-rank helper come from mcqreport.table.
@@ -25,7 +23,7 @@ from mcqreport.common import ToolError, parse_utc
 # 刻意共用 table 的 nearest-rank 與樣本門檻（C-6）；test_C6_dist_has_table_shape 鎖住同形。
 from mcqreport.table import SAMPLE_MIN, _nearest_rank
 
-ROSTER_KIND = "mcq-worker-roster-v1"
+ROSTER_KIND = "mcq-worker-roster-v2"
 CUTOVER_KIND = "mcq-skill-cutover-v1"
 PR_RE = re.compile(r"([^/#\s]+)/([^/#\s]+)#([0-9]{1,18})")
 REPORT_NULL = "report_null"
@@ -54,28 +52,27 @@ def _flag(value):
 
 
 def load_roster(roster) -> dict:
-    if not isinstance(roster, dict) or roster.get("schema") != ROSTER_KIND:
-        raise ToolError("bad_roster", f"roster must have schema {ROSTER_KIND!r}")
-    workers = roster.get("workers")
-    if not isinstance(workers, dict):
-        raise ToolError("bad_roster", "roster workers must be an object")
-    index, conflicts = {}, []
-    for worker in sorted(workers):
-        logins = workers[worker].get("logins") if isinstance(workers[worker], dict) else None
-        if not isinstance(logins, list) or not all(isinstance(x, str) and x for x in logins):
-            raise ToolError("bad_roster", f"worker {worker} needs a list of non-empty login strings")
-        for login in logins:
-            key = login.lower()
-            if key in index and index[key] != worker:
-                conflicts.append((index[key], worker))
-            index[key] = worker
+    if not isinstance(roster, dict) or roster.get("schema") != ROSTER_KIND or not isinstance(roster.get("workers"), dict):
+        raise ToolError("roster_bad_shape", "invalid roster")
+    entries = []
+    for worker, value in roster["workers"].items():
+        if not isinstance(worker, str) or not re.fullmatch(r"w[0-9]+", worker) or not isinstance(value, dict) or not isinstance(value.get("repos"), list):
+            raise ToolError("roster_bad_shape", "invalid roster worker")
+        entries.extend((repo, worker) for repo in value["repos"])
+    shared = roster.get("shared_repos", [])
+    if not isinstance(shared, list):
+        raise ToolError("roster_bad_shape", "invalid shared repos")
+    entries.extend((repo, None) for repo in shared)
+    if any(not isinstance(repo, str) or not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repo) for repo, _ in entries):
+        raise ToolError("roster_bad_shape", "invalid roster repo")
+    owners = {}
+    for repo, worker in entries:
+        owners.setdefault(repo.lower(), []).append(worker)
+    conflicts = [values for values in owners.values() if len(values) > 1]
     if conflicts:
-        involved = sorted({w for pair in conflicts for w in pair})
-        raise ToolError(
-            "roster_conflict",
-            f"{len(conflicts)} login(s) listed under more than one worker: {', '.join(involved)}",
-        )
-    return index
+        involved = sorted({w for values in conflicts for w in values if w is not None})
+        raise ToolError("roster_conflict", f"roster_conflict workers={involved} count={len(conflicts)}")
+    return {repo: values[0] for repo, values in owners.items()}
 
 
 def load_cutover(cutover) -> dict:
@@ -86,7 +83,9 @@ def load_cutover(cutover) -> dict:
         raise ToolError("bad_cutover", "cutover workers must be an object")
     out = {}
     for worker in sorted(workers):
-        value = _req(workers[worker], "skill_from", f"cutover worker {worker}")
+        if not isinstance(worker, str) or not re.fullmatch(r"w[0-9]+", worker):
+            raise ToolError("bad_cutover", "invalid cutover worker")
+        value = _req(workers[worker], "skill_from", "cutover worker")
         out[worker] = None if value is None else parse_utc(value, f"cutover {worker} skill_from")
     return out
 
@@ -171,13 +170,13 @@ def _arch_fields(arch_row) -> dict:
 
 
 def _joined_row(key, pr, arch_row, meta) -> dict:
-    merged_at = parse_utc(_req(pr, "merged_at", f"prs[{key}]"), f"prs[{key}].merged_at")
+    merged_at = parse_utc(_req(pr, "merged_at", "report pr"), "report pr merged_at")
     row = {
         "pr": key,
         "merged_at": merged_at,
         "first_review_pass": _flag(pr.get("first_review_pass")),
         "ci_first_green": _flag(pr.get("ci_first_green")),
-        "author_login": meta.get("author_login"),
+        "repo": key.split("#")[0],
         "diff_lines": _diff_lines(meta),
     }
     row.update(_arch_fields(arch_row))
@@ -218,13 +217,16 @@ def _check_ticket(index, name, values, level) -> None:
         raise ToolError("reconcile_mismatch", f"report {index}: per-PR {name} does not add up to the ticket level")
 
 
-def attribute(rows, login_index, cutover) -> dict:
-    groups = {"with": [], "without": [], "unattributed": []}
+def attribute(rows, repo_index, cutover) -> dict:
+    groups = {"with": [], "without": [], "shared": [], "unattributed": []}
     for row in rows:
-        login = row["author_login"]
-        worker = login_index.get(login.lower()) if isinstance(login, str) else None
-        if worker is None:
+        repo = row["repo"]
+        if repo not in repo_index:
             groups["unattributed"].append(row)
+            continue
+        worker = repo_index[repo]
+        if worker is None:
+            groups["shared"].append(row)
             continue
         if worker not in cutover:
             raise ToolError("cutover_missing", f"no skill_from listed for worker {worker}")
@@ -236,7 +238,7 @@ def attribute(rows, login_index, cutover) -> dict:
 
 def ratio(values) -> dict:
     num, den = _pair(values)
-    return {"num": num, "den": den, "null_rows": len(values) - den, "sample_sufficient": den >= SAMPLE_MIN}
+    return {"n": den, "num": num, "den": den, "null_rows": len(values) - den, "sample_sufficient": den >= SAMPLE_MIN}
 
 
 def dist(values) -> dict:

@@ -12,8 +12,8 @@ from mcqreport import table
 from mcqreport.common import ToolError
 
 ROSTER = {
-    "schema": "mcq-worker-roster-v1",
-    "workers": {"w1": {"logins": ["acme-bot-1"]}, "w2": {"logins": ["acme-bot-2"]}},
+    "schema": "mcq-worker-roster-v2",
+    "workers": {"w1": {"repos": ["acme/widgets"]}, "w2": {"repos": ["acme/repo-b"]}},
 }
 CUTOVER = {
     "schema": "mcq-skill-cutover-v1",
@@ -49,10 +49,10 @@ def scenario():
     reports = [report([
         pr_entry(10, merged_at="2026-11-20T02:59:59Z"),
         pr_entry(11, merged_at="2026-11-21T00:00:00Z"),
-        pr_entry(12, merged_at="2026-11-21T00:00:00Z"),
+        pr_entry(12, merged_at="2026-11-21T00:00:00Z", repo="acme/other"),
     ])]
     arch = [arch_ticket([arch_row(10), arch_row(11), arch_row(12)])]
-    meta = {"prs": [meta_row(10, "acme-bot-1"), meta_row(11, "acme-bot-1"), meta_row(12, "acme-human-9")]}
+    meta = {"prs": [meta_row(10, "acme-bot-1"), meta_row(11, "acme-bot-1"), meta_row(12, "acme-human-9", repo="acme/other")]}
     return reports, arch, meta
 
 
@@ -62,51 +62,47 @@ def cutover_index():
 
 # C-2: roster attribution
 
-def test_C2_roster_maps_each_login_to_its_worker():
-    assert se.load_roster(ROSTER) == {"acme-bot-1": "w1", "acme-bot-2": "w2"}
+def test_C2_roster_maps_repos_and_rejects_v1():
+    assert se.load_roster(ROSTER) == {"acme/widgets": "w1", "acme/repo-b": "w2"}
+    with pytest.raises(ToolError, match="invalid roster"):
+        se.load_roster({"schema": "mcq-worker-roster-v1", "workers": {}})
 
 
-def test_C2_login_under_two_workers_is_roster_conflict_and_never_names_the_login():
-    roster = copy.deepcopy(ROSTER)
-    roster["workers"]["w2"]["logins"].append("acme-bot-1")
+@pytest.mark.parametrize("workers,shared,expected", [
+    ({"w1": {"repos": ["Acme/A", "acme/a", "ACME/A"]}}, [], "workers=['w1'] count=1"),
+    ({"w1": {"repos": ["Acme/A"]}, "w2": {"repos": ["acme/a"]}}, [], "workers=['w1', 'w2'] count=1"),
+    ({"w1": {"repos": ["acme/a"]}}, ["ACME/A"], "workers=['w1'] count=1"),
+    ({}, ["acme/a", "ACME/A"], "workers=[] count=1"),
+])
+def test_C2_conflicts_count_distinct_repos_without_disclosure(workers, shared, expected):
     with pytest.raises(ToolError) as exc:
-        se.load_roster(roster)
-    assert exc.value.code == "roster_conflict"
-    assert "w1" in exc.value.message and "w2" in exc.value.message
-    assert "acme-bot-1" not in exc.value.message
+        se.load_roster({"schema": se.ROSTER_KIND, "workers": workers, "shared_repos": shared})
+    assert exc.value.code == "roster_conflict" and expected in exc.value.message
+    assert "acme/a" not in exc.value.message.lower()
 
 
-def test_C2_login_match_ignores_case_in_roster_and_in_the_pr_author():
-    roster = {"schema": "mcq-worker-roster-v1", "workers": {"w1": {"logins": ["Acme-Bot-1"]}}}
-    assert se.load_roster(roster) == {"acme-bot-1": "w1"}
-    reports = [report([pr_entry(21, merged_at="2026-11-21T00:00:00Z")])]
-    rows, _ = se.join_population(reports, [arch_ticket([arch_row(21)])], {"prs": [meta_row(21, "ACME-bot-1")]})
-    groups = se.attribute(rows, se.load_roster(roster), cutover_index())
-    assert groups["unattributed"] == []
-    assert [r["pr"] for r in groups["with"]] == ["acme/widgets#21"]
-
-
-def test_C2_case_differing_login_under_two_workers_is_roster_conflict():
-    roster = {"schema": "mcq-worker-roster-v1",
-              "workers": {"w1": {"logins": ["Acme-Bot"]}, "w2": {"logins": ["acme-bot"]}}}
+@pytest.mark.parametrize("workers,shared", [({"": {"repos": []}}, []), ({"owner/repo": {"repos": []}}, []),
+    ({"w1": {}}, []), ({"w1": {"repos": [4]}}, []), ({"w1": {"repos": ["a /b"]}}, []), ({}, ["a/b/c"])])
+def test_C2_bad_roster_shape(workers, shared):
     with pytest.raises(ToolError) as exc:
-        se.load_roster(roster)
-    assert exc.value.code == "roster_conflict"
-    assert "Acme-Bot" not in exc.value.message and "acme-bot" not in exc.value.message
+        se.load_roster({"schema": se.ROSTER_KIND, "workers": workers, "shared_repos": shared})
+    assert exc.value.code == "roster_bad_shape"
 
 
-def test_C2_login_not_in_roster_is_unattributed_and_counted():
+def test_C2_empty_and_shared_repos():
+    assert se.load_roster({"schema": se.ROSTER_KIND, "workers": {"w1": {"repos": []}}}) == {}
+    roster = se.load_roster({"schema": se.ROSTER_KIND, "workers": {}, "shared_repos": ["ACME/Shared"]})
+    rows = [{"repo": "acme/shared"}, {"repo": "acme/other"}]
+    groups = se.attribute(rows, roster, {})
+    assert groups["shared"] == rows[:1] and groups["unattributed"] == rows[1:]
+
+
+def test_C2_unlisted_repo_is_unattributed():
     reports, arch, meta = scenario()
     rows, _ = se.join_population(reports, arch, meta)
     groups = se.attribute(rows, se.load_roster(ROSTER), cutover_index())
-    assert [r["pr"] for r in groups["unattributed"]] == ["acme/widgets#12"]
+    assert [r["pr"] for r in groups["unattributed"]] == ["acme/other#12"]
     assert len(groups["with"]) + len(groups["without"]) == 2
-
-
-def test_C2_roster_needs_its_schema():
-    with pytest.raises(ToolError) as exc:
-        se.load_roster({"workers": ROSTER["workers"]})
-    assert exc.value.code == "bad_roster"
 
 
 # C-3: grouping uses merged_at and skill_from only
@@ -128,10 +124,10 @@ def test_C3_boundary_is_inclusive_and_created_at_is_ignored():
 
 
 def test_C3_null_skill_from_puts_every_pr_of_that_worker_in_without():
-    reports = [report([pr_entry(30, merged_at="2099-01-01T00:00:00Z")])]
-    rows, _ = se.join_population(reports, [arch_ticket([arch_row(30)])], {"prs": [meta_row(30, "acme-bot-2")]})
+    reports = [report([pr_entry(30, merged_at="2099-01-01T00:00:00Z", repo="acme/repo-b")])]
+    rows, _ = se.join_population(reports, [arch_ticket([arch_row(30)])], {"prs": [meta_row(30, "acme-bot-2", repo="acme/repo-b")]})
     groups = se.attribute(rows, se.load_roster(ROSTER), cutover_index())
-    assert [r["pr"] for r in groups["without"]] == ["acme/widgets#30"]
+    assert [r["pr"] for r in groups["without"]] == ["acme/repo-b#30"]
     assert groups["with"] == []
 
 
@@ -155,7 +151,7 @@ def test_C4_null_is_counted_by_reason_in_summary():
     reports = [report([pr_entry(40, first=None, ci=None)])]
     rows, _ = se.join_population(reports, [arch_ticket([arch_row(40)])], {"prs": [meta_row(40, "acme-bot-1")]})
     summary = se.summarize(rows)
-    assert summary["first_review_pass"] == {"num": 0, "den": 0, "null_rows": 1, "sample_sufficient": False}
+    assert summary["first_review_pass"] == {"n": 0, "num": 0, "den": 0, "null_rows": 1, "sample_sufficient": False}
     assert summary["null_by_reason"]["first_review_pass"] == {"report_null": 1}
 
 
@@ -353,3 +349,26 @@ def test_C17_diff_lines_null_when_either_side_is_missing():
     rows, _ = se.join_population(reports, [arch_ticket([arch_row(19)])], meta)
     assert rows[0]["diff_lines"] is None
     assert se.summarize(rows)["null_by_reason"]["diff_lines"] == {"pr_meta_null": 1}
+
+
+@pytest.mark.parametrize("merged_at", ["2026-11-21T00:00:00Z", "2026-11-28T00:00:00Z", "2027-01-01T00:00:00Z"])
+def test_C2_shared_reassignment_and_outside_window_are_counted_only(merged_at):
+    reports = [report([pr_entry(101, merged_at=merged_at, repo="Acme/Shared")])]
+    rows, _ = se.join_population(reports, [], {"prs": [meta_row(101, None, additions=None, repo="ACME/SHARED")]})
+    index = se.load_roster({"schema": se.ROSTER_KIND, "workers": {}, "shared_repos": ["acme/shared"]})
+    groups = se.attribute(rows, index, {})
+    assert len(groups["shared"]) == 1 and not groups["with"] and not groups["without"]
+    assert se.summarize(rows)["null_by_reason"]["diff_lines"] == {"pr_meta_null": 1}
+
+
+def test_C2_shape_errors_precede_conflict():
+    roster = {"schema": se.ROSTER_KIND, "workers": {"w1": {"repos": ["acme/a", "ACME/A", "invalid"]}}}
+    with pytest.raises(ToolError) as exc:
+        se.load_roster(roster)
+    assert exc.value.code == "roster_bad_shape"
+
+
+def test_C15_invalid_cutover_worker_is_not_echoed():
+    with pytest.raises(ToolError) as exc:
+        se.load_cutover({"schema": se.CUTOVER_KIND, "workers": {"acme/repo-a": {"skill_from": None}}})
+    assert "acme/repo-a" not in exc.value.message

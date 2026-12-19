@@ -1,7 +1,18 @@
 {
-  "schema": "mcq-worker-roster-v1",
+  "schema": "mcq-worker-roster-v2",
   "workers": {
-    "w1": {"logins": ["acme-bot-1"]},
-    "w2": {"logins": ["acme-bot-2"]}
-  }
+    "w1": {
+      "repos": [
+        "acme/repo-a"
+      ]
+    },
+    "w2": {
+      "repos": [
+        "acme/repo-b"
+      ]
+    }
+  },
+  "shared_repos": [
+    "acme/repo-shared"
+  ]
 }

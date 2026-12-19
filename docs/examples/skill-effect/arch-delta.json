@@ -57,7 +57,7 @@
         }
       ],
       "status": "ok",
-      "ticket": "acme/widgets#201"
+      "ticket": "acme/repo-a#201"
     },
     {
       "code_quality": {
@@ -82,7 +82,7 @@
         }
       ],
       "status": "ok",
-      "ticket": "acme/widgets#202"
+      "ticket": "acme/repo-b#202"
     },
     {
       "code_quality": null,
@@ -119,7 +119,7 @@
         }
       ],
       "status": "partial",
-      "ticket": "acme/widgets#203"
+      "ticket": "acme/repo-shared#203"
     }
   ],
   "window": {

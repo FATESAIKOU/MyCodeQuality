@@ -4,6 +4,9 @@
     "sample_min": 20
   },
   "groups": {
+    "shared": {
+      "n": 1
+    },
     "unattributed": {
       "n": 1
     },
@@ -16,6 +19,7 @@
       },
       "ci_first_green": {
         "den": 1,
+        "n": 1,
         "null_rows": 0,
         "num": 1,
         "sample_sufficient": false
@@ -28,6 +32,7 @@
       },
       "first_review_pass": {
         "den": 1,
+        "n": 1,
         "null_rows": 0,
         "num": 1,
         "sample_sufficient": false
@@ -56,7 +61,8 @@
       },
       "ci_first_green": {
         "den": 1,
-        "null_rows": 1,
+        "n": 1,
+        "null_rows": 0,
         "num": 1,
         "sample_sufficient": false
       },
@@ -68,7 +74,8 @@
       },
       "first_review_pass": {
         "den": 1,
-        "null_rows": 1,
+        "n": 1,
+        "null_rows": 0,
         "num": 0,
         "sample_sufficient": false
       },
@@ -78,34 +85,26 @@
         "p90": null,
         "sample_sufficient": false
       },
-      "n": 2,
+      "n": 1,
       "null_by_reason": {
         "arch_delta": {
-          "fetch_failed": 1,
           "no_modules": 1
         },
-        "ci_first_green": {
-          "report_null": 1
-        },
-        "diff_lines": {
-          "pr_meta_null": 1
-        },
-        "first_review_pass": {
-          "report_null": 1
-        },
-        "legacy_delta": {
-          "fetch_failed": 1
-        }
+        "ci_first_green": {},
+        "diff_lines": {},
+        "first_review_pass": {},
+        "legacy_delta": {}
       }
     }
   },
   "kind": "mcq-skill-effect",
-  "schema_version": 1,
+  "schema_version": 2,
   "summary": {
     "merged_prs": 4,
     "null_by_reason": {
       "arch_delta": {
         "fetch_failed": 1,
+        "no_arch_row": 1,
         "no_modules": 1
       },
       "ci_first_green": {
@@ -118,13 +117,15 @@
         "report_null": 1
       },
       "legacy_delta": {
-        "fetch_failed": 1
+        "fetch_failed": 1,
+        "no_arch_row": 1
       }
     },
+    "shared_n": 1,
     "unattributed_n": 1,
-    "unjoined_prs": 0,
+    "unjoined_prs": 1,
     "with_n": 1,
-    "without_n": 2
+    "without_n": 1
   },
   "window": {
     "from": "2026-11-21T00:00:00Z",
@@ -133,7 +134,7 @@
   "workers": {
     "w1": {
       "n_with": 1,
-      "n_without": 1,
+      "n_without": 0,
       "skill_from": "2026-11-22T00:00:00Z"
     },
     "w2": {
