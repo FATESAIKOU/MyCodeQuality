@@ -1,5 +1,5 @@
 """mcq-report CLI: `mcq-report index`, `mcq-report name {code,task}`, `mcq-report select`, `mcq-report table`, `mcq-report compare`,
-`mcq-report arch-weekly`, `mcq-report drift`.
+`mcq-report arch-weekly`, `mcq-report drift`, `mcq-report skill-effect`.
 
 Stdlib only. Does not import qmetrics or taskquality, and does not read the clock: times come from --now and friends.
 """
@@ -26,6 +26,7 @@ from mcqreport.drift_policy import read_policy
 from mcqreport.index import build_index
 from mcqreport.names import code_name, task_name
 from mcqreport.private_path import private_location
+from mcqreport import skill_effect_cli
 from mcqreport.selection import EVENTS, select_tickets, summary_text
 from mcqreport.table import REPORT_SCHEMA_VERSION, build_table, render_md
 from mcqreport.wfparse import MAX_BYTES as TEMPLATE_MAX_BYTES
@@ -104,6 +105,18 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("after", help="mcq-weekly-table JSON for the later window")
     cp.add_argument("--out", required=True, help="output path for compare JSON")
     cp.add_argument("--md", default=None, help="optional human-readable Markdown table")
+
+    # skill-effect
+    se_ = sub.add_parser("skill-effect", help="skill effect: PR quality with and without a skill (#194); private inputs stay outside git worktrees")
+    se_.add_argument("--reports", required=True, help="directory of taskquality-report *.json (one per ticket)")
+    se_.add_argument("--arch-delta", required=True, help="mcq-task-arch-delta JSON (collect-arch-delta); its window must equal --from/--to")
+    se_.add_argument("--pr-meta", required=True, help="mcq-task-pr-meta JSON (private: author logins); its window must equal --from/--to")
+    se_.add_argument("--roster", required=True, help="mcq-worker-roster-v1 JSON (private: logins per worker)")
+    se_.add_argument("--cutover", required=True, help="mcq-skill-cutover-v1 JSON (private: skill_from per worker)")
+    se_.add_argument("--from", dest="window_from", required=True, help="window start, UTC (written to the output only)")
+    se_.add_argument("--to", dest="window_to", required=True, help="window end, UTC (written to the output only)")
+    se_.add_argument("--out", required=True, help="output path for mcq-skill-effect JSON (must be outside git worktrees)")
+    se_.add_argument("--md", default=None, help="optional Markdown report (must be outside git worktrees)")
 
     # arch-weekly
     aw = sub.add_parser("arch-weekly", help="weekly architecture score report from code artifacts")
@@ -271,6 +284,13 @@ def _run_compare(args) -> int:
     return EXIT_OK
 
 
+def _run_skill_effect(args) -> int:
+    skill_effect_cli.check_private_paths(args)
+    reports = _load_reports(args.reports)
+    skill_effect_cli.write_outputs(args, reports)
+    return EXIT_OK
+
+
 def _run_arch_weekly(args) -> int:
     window = parse_iso_week(args.week)
     repos = load_repos(args.repos)
@@ -335,6 +355,8 @@ def main(argv=None) -> int:
             return _run_arch_weekly(args)
         if args.cmd == "drift":
             return _run_drift(args)
+        if args.cmd == "skill-effect":
+            return _run_skill_effect(args)
         return _run_select(args)
     except ToolError as e:
         sys.stderr.write(f"mcq-report: error {e.code}: {_one_line(e.message)}\n")

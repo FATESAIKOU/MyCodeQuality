@@ -1,0 +1,11 @@
+{
+  "kind": "mcq-task-pr-meta",
+  "prs": [
+    {"additions": 40, "author_login": "acme-bot-1", "base_sha": "1111111111111111111111111111111111111111", "deletions": 10, "pr": "acme/widgets#311"},
+    {"additions": 5, "author_login": "acme-bot-2", "base_sha": "2222222222222222222222222222222222222222", "deletions": 1, "pr": "acme/widgets#321"},
+    {"additions": 12, "author_login": "acme-bot-1", "base_sha": "3333333333333333333333333333333333333333", "deletions": null, "pr": "acme/widgets#331"},
+    {"additions": 30, "author_login": "acme-human-9", "base_sha": null, "deletions": 2, "pr": "acme/widgets#332"}
+  ],
+  "schema_version": 1,
+  "window": {"from": "2026-11-21T00:00:00Z", "to": "2026-11-28T00:00:00Z"}
+}

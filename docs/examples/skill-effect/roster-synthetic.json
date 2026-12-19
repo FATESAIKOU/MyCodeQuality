@@ -1,0 +1,7 @@
+{
+  "schema": "mcq-worker-roster-v1",
+  "workers": {
+    "w1": {"logins": ["acme-bot-1"]},
+    "w2": {"logins": ["acme-bot-2"]}
+  }
+}

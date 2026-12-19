@@ -99,6 +99,7 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 - PR level: `first_review_head_stale` and `ci_runs`. Metric: `first_review_head_stale_prs`.
 - `mcq-report table` prints the weekly table; see [docs/weekly-table.md](docs/weekly-table.md).
 - `mcq-report compare` compares weekly tables before and after; see [docs/weekly-compare.md](docs/weekly-compare.md).
+- `mcq-report skill-effect` reports PR quality with and without a skill (#194; reads private roster, cutover and pr-meta inputs that must live outside git worktrees); see [docs/skill-effect.md](docs/skill-effect.md).
 - New driver `mcq-weekly` (select / run); see [docs/weekly-driver.md](docs/weekly-driver.md).
 
 #### 0.5.0
