@@ -78,7 +78,7 @@
 - 驗證次序：先驗頂層物件、schema 必須為 `mcq-worker-roster-v2`、`workers` 為物件；v1 或其他 schema、非物件、空 worker 編號、worker 值非物件、缺 `repos` 或清單型別不符，均 exit 2 `roster_bad_shape`。`workers` 可以是空物件；`repos` 可以是空清單，省略 `shared_repos` 等同空清單。worker 編號必須為非空字串。
 - 每個 repo 必須是字串且符合 `owner/repo`：恰有一個 `/`，兩側均非空，且每側只含 ASCII 英數、`.`、`_`、`-`；不接受空白或其他字元。先完整驗證形狀，接著將 repo 轉小寫，再偵測衝突；接受大寫。非字串或格式不符 → exit 2 `roster_bad_shape`。
 - 每個正規化 repo 只能出現一次，包括同一清單、跨 worker、worker 與 shared、shared 自身重複；重複 → exit 2 `roster_conflict`。衝突個數是重複的相異正規化 repo 數，非額外出現次數；涉及 worker 集合為所有含衝突 repo 的 worker，排序輸出，shared-only 時為空集合。固定格式 `roster_conflict workers=[...] count=N`，不輸出 repo。
-- v1 歸屬規則：母體中每個 PR 的 repo 在整個量測窗及其納入母體的 PR 合併時刻所涵蓋期間，歸屬不可變；若其中發生轉派，PM 必須將該 repo 列入 `shared_repos`，整段只計數。切點或窗邊界恰逢轉派時，只要納入母體的 PR 跨越轉派仍列 shared；不做有效期間建模。
+- 歸屬規則：roster 由 PM 提供；列為單一 worker 的前置條件是該 repo 在量測窗 `--from..--to`（兩端均含）內歸屬沒有變動。只要窗內發生轉派（包含恰在窗邊界，或母體 PR 僅在轉派單側），PM 必須將該 repo 列入 `shared_repos`。即使母體 PR 的合併時刻在窗外，仍依此 roster 歸組。reader 無法自行驗證歷史，不檢查此條件；不做有效期間建模。
 - 公開範例 `docs/examples/skill-effect/roster-synthetic.json` 的 repo 名全為合成。輸出只用 worker 邏輯編號，不含 roster 的 repo 名（C-14）。
 
 ## 2. 切點與輸入格式
@@ -182,7 +182,7 @@
 
 每組及各指標的完整鍵與缺值位置以 §5.2 為準；指標 `n` 是非 null 的 PR 數。
 
-- **比率**（審查一次過、CI 首綠）：`{n, num, den, null_rows, sample_sufficient}`，以 `table.py` 的 `_summarize_ratio`（`:174-183`）為基礎並增加 `n`（等於 `den`）。**`sample_sufficient` 是 `den ≥ SAMPLE_MIN`**（`table.py:182`），不是 `n`。
+- **比率**（審查一次過、CI 首綠）：`{n, num, den, null_rows, sample_sufficient}`，以 `table.py` 的 `_summarize_ratio`（`:174-183`）為基礎並增加 `n`（等於 `den`）。**`sample_sufficient` 是 `den ≥ SAMPLE_MIN`**（`table.py:182`），沿用 table 的 `den` 口徑；此 schema 的 `n = den`，兩者判定等價。
 - **數值**（`arch_delta`、`legacy_delta`、diff 行數）：`{n, median, p90, sample_sufficient}`，中位數與 p90 用 nearest-rank，與 `_summarize_dist`（`table.py:193-203`）同形；`sample_sufficient` 為 `false` 時 `median`、`p90` 為 `null`。
 
 ### 4.3 樣本不足與不做的事
@@ -219,10 +219,10 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 
 - 頂層：`{kind, schema_version, window, formula, groups, workers, summary}`；`kind` 固定 `mcq-skill-effect`，版本為整數 2。
 - `window`：`{from, to}`；`formula`：`{sample_min, config_digest}`，不記 CI 設定本身。
-- `groups`：`{with, without, shared, unattributed}`。`shared` 與 `unattributed` 各為 `{n}`，只計數。
+- `groups`：`{with, without, shared, unattributed}`。`shared` 與 `unattributed` 各為 `{n}`；只計數禁止輸出各自組內指標與比率，但不排除其缺值進入全母體 summary。
 - `with`、`without` 各為 `{n, null_by_reason, first_review_pass, ci_first_green, arch_delta, legacy_delta, diff_lines}`；組的 `n` 是組內全部 PR 數。
 - 兩個比率指標各為 `{n, num, den, null_rows, sample_sufficient}`，`n = den`，`null_rows = 組的 n - den`。三個數值指標各為 `{n, median, p90, sample_sufficient}`，`n` 是非 null 的數目。
-- 每組的 `null_by_reason` 及 `summary.null_by_reason` 均為以五個指標名稱為鍵的物件；每個指標值是 `{原因: 個數}` 的動態計數物件，無缺值時為 `{}`。組內每指標原因個數總和等於組 `n` 減該指標 `n`；summary 包含母體四組（含 shared、unattributed）的缺值。
+- 每組的 `null_by_reason` 及 `summary.null_by_reason` 均為以五個指標名稱為鍵的物件；每個指標值是 `{原因: 個數}` 的動態計數物件，無缺值時為 `{}`。組內每指標原因個數總和等於組 `n` 減該指標 `n`；summary 包含母體四組（含 shared、unattributed）的缺值。例如母體只有一筆 shared PR，`additions: null`、`deletions: 3`，則 `groups.shared = {"n": 1}`，`summary.null_by_reason.diff_lines = {"pr_meta_null": 1}`；shared 不輸出組內 diff 指標或比率。測試須驗證此計數及 shared 的鍵集合。
 - `workers` 是 worker 邏輯編號到 `{skill_from, n_with, n_without}` 的物件；不輸出每人指標或 repo。
 - `summary`：`{merged_prs, with_n, without_n, shared_n, unattributed_n, unjoined_prs, null_by_reason}`。恆等式 `merged_prs = with_n + without_n + shared_n + unattributed_n`；`unjoined_prs` 是母體外 arch 列數，不加入此和式。arch 列數 = 接上母體的 arch 列數 + `unjoined_prs`；母體數 = 接上 arch 的母體 PR 數 + 缺 arch 列的母體 PR 數。
 
@@ -240,7 +240,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 
 - **C-1a**（v2 升級起，讀取端）：`mcq-report skill-effect` 讀 pr-meta 時，頂層與每 PR 的鍵集合必須**完全相等**於 §2.2 白名單；缺鍵、多鍵或 schema_version 不是 2（包括舊版 1）→ exit 2 `pr_meta_bad_shape`。取不到的值為 `null`，是合法值，不算格式錯誤。這是第一次讀數（手動產出的檔）的唯一把關。*改壞例*：讀取端不檢查鍵集合 → 「手動檔缺 `deletions` → exit 2」測試轉紅；接受 schema_version 1 → 舊版拒絕測試轉紅；把 `null` 值當錯誤拒絕 → 「`null` 合法」測試轉紅。
 - **C-1b**（PR-3 起，寫出端）：`collect-pr-meta` 寫出的檔，schema_version 為 2，頂層與每 PR 的鍵集合完全相等於 §2.2 白名單；取不到的欄位為 `null`，不省略。*改壞例*：寫出時省略 `deletions` 鍵 → 鍵集合測試轉紅。
-- **C-2**：依 §1.4 次序驗證、正規化及計數衝突，錯誤格式固定；轉派 repo 在整個量測期間列 shared。不在 roster 的計 `unattributed`。測試涵蓋同清單、跨 worker、worker/shared、shared 自身重複（空 worker 集合）、多次重複只計一個衝突、大小寫、非字串、空 worker、缺 `repos`、v1 拒絕、shared 缺省、空清單、未歸屬及切點缺失；涵蓋轉派前後 PR 和窗／轉派邊界，均只進 shared。*改壞例*：取第一個符合項 → 重複拒絕測試轉紅；以當前 worker 歸屬窗內轉派 → shared 邊界測試轉紅。
+- **C-2**：依 §1.4 次序驗證、正規化及計數衝突，錯誤格式固定；轉派 repo 在整個量測期間列 shared。不在 roster 的計 `unattributed`。測試涵蓋同清單、跨 worker、worker/shared、shared 自身重複（空 worker 集合）、多次重複只計一個衝突、大小寫、非字串、空 worker、缺 `repos`、v1 拒絕、shared 缺省、空清單、未歸屬及切點缺失；測試 PM 已列 shared 的轉派 repo：包含窗邊界轉派、只有轉派單側 PR，以及母體 PR 合併於窗外，均只進 shared；reader 不驗證轉派歷史。*改壞例*：取第一個符合項 → 重複拒絕測試轉紅；把 roster 已列 shared 的 repo 歸入 worker → shared 測試轉紅。
 
 - **C-3**：分組只看 `merged_at` 與 `skill_from`：`merged_at ≥ skill_from` → `with`，否則 `without`（母體只含 merged PR，故沒有未合併的組）。 切點檔沒有列出某個歸屬到的 worker → exit 2 `cutover_missing`，不以「無切點」當 `without`。*改壞例*：改用 `created_at` 分組 → 邊界測試（建立於切點前、合併於切點後）轉紅。
 - **C-4**：比率只算非 `null` 的 PR；`null` 進 `null_by_reason`，不進 `num` 也不進 `den`。*改壞例*：把 `null` 當 `false` → 「null 不進分母」測試轉紅。
@@ -253,7 +253,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 - **C-11**：`--from`／`--to` 與 `arch-delta.json`、`mcq-task-pr-meta` 的 window 不一致 → exit 2。*改壞例*：略過 window 比對 → 守衛測試轉紅。
 - **C-12**（PR-3 起）：命令 `mcq-weekly collect-pr-meta --work <dir> [--from <UTC> --to <UTC>] [--offline] [--min-remaining <n>]`，讀 `<work>/out.json` 的 `current` 所指 `<work>/runs/<n>/run.json` 的 window 與該 run 的 `reports/*.json`，寫 `<work>/pr-meta.json`；`--work` 與輸出均以 `private_location` 守衛；`--work` 下路徑按既有 collect-arch-delta 慣例解析。找不到 run 或 reports → `no_run`，exit 2，不寫輸出。兩個 window 旗標須同時給出，若給出須與 run window 相等，否則 exit 2，不寫輸出；未給則使用 run window。母體依 §1.3 從 reports 取 merged PR，正規化去重；跨票重複拒絕 `duplicate_pr`，exit 2。每個成功查詢的母體 PR 寫一列；成功取得但欄位不可用則該欄位寫 null。`--offline` 零網路呼叫，未處理的 PR 不寫入；限流立即停止，未處理項不寫入；單個非限流失敗不寫該項並繼續。任何未處理或失敗項時仍寫合法 v2 部分檔、exit 3，reader 因 `population_mismatch` exit 2 拒絕；全部成功 exit 0。讀寫或守衛錯誤 exit 2，不留下新輸出；以暫存檔和原子替換寫入，失敗時既有輸出保持不變。測試 collector 成功輸出直接交給 v2 reader 並通過；離線、限流、單項失敗的部分檔交給 reader 必須因母體不等而拒絕。*改壞例*：離線仍呼叫網路或失敗項填假列 → 替身計數或 reader 拒絕測試轉紅。
 - **C-13**：roster、切點檔、pr-meta、`--out`、`--md` 經 `private_location`（`src/mcqreport/private_path.py`），位於 git worktree 之內 → exit 2 `private_in_repo`。*改壞例*：拿掉檢查 → 測試轉紅。
-- **C-14**：所有 repo 名均不得出現在任何 stdout、stderr、錯誤訊息、JSON 或 Markdown，包括不在 roster 的 repo；診斷只用固定標籤、worker 編號與個數。`parse_utc` 使用固定欄位標籤，重複票錯誤不印票鍵，OSError 包裝為固定檔案錯誤標籤，不印路徑或原始例外。測試掃 stdout 和 stderr 及輸出檔，涵蓋混合大小寫、shared、未列 roster、無效時間、重複票、檔案錯誤。*改壞例*：把 PR 鍵當時間錯誤標籤或印 OSError 路徑 → 掃描測試轉紅。
+- **C-14**：所有 repo 名（包括不在 roster 的 repo）均不得出現在 reader 的對外報告（JSON／Markdown）與所有診斷（stdout／stderr／錯誤）；collector 的 stdout／stderr 也不得印 repo 名。私有 pr-meta 中間檔是例外，collector 輸出必須含 §2.2 的 `pr` 鍵以供接合；診斷只用固定標籤、worker 編號與個數。`parse_utc` 使用固定欄位標籤，重複票錯誤不印票鍵，OSError 包裝為固定檔案錯誤標籤，不印路徑或原始例外。測試分開驗證私有 collector artifact 含必要 `pr` 鍵，以及 reader 對外報告和 reader／collector 診斷不含 repo 名；涵蓋混合大小寫、shared、未列 roster、無效時間、重複票、檔案錯誤。*改壞例*：把 PR 鍵當時間錯誤標籤或印 OSError 路徑 → 掃描測試轉紅。
 
 - **C-15**：切點時刻必須是 UTC 的 `…Z` 格式；無時區或格式不符 → exit 2。*改壞例*：接受無時區字串 → 解析測試轉紅。
 - **C-16**：公開範例與測試資料全為合成；`tests/test_public_names.py` 通過。*改壞例*：範例放入私有名稱 → 該測試轉紅。
@@ -285,7 +285,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 | 項目 | 狀況 | 處理 |
 |---|---|---|
 | 共用 repo 無法分台 | 有 | `shared` 只計數，不進比較；未來可考慮 roster v3（§4.5） |
-| 週樣本可能遠低於 20 | 未知（未量） | 週報永遠標「樣本不足」；需要時改用累積窗（§9-D4） |
+| 週樣本可能遠低於 20 | 未知（未量） | 樣本不足時照實標示；需要時改用累積窗（§9-D4） |
 | `ci_workflows` 設定改了，口徑跟著變 | 有可能 | `config_digest` 鎖定；各票不一致 → exit 2（C-7） |
 | roster 過期（新 repo 沒加） | 有可能 | 增加的 `unattributed` 數會上升，可見 |
 | 母體與 window 的跨週偏差 | 有（§4.1） | 只影響窗邊界的票；累積窗下每張票只計一次 |
