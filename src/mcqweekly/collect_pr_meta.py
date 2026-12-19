@@ -80,9 +80,7 @@ def _population(work: Path):
             except TOOL_ERRORS:
                 raise ToolError("no_run", "invalid report PR") from None
             key = f"{repo.lower()}#{number}"
-            if key in population and population[key] != ticket:
-                raise ToolError("duplicate_pr", "PR appears in multiple tickets")
-            population[key] = ticket
+            population[key] = min(ticket, population.get(key, ticket))
     return {k: window[k] for k in ("from", "to")}, sorted(population)
 
 

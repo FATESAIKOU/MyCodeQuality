@@ -117,26 +117,38 @@ def _arch_key(ticket, pr) -> str:
 def _merged_population(reports) -> dict:
     population = {}
     for index, report in enumerate(reports):
+        ticket = _req(report, "ticket", f"report {index}")
+        if not isinstance(ticket, str):
+            raise ToolError("bad_shape", "report ticket must be a string")
+        ticket = ticket.lower()
         for pr in _req(report, "prs", f"report {index}"):
             if _req(pr, "state", "report pr") != "merged":
                 continue
             key = normalize_pr(_req(pr, "pr", "report pr"))
-            if key in population:
-                raise ToolError("duplicate_pr", "the same merged PR appears twice in the window")
-            population[key] = pr
+            if key not in population or ticket < population[key][0]:
+                population[key] = (ticket, pr)
     return population
 
 
-def _arch_rows(arch_tickets, population) -> tuple[dict, int]:
+def _arch_rows(arch_tickets, population, report_prs) -> tuple[dict, int]:
     rows = {}
+    seen = set()
+    unjoined = 0
     for ticket in arch_tickets:
         name = _req(ticket, "ticket", "arch-delta ticket")
         for row in _req(ticket, "prs", "arch-delta ticket"):
             key = _arch_key(name, _req(row, "pr", "arch-delta row"))
-            if key in rows:
-                raise ToolError("duplicate_pr", "the same PR appears twice in arch-delta")
-            rows[key] = row
-    return rows, sum(1 for key in rows if key not in population)
+            identity = (name.lower(), key)
+            if identity in seen:
+                raise ToolError("duplicate_pr", "the same PR appears twice in arch-delta ticket")
+            seen.add(identity)
+            if key not in population:
+                unjoined += 1
+            elif name.lower() == population[key][0]:
+                rows[key] = row
+            elif (name.lower(), key) not in report_prs:
+                unjoined += 1
+    return rows, unjoined
 
 
 def _pr_meta_index(pr_meta, population) -> dict:
@@ -185,9 +197,11 @@ def _joined_row(key, pr, arch_row, meta) -> dict:
 
 def join_population(reports, arch_tickets, pr_meta) -> tuple[list[dict], int]:
     population = _merged_population(reports)
-    arch, unjoined = _arch_rows(arch_tickets, population)
+    report_prs = {(report["ticket"].lower(), normalize_pr(pr["pr"]))
+                  for report in reports for pr in report["prs"] if pr["state"] == "merged"}
+    arch, unjoined = _arch_rows(arch_tickets, population, report_prs)
     meta = _pr_meta_index(pr_meta, population)
-    rows = [_joined_row(key, population[key], arch.get(key), meta[key]) for key in sorted(population)]
+    rows = [_joined_row(key, population[key][1], arch.get(key), meta[key]) for key in sorted(population)]
     return rows, unjoined
 
 

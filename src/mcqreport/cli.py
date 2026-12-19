@@ -230,9 +230,9 @@ def _load_reports(directory, private_labels=False):
         ticket = report.get("ticket")
         if not isinstance(ticket, str):
             raise ToolError("bad_report", f"{label} needs a string ticket")
-        if ticket in seen:
-            raise ToolError("duplicate_ticket", "more than one report for ticket" if private_labels else f"more than one report for {ticket}")
-        seen.add(ticket)
+        if ticket.lower() in seen:
+            raise ToolError("duplicate_ticket", "more than one report for ticket")
+        seen.add(ticket.lower())
         reports.append(report)
     return reports
 

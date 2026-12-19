@@ -27,7 +27,7 @@ TOP_KEYS = {"kind", "schema_version", "window", "formula", "groups", "workers", 
 GROUP_KEYS = {"n", "null_by_reason", "arch_delta", "legacy_delta", "diff_lines", "first_review_pass", "ci_first_green"}
 RATIO_KEYS = {"n", "num", "den", "null_rows", "sample_sufficient"}
 DIST_KEYS = {"n", "median", "p90", "sample_sufficient"}
-SUMMARY_KEYS = {"merged_prs", "with_n", "without_n", "shared_n", "unattributed_n", "unjoined_prs", "null_by_reason"}
+SUMMARY_KEYS = {"merged_prs", "with_n", "without_n", "shared_n", "unattributed_n", "unjoined_prs", "duplicate_prs", "null_by_reason"}
 WORKER_KEYS = {"skill_from", "n_with", "n_without"}
 FORBIDDEN_WORDS = ("p_value", "ci_low", "ci_high", "significant", "有效", "無效")
 CONCLUSION = "本表只報數與 n，不做顯著性判斷。"
@@ -426,3 +426,20 @@ def test_C14_stdout_stderr_and_reports_hide_every_repo(case, tmp_path, capsys):
     else:
         assert rc == 2
     assert all(repo not in text.lower() for repo in sensitive)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_duplicate_ticket_case_insensitive_in_both_orders(tmp_path, capsys, reverse):
+    work = _work(tmp_path)
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    source = json.loads(next((EX / "reports").glob("*.json")).read_text())
+    tickets = ["Acme/Widgets#1", "aCME/wIDGETS#1"]
+    if reverse:
+        tickets.reverse()
+    for i, ticket in enumerate(tickets):
+        data = dict(source, ticket=ticket)
+        (reports / f"{i}.json").write_text(json.dumps(data))
+    rc, err = _run(_argv(work, reports=str(reports)), capsys)
+    assert rc == 2 and "duplicate_ticket" in err
+    assert "acme/widgets" not in err.lower()

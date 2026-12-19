@@ -128,3 +128,25 @@ def test_C12_single_failure_partial_file_is_population_mismatch(tmp_path, capsys
     assert len(json.loads((work / "pr-meta.json").read_text(encoding="utf-8"))["prs"]) == 3
     rc, err = read_skill_effect(tmp_path, work / "pr-meta.json", capsys)
     assert rc == 2 and "population_mismatch" in err
+
+
+def test_C12_C17_cross_ticket_duplicate_population_agrees(tmp_path):
+    from mcqreport import skill_effect as se
+    work = make_work(tmp_path)
+    paths = sorted((work / "runs/1/reports").glob("*.json"))
+    original = json.loads(paths[0].read_text())
+    duplicate = dict(original, ticket="zz/project#999")
+    (paths[0].parent / "duplicate.json").write_text(json.dumps(duplicate))
+    assert collect(work, Runner()) == 0
+    reports = [json.loads(p.read_text()) for p in paths] + [duplicate]
+    meta = json.loads((work / "pr-meta.json").read_text())
+    rows, _ = se.join_population(reports, [], meta)
+    assert {r["pr"] for r in rows} == {p["pr"] for p in meta["prs"]}
+    assert len(rows) == 4
+    from mcqreport.skill_effect_cli import build_output
+    arch = json.loads((EX / "arch-delta.json").read_text())
+    roster = json.loads((EX / "roster-synthetic.json").read_text())
+    cutover = json.loads((EX / "cutover-synthetic.json").read_text())
+    output = build_output(reports, arch, meta, roster, cutover, WINDOW)
+    assert output["summary"]["duplicate_prs"] == sum(p["state"] == "merged" for p in duplicate["prs"])
+    assert output["summary"]["merged_prs"] == len(rows)

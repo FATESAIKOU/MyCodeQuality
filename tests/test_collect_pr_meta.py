@@ -73,15 +73,17 @@ def test_c12_offline(work):
     assert json.loads((work / "pr-meta.json").read_text())["prs"] == []
 
 
-def test_c12_duplicate_and_window_keep_old_file(work, capsys):
+def test_c12_duplicate_deduplicates_and_window_keeps_old_file(work, capsys):
     output = work / "pr-meta.json"
     output.write_text("old")
     assert invoke(work, Runner(), "--from", WINDOW["from"]) == 2
     assert invoke(work, Runner(), "--from", WINDOW["from"], "--to", "2026-01-09T00:00:00Z") == 2
-    put(work / "runs/1/reports/2.json", {"ticket": "sample/project#5", "prs": [{"state": "merged", "pr": "SAMPLE/PROJECT#2"}]})
-    assert invoke(work, Runner()) == 2
-    assert "duplicate_pr" in capsys.readouterr().err
     assert output.read_text() == "old"
+    put(work / "runs/1/reports/2.json", {"ticket": "sample/project#5", "prs": [{"state": "merged", "pr": "SAMPLE/PROJECT#2"}]})
+    runner = Runner()
+    assert invoke(work, runner) == 0
+    assert [row["pr"] for row in json.loads(output.read_text())["prs"]] == ["sample/project#2", "sample/project#3"]
+    assert runner.calls.count(["gh", "api", "repos/sample/project/pulls/2"]) == 1
 
 
 def test_c12_no_run_and_private_guard(tmp_path, capsys):
@@ -135,7 +137,7 @@ def test_diagnostics_do_not_expose_private_values(work, monkeypatch, capsys):
     assert invoke(work, Runner(), "--from", f"sample/project {SECRET}", "--to", WINDOW["to"]) == 2
     assert_private(capsys)
     put(work / "runs/1/reports/2.json", {"ticket": f"sample/project#{SECRET}", "prs": [{"state": "merged", "pr": "sample/project#2"}]})
-    assert invoke(work, Runner()) == 2
+    assert invoke(work, Runner()) == 0
     assert_private(capsys)
     (work / "runs/1/reports/2.json").unlink()
     original = Path.read_text

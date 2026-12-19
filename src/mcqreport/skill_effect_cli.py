@@ -106,7 +106,7 @@ def _workers_out(cutover, groups) -> dict:
     return dict(sorted(out.items()))
 
 
-def _summary_out(rows, groups, unjoined) -> dict:
+def _summary_out(rows, groups, unjoined, duplicates) -> dict:
     return {
         "merged_prs": len(rows),
         "with_n": len(groups["with"]),
@@ -114,6 +114,7 @@ def _summary_out(rows, groups, unjoined) -> dict:
         "shared_n": len(groups["shared"]),
         "unattributed_n": len(groups["unattributed"]),
         "unjoined_prs": unjoined,
+        "duplicate_prs": duplicates,
         "null_by_reason": se.summarize(rows)["null_by_reason"],
     }
 
@@ -133,7 +134,7 @@ def build_output(reports, arch, pr_meta, roster, cutover, window_text) -> dict:
         "formula": {"config_digest": digest, "sample_min": SAMPLE_MIN},
         "groups": _groups_out(groups),
         "workers": _workers_out(cutover_map, groups),
-        "summary": _summary_out(rows, groups, unjoined),
+        "summary": _summary_out(rows, groups, unjoined, sum(p.get("state") == "merged" for r in reports for p in r["prs"]) - len(rows)),
     })
 
 
