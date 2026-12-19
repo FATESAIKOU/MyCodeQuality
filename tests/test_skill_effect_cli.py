@@ -28,10 +28,12 @@ GROUP_KEYS = {"n", "null_by_reason", "arch_delta", "legacy_delta", "diff_lines",
 RATIO_KEYS = {"n", "num", "den", "null_rows", "sample_sufficient"}
 DIST_KEYS = {"n", "median", "p90", "sample_sufficient"}
 SUMMARY_KEYS = {"merged_prs", "with_n", "without_n", "shared_n", "unattributed_n", "unjoined_prs", "duplicate_prs", "null_by_reason"}
-WORKER_KEYS = {"skill_from", "n_with", "n_without"}
+WORKER_KEYS = {"skill_from", "n_with", "n_without"}  # a worker without a cutover
+WORKER_NO_METRIC_KEYS = WORKER_KEYS | {"config_changed"}  # a cutover, but the config changed in the window
+WORKER_COMPARE_KEYS = WORKER_NO_METRIC_KEYS | {"with", "without"}
 FORBIDDEN_WORDS = ("p_value", "ci_low", "ci_high", "significant", "有效", "無效")
 CONCLUSION = "本表只報數與 n，不做顯著性判斷。"
-LIMITATION = "限制：只比較可歸屬的整體組別，不提供每 worker 指標；不調整票的規模與類型，時間、模型、任務與審查者也可能改變，組間比較只能描述，不能歸因給技能。"
+LIMITATION = "限制：只比較可歸屬的整體組別，不提供每 worker 指標；不調整票的規模與類型，時間、模型、任務與審查者也可能改變，組間比較只能描述，不能歸因給技能。各 repo 的 CI／評分設定可能不同（見 config_digest_count），組間差異含設定差異。"
 
 
 def _work(tmp_path):
@@ -157,7 +159,9 @@ def test_C9_top_and_nested_keys_are_exactly_the_whitelist(tmp_path, capsys):
         for metric in ("arch_delta", "legacy_delta", "diff_lines"):
             assert set(group[metric]) == DIST_KEYS
     assert set(out["summary"]) == SUMMARY_KEYS
-    assert all(set(w) == WORKER_KEYS for w in out["workers"].values())
+    for worker in out["workers"].values():
+        expected = WORKER_KEYS if worker["skill_from"] is None else WORKER_NO_METRIC_KEYS if worker["config_changed"] else WORKER_COMPARE_KEYS
+        assert set(worker) == expected
 
 
 def test_C9_markdown_has_the_conclusion_and_no_test_words(tmp_path, capsys):
@@ -184,8 +188,9 @@ def test_C9_markdown_shows_numbers_when_the_sample_is_sufficient(tmp_path, capsy
     assert _out(work)["formula"]["sample_min"] == table.SAMPLE_MIN
     out = {
         "window": WINDOW,
-        "formula": {"config_digest": "synthetic", "sample_min": table.SAMPLE_MIN},
+        "formula": {"config_digest_count": 1, "sample_min": table.SAMPLE_MIN},
         "groups": {"with": _sufficient_group(), "without": _sufficient_group()},
+        "workers": {},
         "summary": {"merged_prs": 40, "shared_n": 0, "unattributed_n": 0, "unjoined_prs": 0},
     }
     md = render_md(out)
@@ -295,7 +300,7 @@ def test_C14_no_roster_login_appears_in_json_or_markdown(tmp_path, capsys):
 def test_C14_workers_carry_no_logins(tmp_path, capsys):
     work = _work(tmp_path)
     _run(_argv(work), capsys)
-    assert set(_out(work)["workers"]) == {"w1", "w2"}
+    assert set(_out(work)["workers"]) == {"w1", "w2", "w3"}
     assert all("login" not in k for w in _out(work)["workers"].values() for k in w)
 
 
@@ -332,13 +337,93 @@ def test_C17_population_pr_without_arch_row_is_counted_not_zeroed(tmp_path, caps
     rc, _ = _run(_argv(work, **{"arch-delta": str(arch)}), capsys)
     assert rc == 0
     reasons = _out(work)["summary"]["null_by_reason"]["arch_delta"]
-    assert reasons.get("no_arch_row") == 2
+    assert reasons.get("no_arch_row") == 5  # 7 merged PRs; with the ticket-201 arch rows removed, 2 remain covered
 
 
 def _rewrite_to(src, dst, mutate):
     data = read_json_file(str(src), src.name)
     mutate(data)
     dst.write_text(json.dumps(data, sort_keys=True, indent=2), encoding="utf-8")
+
+
+# ---- C-7 / C-9: the digest is counted, and each worker is compared only within its own repo ----
+
+def _reports_copy(tmp_path, name, mutate):
+    reports = tmp_path / "reports"
+    shutil.copytree(EX / "reports", reports)
+    _rewrite(reports / name, mutate)
+    return reports
+
+
+def test_C7_different_repo_digests_pass_and_are_counted(tmp_path, capsys):
+    work = _work(tmp_path)
+    rc, err = _run(_argv(work), capsys)
+    assert rc == 0, err
+    out = _out(work)
+    assert out["formula"] == {"config_digest_count": 2, "sample_min": table.SAMPLE_MIN}
+    assert "cfg-example-1" not in json.dumps(out) and "cfg-example-2" not in json.dumps(out)
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_C7_missing_or_empty_digest_is_config_mismatch(tmp_path, capsys, value):
+    def mutate(data):
+        data["config_digest"] = value
+    rc, err = _run(_argv(work := _work(tmp_path), reports=str(_reports_copy(tmp_path, "acme-widgets-201.json", mutate))), capsys)
+    assert rc == 2 and "config_mismatch" in err
+
+
+def test_C7_dropped_digest_key_is_config_mismatch(tmp_path, capsys):
+    def mutate(data):
+        del data["config_digest"]
+    work = _work(tmp_path)
+    rc, err = _run(_argv(work, reports=str(_reports_copy(tmp_path, "acme-widgets-201.json", mutate))), capsys)
+    assert rc == 2 and "config_mismatch" in err
+
+
+def test_C9_only_workers_with_a_cutover_get_metrics(tmp_path, capsys):
+    work = _work(tmp_path)
+    _run(_argv(work), capsys)
+    workers = _out(work)["workers"]
+    assert set(workers["w2"]) == WORKER_KEYS and workers["w2"]["skill_from"] is None
+    assert set(workers["w1"]) == WORKER_COMPARE_KEYS
+    assert set(workers["w3"]) == WORKER_NO_METRIC_KEYS
+
+
+def test_C9_same_config_worker_shows_before_and_after(tmp_path, capsys):
+    work = _work(tmp_path)
+    _run(_argv(work), capsys)
+    w1 = _out(work)["workers"]["w1"]
+    assert w1["config_changed"] is False
+    assert (w1["without"]["n"], w1["with"]["n"]) == (1, 1)
+    assert w1["with"]["ci_first_green"] == {"n": 1, "num": 1, "den": 1, "null_rows": 0, "sample_sufficient": False}
+
+
+def test_C9_worker_whose_config_changed_has_no_metrics(tmp_path, capsys):
+    work = _work(tmp_path)
+    _run(_argv(work), capsys)
+    w3 = _out(work)["workers"]["w3"]
+    assert w3["config_changed"] is True
+    assert "with" not in w3 and "without" not in w3
+    assert (w3["n_with"], w3["n_without"]) == (1, 1)
+
+
+def test_C9_markdown_puts_the_same_repo_comparison_before_the_reference(tmp_path, capsys):
+    work = _work(tmp_path)
+    _run(_argv(work), capsys)
+    md = (work / "skill-effect.md").read_text(encoding="utf-8")
+    main = md.index("## 主要比較（同 repo 切點前後）")
+    reference = md.index("## 參考（跨 repo 合計）")
+    assert main < reference
+    assert "w1 切點前（without）" in md[main:reference] and "w1 切點後（with）" in md[main:reference]
+    assert "config_changed" in md[main:reference] and "w3 切點" not in md
+    assert "跨 repo 合計含設定差異，僅供參考。" in md[reference:]
+
+
+def test_C14_worker_metrics_carry_no_repo_name(tmp_path, capsys):
+    work = _work(tmp_path)
+    _run(_argv(work), capsys)
+    text = _all_output(work)
+    assert "acme/repo" not in text and "repo-a" not in text and "repo-c" not in text
 
 
 # ---- C-16: the public example is synthetic; the documented command reproduces its bytes ----

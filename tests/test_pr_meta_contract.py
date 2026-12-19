@@ -99,7 +99,7 @@ def test_C12_complete_file_is_accepted_by_reader(tmp_path, capsys):
     rc, err = read_skill_effect(tmp_path, work / "pr-meta.json", capsys)
     assert rc == 0, err
     summary = json.loads((tmp_path / "skill-effect.json").read_text(encoding="utf-8"))["summary"]
-    assert summary["merged_prs"] == 4
+    assert summary["merged_prs"] == 7
 
 
 def test_C12_offline_partial_file_is_population_mismatch(tmp_path, capsys):
@@ -116,7 +116,7 @@ def test_C12_rate_limited_partial_file_is_population_mismatch(tmp_path, capsys):
     runner = Runner(fail={321: "rate limit (HTTP 429)"})
     assert collect(work, runner) == 3
     assert [row["pr"] for row in json.loads((work / "pr-meta.json").read_text(encoding="utf-8"))["prs"]] == [
-        "acme/repo-a#311"]
+        "acme/repo-a#311", "acme/repo-a#313"]
     rc, err = read_skill_effect(tmp_path, work / "pr-meta.json", capsys)
     assert rc == 2 and "population_mismatch" in err
 
@@ -125,7 +125,7 @@ def test_C12_single_failure_partial_file_is_population_mismatch(tmp_path, capsys
     work = make_work(tmp_path)
     runner = Runner(fail={332: "bad request"})
     assert collect(work, runner) == 3
-    assert len(json.loads((work / "pr-meta.json").read_text(encoding="utf-8"))["prs"]) == 3
+    assert len(json.loads((work / "pr-meta.json").read_text(encoding="utf-8"))["prs"]) == 6  # all but #332
     rc, err = read_skill_effect(tmp_path, work / "pr-meta.json", capsys)
     assert rc == 2 and "population_mismatch" in err
 
@@ -142,7 +142,7 @@ def test_C12_C17_cross_ticket_duplicate_population_agrees(tmp_path):
     meta = json.loads((work / "pr-meta.json").read_text())
     rows, _ = se.join_population(reports, [], meta)
     assert {r["pr"] for r in rows} == {p["pr"] for p in meta["prs"]}
-    assert len(rows) == 4
+    assert len(rows) == 7
     from mcqreport.skill_effect_cli import build_output
     arch = json.loads((EX / "arch-delta.json").read_text())
     roster = json.loads((EX / "roster-synthetic.json").read_text())

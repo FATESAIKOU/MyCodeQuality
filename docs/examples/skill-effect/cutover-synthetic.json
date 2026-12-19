@@ -1,7 +1,14 @@
 {
   "schema": "mcq-skill-cutover-v1",
   "workers": {
-    "w1": {"skill_from": "2026-11-22T00:00:00Z"},
-    "w2": {"skill_from": null}
+    "w1": {
+      "skill_from": "2026-11-22T00:00:00Z"
+    },
+    "w2": {
+      "skill_from": null
+    },
+    "w3": {
+      "skill_from": "2026-11-22T00:00:00Z"
+    }
   }
 }

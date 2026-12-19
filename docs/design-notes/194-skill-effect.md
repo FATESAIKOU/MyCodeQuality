@@ -14,7 +14,7 @@
 2. **缺口**：diff 行數（`additions`／`deletions`）今天不在任何輸出裡（`src/taskquality/fetch.py:797-811` 的 PR 物件沒有存）。改由旁路 artifact `mcq-task-pr-meta`（§2.2）補。**本設計不改 snapshot 與 taskquality-report**，因此 156 的 `taskquality-report` 位元組不變這個前提仍成立。
 3. **第一次讀數不等 `collect-pr-meta`**：`mcq-report skill-effect` 只認 `mcq-task-pr-meta` 的格式，不管來源；第一次讀數的 pr-meta 由 PM 以一次性 `gh` 產生（§10）。
 4. **歸屬**：PR 的 `owner/repo` → worker（私有對照表）→ 該 PR 合併時刻相對該 worker 的切點，決定「有技能」或「無技能」；共用 repo 只計數。
-5. **輸出**：既有子命令升級後的 `mcq-report skill-effect`，輸出獨立的 `mcq-skill-effect` JSON 與 Markdown；**不併入週表，不動 `mcq-weekly-table` 與 `compare` 的任何位元組**。
+5. **輸出**：既有子命令升級後的 `mcq-report skill-effect`，輸出獨立的 `mcq-skill-effect` JSON 與 Markdown；**不併入週表，不動 `mcq-weekly-table` 與 `compare` 的任何位元組**。**主要比較是同一 worker（＝單台 repo）切點前後**；跨 repo 的 `with`／`without` 降為參考（PMO 裁定）。
 6. **樣本**：沿用 `mcqreport.table` 的 `SAMPLE_MIN = 20`，不足就標示、不出中位數；只報數與 n，**不做顯著性、不寫「有效／無效」的結論**。
 7. **窗口**：建議累積窗，單週只作週報附錄（D4，PMO 12-19 已確認）。
 
@@ -148,7 +148,7 @@
   - 票層審查一次過（`score.py:412`）：候選中**任一** PR 為 `null` → 整票比率為 `null`。
   - 票層 CI 首綠（`score.py:487`）：任一 merged PR 為 `ci_incomplete` → 整票為 `null`；否則只計非 `null` 的 PR（`score.py:492-500`）。
   - 本設計的逐 PR 統計較寬鬆：`null` 只進 `null_by_reason`，其餘 PR 照算。這是刻意的，對帳規則見 C-5。
-- **設定必須由 taskquality 報告的 `config_digest` 鎖定**：`ci_workflows`、`ci_green_conclusions` 由 taskquality 設定決定，本設計不另新增設定輸入，也不記這兩個值（taskquality-report 頂層沒有它們，`score.py:758-777`）。各票的 `config_digest` 必須相同，否則 exit 2（C-7）。
+- **設定必須由 taskquality 報告的 `config_digest` 鎖定**：`ci_workflows`、`ci_green_conclusions` 由 taskquality 設定決定，本設計不另新增設定輸入，也不記這兩個值（taskquality-report 頂層沒有它們，`score.py:758-777`）。各票的 `config_digest` 必須存在且為非空字串（缺／空／非字串 → exit 2 `config_mismatch`），**不要求相同**：各 repo 有自己的 CI 設定，digest 本來就不同，歸屬鍵是 repo，with／without 必然帶不同 digest（PM 裁定，見 §5.2 修訂）。主要比較改為同 repo（同 worker）切點前後；同一 worker 窗內 digest 若超過一種，該 worker 標 `config_changed` 並不進主要比較（C-7、C-9）。
 
 ### 3.2 不能算的情形
 
@@ -176,7 +176,7 @@
 - `unattributed`：PR 的 repo 不在 roster（不計入任一組，只計數）。輸出形狀為 `{"n": k}`，**不算比率**（§5.2）。
 - `unjoined_prs` 是母體外的 arch-delta 列，加上來自非勝出票且其 report 未列該 merged PR 的 arch 列數；母體內缺 arch 列的 PR 仍按 repo 和切點分組，兩個架構指標記 `no_arch_row`。
 
-`with` 與 `without` 為整體分組比較，可能跨不同時期與 worker。每 worker 僅輸出切點及兩組數量，不提供每 worker 指標或前後指標比較。
+`with` 與 `without` 為整體分組比較，跨 repo、含設定差異，**只作參考**。主要比較是同一 worker（同一 repo、同一套 CI 設定）切點前後的指標，輸出在 §5.2 的 `workers.<w>`；窗內該 worker 的 config_digest 若超過一種（`config_changed: true`），前後指標不輸出、不計入主要比較。
 
 ### 4.2 報數
 
@@ -215,20 +215,20 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 
 ### 5.2 JSON 輸出（`mcq-skill-effect`，`schema_version` 2）
 
-此格式尚未對外發佈；新增 `duplicate_prs` 是同版修正，schema_version 保持 2。以下每層均為完全相等的鍵集合，動態鍵只限指定項目；v1 輸出缺少 `shared`，與 v2 不相容。消費者須依 `schema_version` 選擇解析器並升級後再讀 v2，不可把 v2 當 v1。
+此格式尚未對外發佈；新增 `duplicate_prs`、C-7 改為計數 digest、`workers` 加入主要比較，都是同版修正，schema_version 保持 2（PM 裁定）。以下每層均為完全相等的鍵集合，動態鍵只限指定項目；v1 輸出缺少 `shared`，與 v2 不相容。消費者須依 `schema_version` 選擇解析器並升級後再讀 v2，不可把 v2 當 v1。
 
 - 頂層：`{kind, schema_version, window, formula, groups, workers, summary}`；`kind` 固定 `mcq-skill-effect`，版本為整數 2。
-- `window`：`{from, to}`；`formula`：`{sample_min, config_digest}`，不記 CI 設定本身。
+- `window`：`{from, to}`；`formula`：`{config_digest_count, sample_min}`；`config_digest_count` 是窗內相異 `config_digest` 的個數（整數；不輸出 digest 本身，也不記 CI 設定）。
 - `groups`：`{with, without, shared, unattributed}`。`shared` 與 `unattributed` 各為 `{n}`；只計數禁止輸出各自組內指標與比率，但不排除其缺值進入全母體 summary。
 - `with`、`without` 各為 `{n, null_by_reason, first_review_pass, ci_first_green, arch_delta, legacy_delta, diff_lines}`；組的 `n` 是組內全部 PR 數。
 - 兩個比率指標各為 `{n, num, den, null_rows, sample_sufficient}`，`n = den`，`null_rows = 組的 n - den`。三個數值指標各為 `{n, median, p90, sample_sufficient}`，`n` 是非 null 的數目。
 - 每組的 `null_by_reason` 及 `summary.null_by_reason` 均為以五個指標名稱為鍵的物件；每個指標值是 `{原因: 個數}` 的動態計數物件，無缺值時為 `{}`。組內每指標原因個數總和等於組 `n` 減該指標 `n`；summary 包含母體四組（含 shared、unattributed）的缺值。例如母體只有一筆 shared PR，`additions: null`、`deletions: 3`，則 `groups.shared = {"n": 1}`，`summary.null_by_reason.diff_lines = {"pr_meta_null": 1}`；shared 不輸出組內 diff 指標或比率。測試須驗證此計數及 shared 的鍵集合。
-- `workers` 是 worker 邏輯編號到 `{skill_from, n_with, n_without}` 的物件；不輸出每人指標或 repo。
+- `workers` 是 worker 邏輯編號到物件的映射，不輸出 repo 名。三種形狀：(a) 無切點（`skill_from: null`）→ `{skill_from, n_with, n_without}`；(b) 有切點、窗內 config_digest 只有一種 → 另加 `config_changed: false`、`with`、`without`，兩者各為與 `groups.with` 同形的 `{n, null_by_reason, first_review_pass, ci_first_green, arch_delta, legacy_delta, diff_lines}`；(c) 有切點、窗內 config_digest 超過一種 → `config_changed: true`，不輸出 `with`／`without`（標出來，不計入主要比較）。`n_with`、`n_without` 三種都有。
 - `summary`：`{merged_prs, with_n, without_n, shared_n, unattributed_n, unjoined_prs, duplicate_prs, null_by_reason}`；`duplicate_prs` 永遠輸出，為忽略的重複 merged PR 出現次數。去重前 merged PR 出現次數 = `merged_prs + duplicate_prs`。恆等式 `merged_prs = with_n + without_n + shared_n + unattributed_n`；`unjoined_prs` 包含母體外 arch 列及非勝出票且其 report 未列該 merged PR 的 arch 列，不加入此和式。排除被忽略票的同一 merged PR 對應 arch 列後，arch 列數 = 接上勝出票母體的 arch 列數 + `unjoined_prs`；母體數 = 接上 arch 的母體 PR 數 + 缺 arch 列的母體 PR 數。
 
 ### 5.3 Markdown
 
-- 一張表：列＝組（`with`／`without`），欄＝指標；每格寫 `num/den`（比率）或 `median (n=…)`（數值）；`sample_sufficient: false` 的格子標「樣本不足」。
+- 先列「主要比較（同 repo 切點前後）」：每個有切點且 `config_changed: false` 的 worker 一組兩列（`W 切點前（without）`、`W 切點後（with）`）；`config_changed: true` 的 worker 只列一句「窗內 config_digest 有變動，前後指標不計入主要比較」。再列「參考（跨 repo 合計）」，段下固定寫「跨 repo 合計含設定差異，僅供參考。」，列＝`with`／`without`。每格寫 `num/den`（比率）或 `median (n=…)`（數值）；`sample_sufficient: false` 的格子標「樣本不足」。限制段加一句「各 repo 的 CI／評分設定可能不同（見 config_digest_count），組間差異含設定差異。」
 - 列出 shared、unattributed 與母體外 arch 列數，說明只比較可歸屬的整體組別、未提供每 worker 指標及 §4.4 的限制。最後一段固定寫：「本表只報數與 n，不做顯著性判斷。」
 
 ### 5.4 確定性
@@ -246,9 +246,9 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 - **C-4**：比率只算非 `null` 的 PR；`null` 進 `null_by_reason`，不進 `num` 也不進 `den`。*改壞例*：把 `null` 當 `false` → 「null 不進分母」測試轉紅。
 - **C-5**（對帳）：對每張票，若**票層比率非 `null`**，則該票的逐 PR 值加總必須等於票層 `{num, den}`。子集合：審查一次過＝該票 merged 且 `verdicts ≠ 0` 的 PR；CI 首綠＝該票 merged 且 `ci_first_green` 非 `null` 的 PR。票層比率為 `null` 的票不比對（只看非 `null` 的票）。兩層 null 處理差異見 §3.1，屬刻意。（逐 PR 加總）不符 → exit 2 `reconcile_mismatch`，不猜。*改壞例*：CI 首綠對帳不排除票層為 `null`（`ci_incomplete`）的票 → 含 `ci_incomplete` 票的對帳測試轉紅；審查一次過的 `den` 把 `null` 的 PR 也算進去 → C-4 測試轉紅。
 - **C-6**：`SAMPLE_MIN` 由 `mcqreport.table` 匯入；比率的 `sample_sufficient` 以 `den` 判斷、數值以 `n` 判斷；`n < SAMPLE_MIN` → `sample_sufficient: false`，數值的 `median`、`p90` 為 `null`。*改壞例*：把門檻寫死成 10 → 「與 table 同門檻」測試轉紅。
-- **C-7**：各票的 taskquality-report `config_digest` 必須相同，且都有值；否則 exit 2 `config_mismatch`。窗內一張報告都沒有 → exit 2 `no_reports`（不猜空母體）。`formula` 只記該 digest（§5.2）。*改壞例*：不寫 `formula.config_digest` → 結構測試轉紅；混入另一個 digest → exit 2 測試轉紅。
+- **C-7**（PM 裁定修訂）：每份 taskquality-report 的 `config_digest` 必須存在且為非空字串；缺、空、非字串 → exit 2 `config_mismatch`。**不要求各票相同**（各 repo 的 digest 本來就不同）。窗內一張報告都沒有 → exit 2 `no_reports`（不猜空母體）。`formula` 只記相異 digest 的個數 `config_digest_count`（§5.2），不記 digest 本身。*改壞例*：缺 `config_digest` 鍵 → `test_C7_dropped_digest_key_is_config_mismatch` 轉紅；把相異數改成固定 1 → `test_C7_distinct_digests_are_counted_not_rejected` 與 `test_C7_different_repo_digests_pass_and_are_counted` 轉紅；`config_digest` 為空字串卻通過 → `test_C7_missing_empty_or_non_string_digest_is_config_mismatch` 轉紅。
 - **C-8**（194，不同於 156 C-8）：`mcq-report table`（含 `--arch-delta`）與 `compare` 的既有黃金檔位元組不變。*改壞例*：在 `table` 的輸出加一個 `skill_effect` 鍵 → 黃金檔測試轉紅。
-- **C-9**（v2 升級起）：`mcq-skill-effect` 的頂層與各層鍵集合白名單完全相等（§5.2，summary 含永遠露出的 `duplicate_prs`；`groups` 只含 `with`、`without`、`shared`、`unattributed`）；Markdown 含固定結論句，不含 `p_value`、`ci_low`、`ci_high`、`significant` 等字樣。*改壞例*：加入 `p_value` → 鍵集合測試轉紅。
+- **C-9**（v2 升級起）：`mcq-skill-effect` 的頂層與各層鍵集合白名單完全相等（§5.2，summary 含永遠露出的 `duplicate_prs`；`groups` 只含 `with`、`without`、`shared`、`unattributed`）；`workers.<w>` 的鍵集合依三種形狀各自完全相等（§5.2）；只有 `skill_from` 非 null 的 worker 輸出 `config_changed`；`config_changed: true` 的 worker 不輸出 `with`／`without`；Markdown 先列主要比較、再列參考，含固定結論句，不含 `p_value`、`ci_low`、`ci_high`、`significant` 等字樣；輸出不含 repo 名（C-14 掃描）。*改壞例*：加入 `p_value` → 鍵集合測試轉紅；把 `config_changed` 的 worker 仍輸出指標 → `test_C9_worker_whose_config_changed_has_no_metrics` 轉紅；主要比較放在參考之後 → Markdown 順序測試轉紅。
 - **C-10**：同輸入兩次執行位元組相同；輸出不含生成時間。*改壞例*：加 `generated_at` → 確定性測試轉紅。
 - **C-11**：`--from`／`--to` 與 `arch-delta.json`、`mcq-task-pr-meta` 的 window 不一致 → exit 2。*改壞例*：略過 window 比對 → 守衛測試轉紅。
 - **C-12**（PR-3 起）：命令 `mcq-weekly collect-pr-meta --work <dir> [--from <UTC> --to <UTC>] [--offline] [--min-remaining <n>]`，讀 `<work>/out.json` 的 `current` 所指 `<work>/runs/<n>/run.json` 的 window 與該 run 的 `reports/*.json`，寫 `<work>/pr-meta.json`；`--work` 與輸出均以 `private_location` 守衛；`--work` 下路徑按既有 collect-arch-delta 慣例解析。找不到 run 或 reports → `no_run`，exit 2，不寫輸出。兩個 window 旗標須同時給出，若給出須與 run window 相等，否則 exit 2，不寫輸出；未給則使用 run window。母體依 §1.3 從 reports 取 merged PR，正規化去重；跨票重複選票鍵小寫後字典序最小的票，母體每 PR 僅一鍵。每個成功查詢的母體 PR 寫一列；成功取得但欄位不可用則該欄位寫 null。`--offline` 零網路呼叫，未處理的 PR 不寫入；限流立即停止，未處理項不寫入；單個非限流失敗不寫該項並繼續。任何未處理或失敗項時仍寫合法 v2 部分檔、exit 3，reader 因 `population_mismatch` exit 2 拒絕；全部成功 exit 0。讀寫或守衛錯誤 exit 2，不留下新輸出；以暫存檔和原子替換寫入，失敗時既有輸出保持不變。測試 collector 成功輸出直接交給 v2 reader 並通過；離線、限流、單項失敗的部分檔交給 reader 必須因母體不等而拒絕。*改壞例*：離線仍呼叫網路或失敗項填假列 → 替身計數或 reader 拒絕測試轉紅。
@@ -286,7 +286,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 |---|---|---|
 | 共用 repo 無法分台 | 有 | `shared` 只計數，不進比較；未來可考慮 roster v3（§4.5） |
 | 週樣本可能遠低於 20 | 未知（未量） | 樣本不足時照實標示；需要時改用累積窗（§9-D4） |
-| `ci_workflows` 設定改了，口徑跟著變 | 有可能 | `config_digest` 鎖定；各票不一致 → exit 2（C-7） |
+| `ci_workflows` 設定改了，口徑跟著變 | 有可能 | `config_digest` 鎖定；同 repo 窗內改變 → `config_changed`，該 worker 不進主要比較（C-7、C-9）；跨 repo 的差異只在參考段說明 |
 | roster 過期（新 repo 沒加） | 有可能 | 增加的 `unattributed` 數會上升，可見 |
 | 母體與 window 的跨週偏差 | 有（§4.1） | 只影響窗邊界的票；累積窗下每張票只計一次 |
 | 跨票共用 PR | 常見 | 選小寫票鍵字典序最小的票，忽略其他出現並計 `duplicate_prs`（C-17） |
@@ -299,7 +299,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 - **D4（PMO 12-19 已確認）**：窗口採**累積窗**：切點前後各自一個區間，由 `--from`／`--to` 與切點檔決定；**單週只作週報附錄**。理由：單週的 `with`／`without` 樣本很可能低於 `SAMPLE_MIN`（§10 尚未量過），累積窗才有機會達到門檻；單週仍可與週表對齊看趨勢。
 - D5：是否之後把 diff 欄位併進 snapshot（另案，需改 snapshot 契約與其黃金檔）。本設計**不要求**。
 - D6：repo 歸屬 roster 與切點檔由誰維護、放哪個工作目錄，並維持共用 repo 清單。
-- 已由 PM 裁定（不再待定）：code_quality 用逐 PR 的 `arch_delta`／`legacy_delta` 分量（不用票層合成 `delta`）；一致性只用 `config_digest`，不新增設定輸入。
+- 已由 PM 裁定（不再待定）：code_quality 用逐 PR 的 `arch_delta`／`legacy_delta` 分量（不用票層合成 `delta`）；一致性只用 `config_digest`（C-7 改為計數相異 digest，不要求相同；主要比較限同 repo，PMO 裁定），不新增設定輸入。
 
 ## 10. 第一次讀數怎麼跑
 

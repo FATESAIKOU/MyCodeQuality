@@ -1,5 +1,8 @@
 {
   "schema": "mcq-worker-roster-v2",
+  "shared_repos": [
+    "acme/repo-shared"
+  ],
   "workers": {
     "w1": {
       "repos": [
@@ -10,9 +13,11 @@
       "repos": [
         "acme/repo-b"
       ]
+    },
+    "w3": {
+      "repos": [
+        "acme/repo-c"
+      ]
     }
-  },
-  "shared_repos": [
-    "acme/repo-shared"
-  ]
+  }
 }

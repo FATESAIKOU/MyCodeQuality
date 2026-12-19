@@ -1,6 +1,6 @@
 {
   "formula": {
-    "config_digest": "cfg-example-1",
+    "config_digest_count": 2,
     "sample_min": 20
   },
   "groups": {
@@ -18,23 +18,23 @@
         "sample_sufficient": false
       },
       "ci_first_green": {
-        "den": 1,
-        "n": 1,
+        "den": 2,
+        "n": 2,
         "null_rows": 0,
         "num": 1,
         "sample_sufficient": false
       },
       "diff_lines": {
         "median": null,
-        "n": 1,
+        "n": 2,
         "p90": null,
         "sample_sufficient": false
       },
       "first_review_pass": {
-        "den": 1,
-        "n": 1,
+        "den": 2,
+        "n": 2,
         "null_rows": 0,
-        "num": 1,
+        "num": 2,
         "sample_sufficient": false
       },
       "legacy_delta": {
@@ -43,13 +43,17 @@
         "p90": null,
         "sample_sufficient": false
       },
-      "n": 1,
+      "n": 2,
       "null_by_reason": {
-        "arch_delta": {},
+        "arch_delta": {
+          "no_arch_row": 1
+        },
         "ci_first_green": {},
         "diff_lines": {},
         "first_review_pass": {},
-        "legacy_delta": {}
+        "legacy_delta": {
+          "no_arch_row": 1
+        }
       }
     },
     "without": {
@@ -60,23 +64,23 @@
         "sample_sufficient": false
       },
       "ci_first_green": {
-        "den": 1,
-        "n": 1,
+        "den": 3,
+        "n": 3,
         "null_rows": 0,
-        "num": 1,
+        "num": 3,
         "sample_sufficient": false
       },
       "diff_lines": {
         "median": null,
-        "n": 1,
+        "n": 3,
         "p90": null,
         "sample_sufficient": false
       },
       "first_review_pass": {
-        "den": 1,
-        "n": 1,
+        "den": 3,
+        "n": 3,
         "null_rows": 0,
-        "num": 0,
+        "num": 1,
         "sample_sufficient": false
       },
       "legacy_delta": {
@@ -85,15 +89,18 @@
         "p90": null,
         "sample_sufficient": false
       },
-      "n": 1,
+      "n": 3,
       "null_by_reason": {
         "arch_delta": {
+          "no_arch_row": 2,
           "no_modules": 1
         },
         "ci_first_green": {},
         "diff_lines": {},
         "first_review_pass": {},
-        "legacy_delta": {}
+        "legacy_delta": {
+          "no_arch_row": 2
+        }
       }
     }
   },
@@ -101,11 +108,11 @@
   "schema_version": 2,
   "summary": {
     "duplicate_prs": 0,
-    "merged_prs": 4,
+    "merged_prs": 7,
     "null_by_reason": {
       "arch_delta": {
         "fetch_failed": 1,
-        "no_arch_row": 1,
+        "no_arch_row": 4,
         "no_modules": 1
       },
       "ci_first_green": {
@@ -119,14 +126,14 @@
       },
       "legacy_delta": {
         "fetch_failed": 1,
-        "no_arch_row": 1
+        "no_arch_row": 4
       }
     },
     "shared_n": 1,
     "unattributed_n": 1,
     "unjoined_prs": 1,
-    "with_n": 1,
-    "without_n": 1
+    "with_n": 2,
+    "without_n": 3
   },
   "window": {
     "from": "2026-11-21T00:00:00Z",
@@ -134,14 +141,109 @@
   },
   "workers": {
     "w1": {
+      "config_changed": false,
       "n_with": 1,
-      "n_without": 0,
-      "skill_from": "2026-11-22T00:00:00Z"
+      "n_without": 1,
+      "skill_from": "2026-11-22T00:00:00Z",
+      "with": {
+        "arch_delta": {
+          "median": null,
+          "n": 1,
+          "p90": null,
+          "sample_sufficient": false
+        },
+        "ci_first_green": {
+          "den": 1,
+          "n": 1,
+          "null_rows": 0,
+          "num": 1,
+          "sample_sufficient": false
+        },
+        "diff_lines": {
+          "median": null,
+          "n": 1,
+          "p90": null,
+          "sample_sufficient": false
+        },
+        "first_review_pass": {
+          "den": 1,
+          "n": 1,
+          "null_rows": 0,
+          "num": 1,
+          "sample_sufficient": false
+        },
+        "legacy_delta": {
+          "median": null,
+          "n": 1,
+          "p90": null,
+          "sample_sufficient": false
+        },
+        "n": 1,
+        "null_by_reason": {
+          "arch_delta": {},
+          "ci_first_green": {},
+          "diff_lines": {},
+          "first_review_pass": {},
+          "legacy_delta": {}
+        }
+      },
+      "without": {
+        "arch_delta": {
+          "median": null,
+          "n": 0,
+          "p90": null,
+          "sample_sufficient": false
+        },
+        "ci_first_green": {
+          "den": 1,
+          "n": 1,
+          "null_rows": 0,
+          "num": 1,
+          "sample_sufficient": false
+        },
+        "diff_lines": {
+          "median": null,
+          "n": 1,
+          "p90": null,
+          "sample_sufficient": false
+        },
+        "first_review_pass": {
+          "den": 1,
+          "n": 1,
+          "null_rows": 0,
+          "num": 1,
+          "sample_sufficient": false
+        },
+        "legacy_delta": {
+          "median": null,
+          "n": 0,
+          "p90": null,
+          "sample_sufficient": false
+        },
+        "n": 1,
+        "null_by_reason": {
+          "arch_delta": {
+            "no_arch_row": 1
+          },
+          "ci_first_green": {},
+          "diff_lines": {},
+          "first_review_pass": {},
+          "legacy_delta": {
+            "no_arch_row": 1
+          }
+        }
+      }
     },
     "w2": {
       "n_with": 0,
       "n_without": 1,
       "skill_from": null
+    },
+    "w3": {
+      "config_changed": true,
+      "n_with": 1,
+      "n_without": 1,
+      "skill_from": "2026-11-22T00:00:00Z"
     }
   }
 }

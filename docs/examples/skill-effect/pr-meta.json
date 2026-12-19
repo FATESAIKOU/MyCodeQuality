@@ -8,22 +8,40 @@
       "pr": "acme/repo-a#311"
     },
     {
+      "additions": 8,
+      "base_sha": "4444444444444444444444444444444444444444",
+      "deletions": 4,
+      "pr": "acme/repo-a#313"
+    },
+    {
       "additions": 5,
       "base_sha": "2222222222222222222222222222222222222222",
       "deletions": 1,
       "pr": "acme/repo-b#321"
     },
     {
-      "additions": 12,
-      "base_sha": "3333333333333333333333333333333333333333",
-      "deletions": null,
-      "pr": "acme/repo-shared#331"
+      "additions": 20,
+      "base_sha": "5555555555555555555555555555555555555555",
+      "deletions": 5,
+      "pr": "acme/repo-c#341"
+    },
+    {
+      "additions": 14,
+      "base_sha": "6666666666666666666666666666666666666666",
+      "deletions": 6,
+      "pr": "acme/repo-c#342"
     },
     {
       "additions": 30,
       "base_sha": null,
       "deletions": 2,
       "pr": "acme/repo-other#332"
+    },
+    {
+      "additions": 12,
+      "base_sha": "3333333333333333333333333333333333333333",
+      "deletions": null,
+      "pr": "acme/repo-shared#331"
     }
   ],
   "schema_version": 2,
