@@ -75,7 +75,7 @@
 }
 ```
 
-- 驗證次序：先驗頂層物件、schema 必須為 `mcq-worker-roster-v2`、`workers` 為物件；v1 或其他 schema、非物件、空 worker 編號、worker 值非物件、缺 `repos` 或清單型別不符，均 exit 2 `roster_bad_shape`。`workers` 可以是空物件；`repos` 可以是空清單，省略 `shared_repos` 等同空清單。worker 編號必須為非空字串。
+- 驗證次序：先驗頂層物件、schema 必須為 `mcq-worker-roster-v2`、`workers` 為物件；v1 或其他 schema、非物件、空 worker 編號、worker 值非物件、缺 `repos` 或清單型別不符，均 exit 2 `roster_bad_shape`。`workers` 可以是空物件；`repos` 可以是空清單，省略 `shared_repos` 等同空清單。worker 編號必須符合 `^w[0-9]+$`（邏輯編號，不得含 repo 名或其他私有名稱）；不符合者 exit 2 `roster_bad_shape`，錯誤訊息只寫固定標籤、不回顯該鍵。測試涵蓋合法編號、以 `owner/repo` 當鍵的惡意輸入（輸出與 stderr 皆不得出現該字串）。切點檔的 worker 編號同樣驗證。
 - 每個 repo 必須是字串且符合 `owner/repo`：恰有一個 `/`，兩側均非空，且每側只含 ASCII 英數、`.`、`_`、`-`；不接受空白或其他字元。先完整驗證形狀，接著將 repo 轉小寫，再偵測衝突；接受大寫。非字串或格式不符 → exit 2 `roster_bad_shape`。
 - 每個正規化 repo 只能出現一次，包括同一清單、跨 worker、worker 與 shared、shared 自身重複；重複 → exit 2 `roster_conflict`。衝突個數是重複的相異正規化 repo 數，非額外出現次數；涉及 worker 集合為所有含衝突 repo 的 worker，排序輸出，shared-only 時為空集合。固定格式 `roster_conflict workers=[...] count=N`，不輸出 repo。
 - 歸屬規則：roster 由 PM 提供；列為單一 worker 的前置條件是該 repo 在量測窗 `--from..--to`（兩端均含）內歸屬沒有變動。只要窗內發生轉派（包含恰在窗邊界，或母體 PR 僅在轉派單側），PM 必須將該 repo 列入 `shared_repos`。即使母體 PR 的合併時刻在窗外，仍依此 roster 歸組。reader 無法自行驗證歷史，不檢查此條件；不做有效期間建模。
@@ -98,7 +98,7 @@
 ```
 
 - `skill_from` 為 UTC 時刻，格式 `YYYY-MM-DDTHH:MM:SSZ`（與 `--from`／`--to` 相同，C-15）；`null` ＝ 該 worker 一直沒有技能（對照組）。
-- 切點檔與 roster 合併為一份也可；v1 建議**分兩份**，理由：不同量測窗的 roster 可能隨 repo 分配變動，窗內仍須遵守 §1.4；切點只隨重建變動。
+- 切點檔與 roster **分兩份**（v1 不支援合併檔，兩者 `schema` 不同），理由：不同量測窗的 roster 可能隨 repo 分配變動，窗內仍須遵守 §1.4；切點只隨重建變動。
 - 機器位址不進切點檔：只用邏輯編號，對應關係由 PM 在工作目錄裡保存。
 
 ### 2.2 新輸入：`mcq-task-pr-meta`（旁路，新）
