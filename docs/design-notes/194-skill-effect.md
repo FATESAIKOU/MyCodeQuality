@@ -1,0 +1,323 @@
+# #194 最小完整改動技能的效果量測：設計
+
+- 作者：Claude Haiku 5.5（`claude-haiku-5-5`）
+- 狀態：已核准（架構師複審 #194，2026-12-19）；D4（累積窗）PMO 已確認。
+- 依據：`FATESAIKOU/MyCodeQuality#194`（單本文）；格式與契約寫法照 [156 任務品質的程式碼分數](156-task-score-arch.md)。
+- 公開文件：範例全部合成；下游只用「下游」稱呼；worker 只用邏輯編號（例如 `w1`），不寫機器位址、不寫私有名稱。
+
+## 0. 結論（先講）
+
+1. **資料今天能算的有兩類**：
+   - PR 層的程式碼品質分量：`arch-delta.json` 逐 PR 的 `arch_delta` 與 `legacy_delta`（`src/mcqweekly/collect_arch_delta.py` 的 `_pr_out`，`:310-320`）。
+   - PR 層的「審查一次過」「CI 首綠」：`taskquality-report` 逐 PR 的 `first_review_pass`、`ci_first_green`（`src/taskquality/score.py:255-283`、`:330-349`）。
+   - 票層的合成 `delta` **不用於本指標**（見 §3、§1.3 第 6 點）。
+2. **兩個缺口**：PR 作者（GitHub 登入名）與 diff 行數（`additions`／`deletions`）今天不在任何輸出裡（`src/taskquality/fetch.py:797-811` 的 PR 物件沒有存）。改由旁路 artifact `mcq-task-pr-meta`（§2.2）補。**本設計不改 snapshot 與 taskquality-report**，因此 156 的 `taskquality-report` 位元組不變這個前提仍成立。
+3. **第一次讀數不等 `collect-pr-meta`**：`mcq-report skill-effect` 只認 `mcq-task-pr-meta` 的格式，不管來源；第一次讀數的 pr-meta 由 PM 以一次性 `gh` 產生（§10）。
+4. **歸屬**：PR 作者登入名 → worker（私有對照表）→ 該 PR 合併時刻相對該 worker 的切點，決定它屬於「有技能」或「無技能」。
+5. **輸出**：新子命令 `mcq-report skill-effect`，輸出獨立的 `mcq-skill-effect` JSON 與 Markdown；**不併入週表，不動 `mcq-weekly-table` 與 `compare` 的任何位元組**。
+6. **樣本**：沿用 `mcqreport.table` 的 `SAMPLE_MIN = 20`，不足就標示、不出中位數；只報數與 n，**不做顯著性、不寫「有效／無效」的結論**。
+7. **窗口**：建議累積窗，單週只作週報附錄（D4，PMO 12-19 已確認）。
+
+## 1. PR → worker／時刻歸屬
+
+### 1.1 現有欄位盤點
+
+| 需要的資訊 | 現有位置 | 狀態 |
+|---|---|---|
+| PR 編號、狀態、合併時刻 | `taskquality-report` `prs[]`：`pr`（字串 `owner/repo#N`）、`state`、`merged_at`、`created_at` | 有 |
+| 合併 commit | snapshot `prs[].merge_commit_sha` | 有（snapshot，非 report） |
+| PR 作者（GitHub 登入名） | 無。`pulls/<n>` 回應有 `user.login`，`fetch.py:797-811` 沒存 | **缺** |
+| commit author | 無（`pulls/<n>/commits` 只取 sha 集合） | **缺**（v1 不用） |
+| diff 行數 | 無。`pulls/<n>` 回應有 `additions`／`deletions`，沒存 | **缺** |
+| base sha | 無（156 §1.2：靠合併 commit 的第一親） | 有替代（`merge_commit_sha` 的第一親） |
+| 票的標籤 | snapshot `ticket_labels` | 有，但是票層，不是 PR 層 |
+
+`fetch.py:797-811` 的 PR 物件實際鍵為：`id`、`title`、`body`、`state`、`draft`、`created_at`、`merged_at`、`closed_at`、`head_sha`、`merge_commit_sha`、`comments`、`reviews`、`ci_runs`。沒有作者、沒有 diff 行數。
+
+**結論**：現有資料只能知道「PR 屬於哪張票、何時合併」，**不能知道誰開的 PR**。所以歸屬必須補上作者欄位。
+
+### 1.2 歸屬鍵：PR 作者登入名，由旁路 artifact 補
+
+- 歸屬鍵：**PR 作者的 GitHub 登入名**（`user.login`）。理由：下游 worker 以自己的 GitHub 身分開 PR，作者欄位就是最直接的對應；commit author 同樣可行，但要逐 commit 取，成本高，v1 不用。
+- 補法：新 artifact `mcq-task-pr-meta`（§2.2），由新子命令 `collect-pr-meta` 對每個 PR 呼叫一次 `GET /repos/{o}/{r}/pulls/{n}`，取 `user.login`、`additions`、`deletions`、`base.sha`。**這不改 snapshot、不改 taskquality-report。**
+- 若 PR 作者不在對照表（例如人類開的 PR）：不歸屬，計入 `unattributed` 數目，**不靜默丟掉**（C-2）。
+- 不用票層歸屬：一張票可能跨多台 worker，票層無法切。
+
+### 1.3 跨 artifact 的 PR 接合契約
+
+三個來源的 PR 鍵型別不同，必須寫成契約：
+
+- `arch-delta.json` 的 `tickets[].prs[].pr`：**整數**（`collect_arch_delta.py` 的 `_row`，`pr: int`，`:111`）。
+- `taskquality-report` 的 `prs[].pr` 與 `mcq-task-pr-meta` 的 `prs[].pr`：**字串 `owner/repo#N`**（`src/taskquality/formats.py` 的 `parse_pr_id`）。
+
+接合規則（C-17）：
+
+1. **母體**＝window 內的票（與 `collect-arch-delta` 同一組 `tickets`）之 **merged** PR，以 taskquality-report 的 `pr` 字串為鍵的集合（§4.1）。
+2. **正規化**：比較前，三個來源的字串鍵一律把 `owner/repo` 部分轉成小寫。理由：與 `ticket_key`（`src/mcqweekly/shared.py:52-54`）同口徑；`parse_pr_id`（`src/taskquality/formats.py:104-111`）本身不轉大小寫，若不正規化，大小寫不同會變成 `unjoined`。arch-delta 的 PR 鍵＝所屬票的 `owner/repo`（取自票的 `ticket` 字串）＋ `#` ＋ 整數 `pr`。正規化後的字串與母體的字串**完全相等**才接上。
+3. **對不上**：arch-delta 的某個 PR 組不出的字串在母體找不到（例如 PR 不在票所在的 repo）→ 不歸屬、不進任何指標，計入 `summary.unjoined_prs`（露出數目，不靜默丟）。
+4. **反方向**：母體的 merged PR 在 arch-delta 沒有列（例如該列被略過）→ 該 PR 的 `arch_delta` 與 `legacy_delta` 為 `null`，原因 `no_arch_row`，計入 `null_by_reason`，不靜默少算。
+5. **pr-meta 的鍵集合必須恰好等於母體的鍵集合**；不等 → exit 2 `population_mismatch`（不猜）。
+6. **同一個正規化字串鍵出現在兩張票** → exit 2 `duplicate_pr`（不猜）。**同一張票的 arch-delta 列中，整數 `pr` 重複**（可能是同票內不同 repo 的同號 PR；arch-delta 只留整數，無法分辨）→ exit 2 `duplicate_pr`。
+7. 票層合成 `delta` 不用於本指標：它只對整張票有定義，且合成公式（156 §5.3）已凍結，本設計不新增逐 PR 的合成。
+
+### 1.4 對照表（私有，不進 repo）
+
+- 由 PM 提供，檔名由 PM 決定，放 PM 指定的工作目錄，**不進 repo、不進公開輸出**。
+- 格式（schema，私有檔內容由 PM 填）：
+
+```json
+{
+  "schema": "mcq-worker-roster-v1",
+  "workers": {
+    "w1": {"logins": ["<login-a>", "<login-b>"]},
+    "w2": {"logins": ["<login-c>"]}
+  }
+}
+```
+
+- 規則：同一個登入名**只能屬於一個 worker**；出現在兩個 worker 底下 → exit 2（`roster_conflict`）。
+- 公開範例：`docs/examples/skill-effect/roster-synthetic.json`，登入名全為合成（`acme-bot-1` 之類）。
+- 輸出只用 worker 邏輯編號（`w1`），**輸出不含任何登入名**（C-14）。
+
+## 2. 切點與輸入格式
+
+### 2.1 切點檔（per-worker 重建時刻）
+
+- 私有檔，PM 提供，格式：
+
+```json
+{
+  "schema": "mcq-skill-cutover-v1",
+  "workers": {
+    "w1": {"skill_from": "2026-11-20T03:00:00Z"},
+    "w2": {"skill_from": null}
+  }
+}
+```
+
+- `skill_from` 為 UTC 時刻，格式 `YYYY-MM-DDTHH:MM:SSZ`（與 `--from`／`--to` 相同，C-15）；`null` ＝ 該 worker 一直沒有技能（對照組）。
+- 切點檔與 roster 合併為一份也可；v1 建議**分兩份**，理由：roster 會隨人員變動，切點只隨重建變動。
+- 機器位址不進切點檔：只用邏輯編號，對應關係由 PM 在工作目錄裡保存。
+
+### 2.2 新輸入：`mcq-task-pr-meta`（旁路，新）
+
+```json
+{
+  "kind": "mcq-task-pr-meta",
+  "schema_version": 1,
+  "window": {"from": "…Z", "to": "…Z"},
+  "prs": [
+    {"pr": "owner/repo#12", "author_login": "acme-bot-1", "additions": 10, "deletions": 3, "base_sha": "…"}
+  ]
+}
+```
+
+- 每個 PR 的鍵：`pr`（字串，與 §1.3 同格式）、`author_login`（取不到 → `null`）、`additions`、`deletions`（取不到 → `null`）、`base_sha`（取不到 → `null`）；頂層與每 PR 的鍵集合固定（C-1a、C-1b）。
+- **本檔含登入名，屬私有輸入**：與 roster、切點檔同樣受 §2.3 的守衛（C-13）。
+- `collect-pr-meta` 的旗標與 `--work` 語意見 §6 C-12。
+
+### 2.3 讀取方式與守衛
+
+- `mcq-report skill-effect` 讀：taskquality-report 目錄（每票一份，`schema_version` 2）、`arch-delta.json`、`mcq-task-pr-meta`、roster、切點檔。
+- 所有檔以 `--from`／`--to` 對齊 window；window 不一致 → exit 2（C-11）。
+- **私有路徑守衛**：roster、切點檔、pr-meta，以及 `--out`、`--md`，一律走 `mcqreport.private_path.private_location`（`src/mcqreport/private_path.py`），錯誤碼沿用 `private_in_repo`，exit 2。判斷方式是「路徑或任一祖先有 `.git`」，因此也涵蓋 worktree 與子目錄；不另寫第二套守衛。`cli.py:28` 已在使用它。
+
+## 3. 指標：來源、公式、缺值
+
+| 指標 | 來源 | 每 PR 值 | 公式（對母體的 merged PR） | 缺值處理 |
+|---|---|---|---|---|
+| 程式碼品質 `arch_delta` | `arch-delta.json` 逐 PR `arch_delta` | 數值或 `null` | 中位數與 n（§4.2） | `null` 不進分布，計入 `null_by_reason`（沿用 156 §2.3 分類；無列者為 `no_arch_row`） |
+| 程式碼品質 `legacy_delta` | `arch-delta.json` 逐 PR `legacy_delta` | 同上 | 同上 | 同上 |
+| diff 行數 | `mcq-task-pr-meta` 的 `additions + deletions` | 整數或 `null` | 中位數與 n | 任一為 `null` → 該 PR `null` |
+| 審查一次過率 | `taskquality-report` `prs[].first_review_pass` | `true`／`false`／`null` | `num`＝`true` 數，`den`＝非 `null` 數 | `null` 計入 `null_by_reason`，不當 `false` |
+| CI 首綠率 | `taskquality-report` `prs[].ci_first_green` | `true`／`false`／`null` | `num`＝`true` 數，`den`＝非 `null` 數 | 同上 |
+
+- **`den` 的口徑**：審查一次過的 `den` 只含母體中 `first_review_pass` 非 `null` 的 PR（即 `verdicts ≠ 0` 且結論可辨識；§3.1），不是整個母體。CI 首綠同理，只含 `ci_first_green` 非 `null` 的 PR。
+- **不輸出合成 Δ**：`arch_delta` 與 `legacy_delta` 各自報中位數與 n，不做合成。
+- 票層 `delta` 不進本表（§1.3 第 7 點）。
+
+### 3.1 精確定義（以現有程式為準）
+
+- **審查一次過**（逐 PR，`src/taskquality/score.py:255-283`）：該 PR 的審查結論序列 `V` 的第一筆 `V[0]`；`pass` → `true`；`fail` → `false`；無法辨識 → `null`（`unrecognized_verdict`）；沒有任何結論 → 逐 PR 為 `null`（`no_verdict`，`score.py:266-270`）。
+- **票層的候選集合**（`score.py:403`）只計 `verdicts ≠ 0` 的 merged PR。逐 PR 的 `verdicts == 0` 之 PR，其 `first_review_pass` 為 `null`。
+- **CI 首綠**（逐 PR，`score.py:330-349`）：取該 PR `ci_runs` 中 `run_attempt == 1`、且 `workflow` 屬 `ci_workflows`（若有設定）的 run，依 `created_at` 排序；取**第一個 `head_sha`** 的所有 run：全部 `completed` 且 `conclusion ∈ ci_green_conclusions` → `true`；任一 `completed` 且非綠 → `false`；其他（仍在跑）→ `null`（`ci_incomplete`）；沒有 run → `null`（`no_ci_runs`）。
+- **「首綠」不是「第一次綠」**：只看第一個 head 的 attempt 1，不看後續重跑。與 taskquality 現行定義一致，本設計不改寫。
+- **兩層的 null 處理差異（刻意）**：
+  - 票層審查一次過（`score.py:412`）：候選中**任一** PR 為 `null` → 整票比率為 `null`。
+  - 票層 CI 首綠（`score.py:487`）：任一 merged PR 為 `ci_incomplete` → 整票為 `null`；否則只計非 `null` 的 PR（`score.py:492-500`）。
+  - 本設計的逐 PR 統計較寬鬆：`null` 只進 `null_by_reason`，其餘 PR 照算。這是刻意的，對帳規則見 C-5。
+- **設定必須由 taskquality 報告的 `config_digest` 鎖定**：`ci_workflows`、`ci_green_conclusions` 由 taskquality 設定決定，本設計不另新增設定輸入，也不記這兩個值（taskquality-report 頂層沒有它們，`score.py:758-777`）。各票的 `config_digest` 必須相同，否則 exit 2（C-7）。
+
+### 3.2 不能算的情形
+
+- diff 行數與 PR 作者要等 `mcq-task-pr-meta` 存在才有；**在它存在之前**，這兩項寫「未算（待 `mcq-task-pr-meta`）」，**不得填 0**。
+- `arch_delta`、`legacy_delta` 的 `null` 原因以 156 §2.3 的分類為準（結構性／暫時性），本表只沿用，不重定義。
+
+## 4. 比較法
+
+### 4.1 母體、分組
+
+**母體**：window 內的票（與 `collect-arch-delta` 同一組 `tickets`）的 **merged PR**。**不另以 `merged_at` 再過濾**。
+
+- 理由：`mcq-report table` 的 window 是票層（`build_table(reports, window, closed_at=…)`，依票的關閉時間分週）。若母體再以 PR 的 `merged_at` 過濾，pr-meta 與 arch-delta 的 PR 集合會對不上（§1.3 第 5 點）。
+- 跨週後果：
+  - 合併於 window 外、但票在 window 內關閉的 PR → 仍計入此 window。
+  - 合併於 window 內、但票在 window 外關閉的 PR → 不計入。
+  - 每個 PR 的 `with`／`without` 歸組仍依它自己的 `merged_at` 與切點（C-3），不依 window。
+  - 累積窗（D4 建議）下，這兩種偏差只落在窗邊界的票，且每張票只計一次。
+
+每個已歸屬的 merged PR，依 `merged_at` 與其 worker 的 `skill_from` 分成：
+
+- `with`：`skill_from` 非 `null` 且 `merged_at ≥ skill_from`（重建後，有技能）。
+- `without`：其餘歸屬的 PR，即重建前（`merged_at < skill_from`）**或** `skill_from` 為 `null` 的 worker。
+- `unattributed`：PR 作者不在 roster（不計入任一組，只計數）。
+- `unjoined`：§1.3 接合不上的 PR（不計入任一組，只計數）。
+
+**前後比較**與**有／無並列**是同一張表的兩種切法：`with` vs `without` 是並列（同期間）；同一 worker 的 `without` vs `with` 是前後。v1 兩種都輸出，但**不計算它們之間的差**作為結論欄位（§4.3）。
+
+### 4.2 報數
+
+每組、每指標輸出：`n`（參與的 PR 數）、`null_by_reason`（物件）、`sample_sufficient`。
+
+- **比率**（審查一次過、CI 首綠）：`{num, den, null_rows, sample_sufficient}`，與 `table.py` 的 `_summarize_ratio`（`:174-183`）同形。**`sample_sufficient` 是 `den ≥ SAMPLE_MIN`**（`table.py:182`），不是 `n`。
+- **數值**（`arch_delta`、`legacy_delta`、diff 行數）：`{n, median, p90, sample_sufficient}`，中位數與 p90 用 nearest-rank，與 `_summarize_dist`（`table.py:193-203`）同形；`sample_sufficient` 為 `false` 時 `median`、`p90` 為 `null`。
+
+### 4.3 樣本不足與不做的事
+
+- `SAMPLE_MIN = 20`：**直接從 `mcqreport.table` 匯入同一個常數**（同套件內），不另定一份，避免漂移（C-6）。
+- 樣本不足的組：照常列出 `n` 與 `num/den`，但 `sample_sufficient: false`，且 Markdown 標註「樣本不足」。
+- **不做**：顯著性檢定、信賴區間、p 值、「有效／無效」字樣。輸出的鍵集合為白名單，完全相等（C-9）。
+- 「兩組差」：不輸出。讀者看兩組的數與 n 自己比；這是刻意的，因為 v1 的 n 很可能不夠。
+
+### 4.4 混淆與限制（要寫進報告）
+
+- 不調整票的規模或類型：某週若 `with` 組多半是小票，數字會偏。v1 不做調整，只在 Markdown 註明。
+- 同一 worker 的前後，時間也在變（模型、任務、審查者）；前後比較只能描述，不能歸因給技能。
+
+## 5. 輸出形狀與子命令
+
+### 5.1 子命令
+
+```
+mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --roster <file> --cutover <file> --from <UTC> --to <UTC> --out <json> [--md <md>]
+```
+
+- **獨立子命令**，不併入 `mcq-report table`。`mcq-weekly-table` 與 `mcq-report compare` 的位元組、指標清單與 `schema_version` 都不變（194 C-8）。
+- roster、切點檔、pr-meta、`--out`、`--md` 經 `private_location` 守衛，位於 git worktree 之內 → exit 2 `private_in_repo`（C-13）。
+
+### 5.2 JSON 輸出（`mcq-skill-effect`，`schema_version` 1）
+
+頂層鍵集合固定（白名單，完全相等）：`kind`、`schema_version`、`window`、`formula`、`groups`、`workers`、`summary`。
+
+- `formula`：只記 `sample_min`（20）與 `config_digest`（各票共同的 taskquality 設定 digest，§3.1）。**不記 `ci_workflows`、`ci_green_conclusions`**。
+- `groups`：`with`、`without`、`unattributed` 各一物件，內含 §4.2 的指標；每個數值指標（`arch_delta`、`legacy_delta`、diff 行數）各自一個物件，不做合成。
+- `workers`：每個 worker 邏輯編號 → `{skill_from, n_with, n_without}`；**不含登入名**（C-14）。
+- `summary`：母體 merged PR 數、各組 `n`、`unjoined_prs`、各 `null_by_reason` 的加總。
+
+### 5.3 Markdown
+
+- 一張表：列＝組（`with`／`without`），欄＝指標；每格寫 `num/den`（比率）或 `median (n=…)`（數值）；`sample_sufficient: false` 的格子標「樣本不足」。
+- 最後一段固定寫：「本表只報數與 n，不做顯著性判斷。」
+
+### 5.4 確定性
+
+- 鍵排序；陣列依 `pr` 字典序；不含生成時間（window 只來自 `--from`／`--to`）；浮點數固定小數位（與 table 的 `CODE_QUALITY_SUM_PLACES` 同一套做法）。
+- 同輸入位元組相同（C-10）。
+
+## 6. 契約清單
+
+- **C-1a**（PR-2' 起，讀取端）：`mcq-report skill-effect` 讀 pr-meta 時，頂層與每 PR 的鍵集合必須**完全相等**於 §2.2 白名單；缺鍵或多鍵 → exit 2 `pr_meta_bad_shape`。取不到的值為 `null`，是合法值，不算格式錯誤。這是第一次讀數（手動產出的檔）的唯一把關。*改壞例*：讀取端不檢查鍵集合 → 「手動檔缺 `deletions` → exit 2」測試轉紅；把 `null` 值當錯誤拒絕 → 「`null` 合法」測試轉紅。
+- **C-1b**（PR-3' 起，寫出端）：`collect-pr-meta` 寫出的檔，頂層與每 PR 的鍵集合完全相等於 §2.2 白名單；取不到的欄位為 `null`，不省略。*改壞例*：寫出時省略 `deletions` 鍵 → 鍵集合測試轉紅。
+- **C-2**：PR 作者對照：登入名恰屬一個 worker → 歸屬；屬於 0 個 → `unattributed` 計數；屬於 2 個以上 → exit 2 `roster_conflict`，不猜。錯誤訊息（含 `roster_conflict`）只寫 worker 邏輯編號與衝突個數，**不印登入名**；衝突測試同時斷言 stderr 不含 roster 的合成登入名。*改壞例*：改成「取第一個符合的 worker」→ 「衝突拒絕」測試轉紅；錯誤訊息改印登入名 → stderr 斷言轉紅。
+- **C-3**：分組只看 `merged_at` 與 `skill_from`：`merged_at ≥ skill_from` → `with`，否則 `without`（母體只含 merged PR，故沒有未合併的組）。*改壞例*：改用 `created_at` 分組 → 邊界測試（建立於切點前、合併於切點後）轉紅。
+- **C-4**：比率只算非 `null` 的 PR；`null` 進 `null_by_reason`，不進 `num` 也不進 `den`。*改壞例*：把 `null` 當 `false` → 「null 不進分母」測試轉紅。
+- **C-5**（對帳）：對每張票，若**票層比率非 `null`**，則該票的逐 PR 值加總必須等於票層 `{num, den}`。子集合：審查一次過＝該票 merged 且 `verdicts ≠ 0` 的 PR；CI 首綠＝該票 merged 且 `ci_first_green` 非 `null` 的 PR。票層比率為 `null` 的票不比對（只看非 `null` 的票）。兩層 null 處理差異見 §3.1，屬刻意。*改壞例*：CI 首綠對帳不排除票層為 `null`（`ci_incomplete`）的票 → 含 `ci_incomplete` 票的對帳測試轉紅；審查一次過的 `den` 把 `null` 的 PR 也算進去 → C-4 測試轉紅。
+- **C-6**：`SAMPLE_MIN` 由 `mcqreport.table` 匯入；比率的 `sample_sufficient` 以 `den` 判斷、數值以 `n` 判斷；`n < SAMPLE_MIN` → `sample_sufficient: false`，數值的 `median`、`p90` 為 `null`。*改壞例*：把門檻寫死成 10 → 「與 table 同門檻」測試轉紅。
+- **C-7**：各票的 taskquality-report `config_digest` 必須相同，且都有值；否則 exit 2 `config_mismatch`。`formula` 只記該 digest（§5.2）。*改壞例*：不寫 `formula.config_digest` → 結構測試轉紅；混入另一個 digest → exit 2 測試轉紅。
+- **C-8**（194，不同於 156 C-8）：`mcq-report table`（含 `--arch-delta`）與 `compare` 的既有黃金檔位元組不變。*改壞例*：在 `table` 的輸出加一個 `skill_effect` 鍵 → 黃金檔測試轉紅。
+- **C-9**（PR-2' 起）：`mcq-skill-effect` 的頂層與各層鍵集合白名單完全相等（§5.2；`groups` 只含 `with`、`without`、`unattributed`）；Markdown 含固定結論句，不含 `p_value`、`ci_low`、`ci_high`、`significant` 等字樣。*改壞例*：加入 `p_value` → 鍵集合測試轉紅。
+- **C-10**：同輸入兩次執行位元組相同；輸出不含生成時間。*改壞例*：加 `generated_at` → 確定性測試轉紅。
+- **C-11**：`--from`／`--to` 與 `arch-delta.json`、`mcq-task-pr-meta` 的 window 不一致 → exit 2。*改壞例*：略過 window 比對 → 守衛測試轉紅。
+- **C-12**（PR-3' 起）：`collect-pr-meta`：
+  - `--work` 與 `collect`、`collect-arch-delta` **同一個**，讀取方式照 `collect-arch-delta`（`out.json` → `runs/<n>`：window 與 reports）；讀不到 → 明確錯誤（`no_run`，exit 2）。
+  - 額度與離線語意與 156 C-10 相同：`--offline` 零 `gh` 呼叫；限流立即中止，未處理的 PR 其欄位為 `null`。
+  - **失敗隔離**：單一 PR 的非限流錯誤（例如 404）只使該 PR 的欄位為 `null`，其餘 PR 照常處理；結束碼為 3（不完整）。
+  - *改壞例*：`--offline` 仍呼叫 `gh` → 替身執行器計數測試轉紅；一個 PR 失敗就整批中止 → 失敗隔離測試轉紅。
+- **C-13**：roster、切點檔、pr-meta、`--out`、`--md` 經 `private_location`（`src/mcqreport/private_path.py`），位於 git worktree 之內 → exit 2 `private_in_repo`。*改壞例*：拿掉檢查 → 測試轉紅。
+- **C-14**：輸出（JSON 與 Markdown）不含登入名；只用邏輯編號。以 roster 合成值為掃描對象，輸出中不得出現。*改壞例*：`workers` 內放 `logins` → 鍵集合測試與掃描測試轉紅。
+- **C-15**：切點時刻必須是 UTC 的 `…Z` 格式；無時區或格式不符 → exit 2。*改壞例*：接受無時區字串 → 解析測試轉紅。
+- **C-16**：公開範例與測試資料全為合成；`tests/test_public_names.py` 通過。*改壞例*：範例放入私有名稱 → 該測試轉紅。
+- **C-17**：§1.3 的接合規則：正規化（`owner/repo` 小寫）後字串鍵完全相等才接上；對不上計入 `unjoined_prs`；母體 merged PR 在 arch-delta 無列 → `no_arch_row`；pr-meta 鍵集合與母體不等 → exit 2 `population_mismatch`；同一鍵出現兩張票，或同票 arch-delta 整數 `pr` 重複 → exit 2 `duplicate_pr`。*改壞例*：改成只比整數 → 接合測試轉紅；字串比對不做小寫正規化 → 大小寫不同的同一 PR 測試轉紅（會變成 `unjoined`）；略過 `population_mismatch` 檢查 → 測試轉紅；同票同號不報錯 → 測試轉紅；母體 PR 無 arch-delta 列時不記 `no_arch_row`、靜默當 0 → 「無列」測試轉紅。
+- **C-18**（PR-3' 起）：`mcqreport` 內的 `mcq-task-pr-meta` 的 `kind`、`schema_version` 常數，與 `mcqweekly.collect_pr_meta` 的同名常數由測試釘住相等（`mcqreport` 不 import `mcqweekly`，比照 `table.py:22-23` 的做法）。*改壞例*：改其中一個常數 → 釘住測試轉紅。
+
+## 7. 測試策略
+
+| 層 | 覆蓋 | 資料 |
+|---|---|---|
+| 單元（分組、比率、分布、roster 衝突、切點解析、接合） | C-2～C-7、C-15、C-17 | 手寫的合成 report、arch-delta、pr-meta |
+| 子命令端到端（PR-2'） | C-1a、C-9、C-10、C-11、C-13、C-14 | 合成的 `docs/examples/skill-effect/` |
+| 表與 compare | C-8 | 既有黃金檔不更新 |
+| 整合（`collect-pr-meta`，PR-3'） | C-1b、C-12、C-18 | 沿用既有 `gh` 替身，計數呼叫，含失敗隔離 |
+| 黑箱與公開 | C-16 | `tests/test_public_names.py` |
+
+## 8. 程式切分（建議，每步 `main` 不變壞）
+
+依第一次讀數的最小路徑調序：
+
+1. **PR-1**：`mcqreport/skill_effect.py` 的純函式（歸屬、分組、比率、分布、切點解析、§1.3 接合），只吃記憶體內的資料。新模組、無子命令，**不影響既有輸出**。測試 C-2～C-7、C-15、C-17。
+2. **PR-2'**：`mcq-report skill-effect` 子命令、合成範例、`docs/skill-effect.md`。讀的是 `mcq-task-pr-meta` 格式檔，**不依賴 `collect-pr-meta`**，因此第一次讀數不被 PR-3' 擋住。測試 C-1a、C-8～C-11、C-13、C-14、C-16。輸出（C-9）在這一步才出現，所以 C-9 在這裡。
+3. **PR-3'**：`mcqweekly/collect_pr_meta.py`（`collect-pr-meta` 子命令）。把第一次讀數時 PM 的一次性手動步驟做成指令。測試 C-1b、C-12、C-18（C-18 的釘住對象 `mcqweekly.collect_pr_meta` 要到這一步才存在）。
+
+每一步都不改既有輸出（`table`、`compare`、`taskquality-report`），`main` 不壞。
+
+## 9. 風險與未決
+
+| 項目 | 狀況 | 處理 |
+|---|---|---|
+| PR 作者 ≠ 實際做事的 worker（人開 PR、worker 只改） | 未知 | v1 用 PR 作者；`unattributed` 數目會露出比例；由 PM 判斷要不要改用 commit 身分（另案） |
+| 週樣本可能遠低於 20 | 未知（未量） | 週報永遠標「樣本不足」；需要時改用累積窗（§9-D4） |
+| `ci_workflows` 設定改了，口徑跟著變 | 有可能 | `config_digest` 鎖定；各票不一致 → exit 2（C-7） |
+| roster 過期（新登入名沒加） | 有可能 | 增加的 `unattributed` 數會上升，可見 |
+| 母體與 window 的跨週偏差 | 有（§4.1） | 只影響窗邊界的票；累積窗下每張票只計一次 |
+| 同票內跨 repo 的同號 PR（arch-delta 只留整數） | 有可能，罕見 | 同票 arch-delta 整數重複 → exit 2 `duplicate_pr`（C-17）；大小寫不同的 `owner/repo` 先正規化再比（§1.3 第 2 點） |
+| `collect-pr-meta` 的 API 成本 | 估計：每個 PR 一次 `pulls/<n>` | 與 156 §2.4 同樣要用 `--min-remaining` 與離線模式；實際 PR 數未知，見 §10 |
+| 把切點與前後歸因給技能 | 混淆多 | §4.4，只描述、不歸因 |
+
+### 需要 PM 或 PMO 決定（D-n）
+
+- **D4（PMO 12-19 已確認）**：窗口採**累積窗**：切點前後各自一個區間，由 `--from`／`--to` 與切點檔決定；**單週只作週報附錄**。理由：單週的 `with`／`without` 樣本很可能低於 `SAMPLE_MIN`（§10 尚未量過），累積窗才有機會達到門檻；單週仍可與週表對齊看趨勢。
+- D5：是否之後把作者與 diff 欄位併進 snapshot（另案，需改 snapshot 契約與其黃金檔）。本設計**不要求**。
+- D6：roster 與切點檔由誰維護、放哪個工作目錄。
+- 已由 PM 裁定（不再待定）：code_quality 用逐 PR 的 `arch_delta`／`legacy_delta` 分量（不用票層合成 `delta`）；一致性只用 `config_digest`，不新增設定輸入。
+
+## 10. 第一次讀數怎麼跑
+
+**今天能跑的**：不行。`mcq-report skill-effect` 與 `collect-pr-meta` 尚未實作。第一次讀數只需要 PR-1 與 PR-2'；PR-3' 不擋第一次讀數。
+
+**步驟**（由 PM 本人執行，不派隊員）：
+
+1. 實作 PR-1、PR-2'（PR-2' 的讀取端依 C-1a 驗 pr-meta 格式）。
+2. 母體清單：從**同一份** taskquality-report 目錄（window 內的票）取出所有 `prs[]` 中 `state == merged` 的 `pr` 字串，排序後存成清單。PM 以一次性 `gh` 對清單逐一取 `user.login`、`additions`、`deletions`、`base.sha`，寫成 §2.2 格式的 pr-meta 檔，放 PM 的私有工作目錄，**不進 repo**。因為清單與 report 同源，C-17 的母體比對必然相等。範圍：審查一次過率、CI 首綠率（已在 report 內）、PR 層 `arch_delta`／`legacy_delta` 中位數與 n、diff 行數（同一次 `gh` 呼叫即可帶出）。票層 `delta` 不用。
+   - 這一次性 `gh` 呼叫是真機網路操作；是否需要本人單次授權，由 PM／PMO 判斷（§11）。
+3. 執行 `mcq-report skill-effect`，看輸出的 `n`。某組某指標的 `n` 或 `den` 低於 `SAMPLE_MIN`（20）時，該格標「樣本不足」，結論寫「本期不足判讀」，不出中位數與比率的結論。若 `n` 普遍不足，結論就是「本期不足判讀」，照實寫，不硬出數字。
+
+**第一次讀數需要的輸入**（實際資料由 PM 另行供應，本設計與實作者都不讀取、不碰）：
+
+1. 一個 PM 指定的工作目錄（**不在 repo 內**）。
+2. 該窗口的 taskquality-report 目錄（既有 artifact，`schema_version` 2）。
+3. 該窗口的 `arch-delta.json`（`collect-arch-delta` 產出，已存在）。
+4. `mcq-task-pr-meta`：步驟 2 的一次性手動產出（第一次讀數），或 `collect-pr-meta --from --to` 產出（PR-3' 之後）。
+5. 私有 roster 與切點檔（PM 提供）。
+
+指令形狀（實作後）：
+
+```
+mcq-report skill-effect --reports <工作目錄>/reports --arch-delta <工作目錄>/arch-delta.json --pr-meta <工作目錄>/pr-meta.json --roster <工作目錄>/roster.json --cutover <工作目錄>/cutover.json --from <UTC> --to <UTC> --out <工作目錄>/skill-effect.json --md <工作目錄>/skill-effect.md
+```
+
+**樣本數未知**：目前沒有量過「每週已合併 PR 數」與「歸屬到 worker 的比例」。第一次讀數時，`n` 會直接告訴我們。
+
+## 11. 複審裁定與未決
+
+- 架構師複審接受：§1.2 用旁路 artifact 而非改 snapshot（代價是多一次 `pulls/<n>` 呼叫）；§4.3 不輸出兩組的差；§3.1 的 CI 首綠沿用 taskquality 現行定義；§1.3 字串鍵接合與 §4.1 母體定義（附本次的正規化與 `no_arch_row` 修正）。
+- 未決：§10 的一次性 `gh` 是否需要本人單次授權（待 PM／PMO 判斷）。
