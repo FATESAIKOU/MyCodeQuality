@@ -10,7 +10,7 @@
 1. **資料今天能算的有兩類**：
    - PR 層的程式碼品質分量：`arch-delta.json` 逐 PR 的 `arch_delta` 與 `legacy_delta`（`src/mcqweekly/collect_arch_delta.py` 的 `_pr_out`，`:310-320`）。
    - PR 層的「審查一次過」「CI 首綠」：`taskquality-report` 逐 PR 的 `first_review_pass`、`ci_first_green`（`src/taskquality/score.py:255-283`、`:330-349`）。
-   - 票層的合成 `delta` **不用於本指標**（見 §3、§1.3 第 6 點）。
+   - 票層的合成 `delta` **不用於本指標**（見 §3、§1.3 第 7 點）。
 2. **兩個缺口**：PR 作者（GitHub 登入名）與 diff 行數（`additions`／`deletions`）今天不在任何輸出裡（`src/taskquality/fetch.py:797-811` 的 PR 物件沒有存）。改由旁路 artifact `mcq-task-pr-meta`（§2.2）補。**本設計不改 snapshot 與 taskquality-report**，因此 156 的 `taskquality-report` 位元組不變這個前提仍成立。
 3. **第一次讀數不等 `collect-pr-meta`**：`mcq-report skill-effect` 只認 `mcq-task-pr-meta` 的格式，不管來源；第一次讀數的 pr-meta 由 PM 以一次性 `gh` 產生（§10）。
 4. **歸屬**：PR 作者登入名 → worker（私有對照表）→ 該 PR 合併時刻相對該 worker 的切點，決定它屬於「有技能」或「無技能」。

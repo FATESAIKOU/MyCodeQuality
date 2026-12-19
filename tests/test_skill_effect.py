@@ -1,0 +1,283 @@
+"""#194 PR-1: contracts C-2..C-7, C-15, C-17 of the skill-effect pure functions.
+
+Everything is synthetic: repo acme/widgets, workers w1 and w2, logins acme-bot-1 and acme-bot-2.
+"""
+
+import copy
+
+import pytest
+
+from mcqreport import skill_effect as se
+from mcqreport import table
+from mcqreport.common import ToolError
+
+ROSTER = {
+    "schema": "mcq-worker-roster-v1",
+    "workers": {"w1": {"logins": ["acme-bot-1"]}, "w2": {"logins": ["acme-bot-2"]}},
+}
+CUTOVER = {
+    "schema": "mcq-skill-cutover-v1",
+    "workers": {"w1": {"skill_from": "2026-11-20T03:00:00Z"}, "w2": {"skill_from": None}},
+}
+
+
+def pr_entry(num, merged_at="2026-11-21T00:00:00Z", repo="acme/widgets", first=True, ci=True, verdicts=1,
+             state="merged", **extra):
+    return {"pr": f"{repo}#{num}", "state": state, "merged_at": merged_at, "first_review_pass": first,
+            "ci_first_green": ci, "verdicts": verdicts, **extra}
+
+
+def report(prs, ticket="acme/widgets#1", digest="cfg-1", metrics=None):
+    return {"ticket": ticket, "config_digest": digest, "prs": prs, "metrics": metrics or {}}
+
+
+def arch_row(num, arch=1.5, legacy=2.5, status="ok"):
+    return {"pr": num, "arch_delta": arch, "legacy_delta": legacy, "status": status}
+
+
+def arch_ticket(rows, ticket="acme/widgets#1"):
+    return {"ticket": ticket, "prs": rows}
+
+
+def meta_row(num, login, additions=10, deletions=3, repo="acme/widgets"):
+    return {"pr": f"{repo}#{num}", "author_login": login, "additions": additions, "deletions": deletions,
+            "base_sha": None}
+
+
+def scenario():
+    """Three merged PRs on one ticket: two by w1 (one before and one after the cutover), one by a human."""
+    reports = [report([
+        pr_entry(10, merged_at="2026-11-20T02:59:59Z"),
+        pr_entry(11, merged_at="2026-11-21T00:00:00Z"),
+        pr_entry(12, merged_at="2026-11-21T00:00:00Z"),
+    ])]
+    arch = [arch_ticket([arch_row(10), arch_row(11), arch_row(12)])]
+    meta = {"prs": [meta_row(10, "acme-bot-1"), meta_row(11, "acme-bot-1"), meta_row(12, "acme-human-9")]}
+    return reports, arch, meta
+
+
+def cutover_index():
+    return se.load_cutover(CUTOVER)
+
+
+# C-2: roster attribution
+
+def test_C2_roster_maps_each_login_to_its_worker():
+    assert se.load_roster(ROSTER) == {"acme-bot-1": "w1", "acme-bot-2": "w2"}
+
+
+def test_C2_login_under_two_workers_is_roster_conflict_and_never_names_the_login():
+    roster = copy.deepcopy(ROSTER)
+    roster["workers"]["w2"]["logins"].append("acme-bot-1")
+    with pytest.raises(ToolError) as exc:
+        se.load_roster(roster)
+    assert exc.value.code == "roster_conflict"
+    assert "w1" in exc.value.message and "w2" in exc.value.message
+    assert "acme-bot-1" not in exc.value.message
+
+
+def test_C2_login_not_in_roster_is_unattributed_and_counted():
+    reports, arch, meta = scenario()
+    rows, _ = se.join_population(reports, arch, meta)
+    groups = se.attribute(rows, se.load_roster(ROSTER), cutover_index())
+    assert [r["pr"] for r in groups["unattributed"]] == ["acme/widgets#12"]
+    assert len(groups["with"]) + len(groups["without"]) == 2
+
+
+def test_C2_roster_needs_its_schema():
+    with pytest.raises(ToolError) as exc:
+        se.load_roster({"workers": ROSTER["workers"]})
+    assert exc.value.code == "bad_roster"
+
+
+# C-3: grouping uses merged_at and skill_from only
+
+def test_C3_merged_at_at_or_after_skill_from_is_with_and_before_is_without():
+    reports, arch, meta = scenario()
+    rows, _ = se.join_population(reports, arch, meta)
+    groups = se.attribute(rows, se.load_roster(ROSTER), cutover_index())
+    assert [r["pr"] for r in groups["without"]] == ["acme/widgets#10"]
+    assert [r["pr"] for r in groups["with"]] == ["acme/widgets#11"]
+
+
+def test_C3_boundary_is_inclusive_and_created_at_is_ignored():
+    reports = [report([pr_entry(20, merged_at="2026-11-20T03:00:00Z", created_at="2026-11-19T00:00:00Z")])]
+    rows, _ = se.join_population(reports, [arch_ticket([arch_row(20)])],
+                                 {"prs": [meta_row(20, "acme-bot-1")]})
+    groups = se.attribute(rows, se.load_roster(ROSTER), cutover_index())
+    assert [r["pr"] for r in groups["with"]] == ["acme/widgets#20"]
+
+
+def test_C3_null_skill_from_puts_every_pr_of_that_worker_in_without():
+    reports = [report([pr_entry(30, merged_at="2099-01-01T00:00:00Z")])]
+    rows, _ = se.join_population(reports, [arch_ticket([arch_row(30)])], {"prs": [meta_row(30, "acme-bot-2")]})
+    groups = se.attribute(rows, se.load_roster(ROSTER), cutover_index())
+    assert [r["pr"] for r in groups["without"]] == ["acme/widgets#30"]
+    assert groups["with"] == []
+
+
+def test_C3_worker_missing_from_cutover_is_an_error_not_a_guess():
+    reports, arch, meta = scenario()
+    rows, _ = se.join_population(reports, arch, meta)
+    cutover = {"w2": None}
+    with pytest.raises(ToolError) as exc:
+        se.attribute(rows, se.load_roster(ROSTER), cutover)
+    assert exc.value.code == "cutover_missing"
+
+
+# C-4: null never counts as false
+
+def test_C4_null_is_in_neither_num_nor_den():
+    result = se.ratio([True, False, None])
+    assert (result["num"], result["den"], result["null_rows"]) == (1, 2, 1)
+
+
+def test_C4_null_is_counted_by_reason_in_summary():
+    reports = [report([pr_entry(40, first=None, ci=None)])]
+    rows, _ = se.join_population(reports, [arch_ticket([arch_row(40)])], {"prs": [meta_row(40, "acme-bot-1")]})
+    summary = se.summarize(rows)
+    assert summary["first_review_pass"] == {"num": 0, "den": 0, "null_rows": 1, "sample_sufficient": False}
+    assert summary["null_by_reason"]["first_review_pass"] == {"report_null": 1}
+
+
+# C-5: per-PR sums reconcile with the ticket level
+
+def test_C5_matching_ticket_level_passes():
+    prs = [pr_entry(50, first=True, ci=True), pr_entry(51, first=False, ci=None)]
+    metrics = {"review_first_pass": {"num": 1, "den": 2}, "ci_first_green": {"num": 1, "den": 1}}
+    se.reconcile_tickets([report(prs, metrics=metrics)])
+
+
+def test_C5_review_subset_skips_zero_verdict_prs():
+    # score.py gives verdicts == 0 a null flag, so this row is not real output: it carries a flag on purpose,
+    # so the subset rule (verdicts != 0) is what decides. Without the rule the per-PR sum would be 2/2.
+    prs = [pr_entry(52, first=True, verdicts=1), pr_entry(53, first=True, verdicts=0)]
+    se.reconcile_tickets([report(prs, metrics={"review_first_pass": {"num": 1, "den": 1}})])
+
+
+def test_C5_ticket_with_null_ci_level_is_not_checked():
+    prs = [pr_entry(54, ci=True), pr_entry(55, ci=None)]
+    se.reconcile_tickets([report(prs, metrics={"ci_first_green": None})])
+
+
+def test_C5_mismatch_is_a_reconcile_error():
+    prs = [pr_entry(56, first=True), pr_entry(57, first=False)]
+    with pytest.raises(ToolError) as exc:
+        se.reconcile_tickets([report(prs, metrics={"review_first_pass": {"num": 2, "den": 2}})])
+    assert exc.value.code == "reconcile_mismatch"
+
+
+# C-6: sample threshold comes from mcqreport.table
+
+def test_C6_sample_min_is_the_table_constant():
+    assert se.SAMPLE_MIN is table.SAMPLE_MIN
+    assert table.SAMPLE_MIN == 20
+
+
+def test_C6_ratio_sufficiency_is_by_den_against_table_min():
+    assert se.ratio([True] * 19)["sample_sufficient"] is False
+    assert se.ratio([True] * 20)["sample_sufficient"] is True
+
+
+def test_C6_distribution_hides_median_below_min():
+    below = se.dist(list(range(19)))
+    assert (below["n"], below["median"], below["p90"], below["sample_sufficient"]) == (19, None, None, False)
+    enough = se.dist(list(range(20)))
+    assert enough["sample_sufficient"] is True and enough["median"] is not None
+
+
+# C-7: one config_digest across all tickets
+
+def test_C7_equal_digests_are_returned():
+    assert se.common_config_digest([report([], digest="cfg-1"), report([], digest="cfg-1")]) == "cfg-1"
+
+
+@pytest.mark.parametrize("digests", [["cfg-1", "cfg-2"], ["cfg-1", None], ["cfg-1", ""]])
+def test_C7_mismatched_or_missing_digest_is_config_mismatch(digests):
+    reports = [report([], digest=d) for d in digests]
+    with pytest.raises(ToolError) as exc:
+        se.common_config_digest(reports)
+    assert exc.value.code == "config_mismatch"
+
+
+# C-15: cutover times are strict UTC
+
+def test_C15_cutover_accepts_utc_z_and_null():
+    assert se.load_cutover(CUTOVER)["w1"].tzinfo is not None
+    assert se.load_cutover(CUTOVER)["w2"] is None
+
+
+@pytest.mark.parametrize("value", ["2026-11-20T03:00:00", "2026-11-20T03:00:00+00:00", "2026-11-20 03:00:00Z",
+                                   "2026-11-20T03:00Z"])
+def test_C15_non_utc_z_time_is_bad_time(value):
+    cutover = {"schema": CUTOVER["schema"], "workers": {"w1": {"skill_from": value}}}
+    with pytest.raises(ToolError) as exc:
+        se.load_cutover(cutover)
+    assert exc.value.code == "bad_time"
+
+
+# C-17: PR join rules
+
+def test_C17_owner_repo_case_is_normalised_before_joining():
+    reports = [report([pr_entry(10, repo="Acme/Widgets")])]
+    rows, unjoined = se.join_population(reports, [arch_ticket([arch_row(10)])],
+                                        {"prs": [meta_row(10, "acme-bot-1", repo="Acme/Widgets")]})
+    assert rows[0]["arch_delta"] == 1.5 and unjoined == 0
+
+
+def test_C17_arch_pr_outside_population_is_unjoined_and_population_pr_without_row_is_no_arch_row():
+    reports = [report([pr_entry(10), pr_entry(11)])]
+    arch = [arch_ticket([arch_row(10), arch_row(99)])]
+    rows, unjoined = se.join_population(reports, arch, {"prs": [meta_row(10, "acme-bot-1"),
+                                                               meta_row(11, "acme-bot-1")]})
+    assert unjoined == 1
+    by_pr = {r["pr"]: r for r in rows}
+    assert by_pr["acme/widgets#11"]["arch_delta"] is None
+    assert by_pr["acme/widgets#11"]["arch_delta_reason"] == "no_arch_row"
+
+
+def test_C17_null_arch_value_keeps_the_row_status_as_reason():
+    reports = [report([pr_entry(12)])]
+    arch = [arch_ticket([arch_row(12, arch=None, legacy=None, status="transient")])]
+    rows, _ = se.join_population(reports, arch, {"prs": [meta_row(12, "acme-bot-1")]})
+    assert rows[0]["legacy_delta_reason"] == "transient"
+
+
+def test_C17_pr_meta_keys_must_equal_the_population():
+    reports = [report([pr_entry(13), pr_entry(14)])]
+    arch = [arch_ticket([arch_row(13), arch_row(14)])]
+    missing = {"prs": [meta_row(13, "acme-bot-1")]}
+    extra = {"prs": [meta_row(13, "acme-bot-1"), meta_row(14, "acme-bot-1"), meta_row(15, "acme-bot-1")]}
+    for meta in (missing, extra):
+        with pytest.raises(ToolError) as exc:
+            se.join_population(reports, arch, meta)
+        assert exc.value.code == "population_mismatch"
+
+
+def test_C17_same_pr_in_two_tickets_is_duplicate_pr():
+    reports = [report([pr_entry(16)]), report([pr_entry(16)], ticket="acme/widgets#2")]
+    with pytest.raises(ToolError) as exc:
+        se.join_population(reports, [], {"prs": []})
+    assert exc.value.code == "duplicate_pr"
+
+
+def test_C17_same_integer_pr_twice_on_one_arch_ticket_is_duplicate_pr():
+    reports = [report([pr_entry(17)])]
+    arch = [arch_ticket([arch_row(17), arch_row(17)])]
+    with pytest.raises(ToolError) as exc:
+        se.join_population(reports, arch, {"prs": [meta_row(17, "acme-bot-1")]})
+    assert exc.value.code == "duplicate_pr"
+
+
+def test_C17_open_prs_are_not_in_the_population():
+    reports = [report([pr_entry(18, state="open", merged_at=None)])]
+    rows, unjoined = se.join_population(reports, [], {"prs": []})
+    assert rows == [] and unjoined == 0
+
+
+def test_C17_diff_lines_null_when_either_side_is_missing():
+    reports = [report([pr_entry(19)])]
+    meta = {"prs": [{**meta_row(19, "acme-bot-1"), "deletions": None}]}
+    rows, _ = se.join_population(reports, [arch_ticket([arch_row(19)])], meta)
+    assert rows[0]["diff_lines"] is None
+    assert se.summarize(rows)["null_by_reason"]["diff_lines"] == {"pr_meta_null": 1}
