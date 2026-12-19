@@ -1,0 +1,38 @@
+{
+  "config_digest": "cfg-example-1",
+  "kind": "taskquality-report",
+  "metrics": {
+    "ci_first_green": {"den": 1, "num": 0},
+    "review_first_pass": {"den": 1, "num": 1}
+  },
+  "prs": [
+    {
+      "ci_first_green": null,
+      "first_review_pass": null,
+      "merged_at": "2026-11-21T12:00:00Z",
+      "pr": "acme/widgets#331",
+      "state": "merged",
+      "verdicts": 0
+    },
+    {
+      "ci_first_green": false,
+      "first_review_pass": true,
+      "merged_at": "2026-11-25T08:00:00Z",
+      "pr": "acme/widgets#332",
+      "state": "merged",
+      "verdicts": 1
+    },
+    {
+      "ci_first_green": null,
+      "first_review_pass": null,
+      "merged_at": null,
+      "pr": "acme/widgets#333",
+      "state": "open",
+      "verdicts": 0
+    }
+  ],
+  "schema_version": 2,
+  "status": "ok",
+  "ticket": "acme/widgets#203",
+  "tool_version": "0.13.0"
+}

@@ -1,0 +1,129 @@
+{
+  "formula": {
+    "arch": "arch-score-v1",
+    "code_quality": "code-quality-v1",
+    "k": 1,
+    "legacy": "legacy-quality-v1",
+    "scale_floors": {
+      "arch": 0.1,
+      "legacy": 0.05
+    },
+    "scales": {
+      "arch": 0.8,
+      "legacy": 0.3
+    },
+    "weights": {
+      "arch": 0.5,
+      "legacy": 0.5
+    }
+  },
+  "kind": "mcq-task-arch-delta",
+  "qmetrics": {
+    "tool_versions": [
+      "0.13.0"
+    ]
+  },
+  "schema_version": 1,
+  "summary": {
+    "arch_unavailable_by_reason": {
+      "no_modules": 1
+    },
+    "rebase_unchecked_prs": 1
+  },
+  "tickets": [
+    {
+      "code_quality": {
+        "arch_delta": 0.8125,
+        "arch_status": "ok",
+        "delta": 1.01,
+        "legacy_delta": 0.3
+      },
+      "flags": [
+        "rebase_unchecked"
+      ],
+      "prs": [
+        {
+          "arch_delta": 0.8125,
+          "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "legacy_delta": 0.3,
+          "pr": 311,
+          "source": [
+            "artifact:src",
+            "artifact:src"
+          ],
+          "status": "rebase_unchecked",
+          "tool_version": "0.13.0"
+        }
+      ],
+      "status": "ok",
+      "ticket": "acme/widgets#201"
+    },
+    {
+      "code_quality": {
+        "arch_delta": null,
+        "arch_status": "no_modules",
+        "delta": -1.5,
+        "legacy_delta": -0.9
+      },
+      "prs": [
+        {
+          "arch_delta": null,
+          "base": "cccccccccccccccccccccccccccccccccccccccc",
+          "head": "dddddddddddddddddddddddddddddddddddddddd",
+          "legacy_delta": -0.9,
+          "pr": 321,
+          "source": [
+            "artifact:src",
+            "artifact:src"
+          ],
+          "status": "no_modules",
+          "tool_version": "0.13.0"
+        }
+      ],
+      "status": "ok",
+      "ticket": "acme/widgets#202"
+    },
+    {
+      "code_quality": null,
+      "partial_sum": {
+        "arch_delta": 0.4,
+        "legacy_delta": 0.2
+      },
+      "prs": [
+        {
+          "arch_delta": null,
+          "base": null,
+          "head": "ffffffffffffffffffffffffffffffffffffffff",
+          "legacy_delta": null,
+          "pr": 331,
+          "source": [
+            "none",
+            "none"
+          ],
+          "status": "fetch_failed",
+          "tool_version": null
+        },
+        {
+          "arch_delta": 0.4,
+          "base": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "head": "9999999999999999999999999999999999999999",
+          "legacy_delta": 0.2,
+          "pr": 332,
+          "source": [
+            "artifact:src",
+            "artifact:src"
+          ],
+          "status": "ok",
+          "tool_version": "0.13.0"
+        }
+      ],
+      "status": "partial",
+      "ticket": "acme/widgets#203"
+    }
+  ],
+  "window": {
+    "from": "2026-11-21T00:00:00Z",
+    "to": "2026-11-28T00:00:00Z"
+  }
+}

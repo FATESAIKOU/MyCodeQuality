@@ -1,0 +1,145 @@
+{
+  "formula": {
+    "config_digest": "cfg-example-1",
+    "sample_min": 20
+  },
+  "groups": {
+    "unattributed": {
+      "n": 1
+    },
+    "with": {
+      "arch_delta": {
+        "median": null,
+        "n": 1,
+        "p90": null,
+        "sample_sufficient": false
+      },
+      "ci_first_green": {
+        "den": 1,
+        "null_rows": 0,
+        "num": 1,
+        "sample_sufficient": false
+      },
+      "diff_lines": {
+        "median": null,
+        "n": 1,
+        "p90": null,
+        "sample_sufficient": false
+      },
+      "first_review_pass": {
+        "den": 1,
+        "null_rows": 0,
+        "num": 1,
+        "sample_sufficient": false
+      },
+      "legacy_delta": {
+        "median": null,
+        "n": 1,
+        "p90": null,
+        "sample_sufficient": false
+      },
+      "n": 1,
+      "null_by_reason": {
+        "arch_delta": {},
+        "ci_first_green": {},
+        "diff_lines": {},
+        "first_review_pass": {},
+        "legacy_delta": {}
+      }
+    },
+    "without": {
+      "arch_delta": {
+        "median": null,
+        "n": 0,
+        "p90": null,
+        "sample_sufficient": false
+      },
+      "ci_first_green": {
+        "den": 1,
+        "null_rows": 1,
+        "num": 1,
+        "sample_sufficient": false
+      },
+      "diff_lines": {
+        "median": null,
+        "n": 1,
+        "p90": null,
+        "sample_sufficient": false
+      },
+      "first_review_pass": {
+        "den": 1,
+        "null_rows": 1,
+        "num": 0,
+        "sample_sufficient": false
+      },
+      "legacy_delta": {
+        "median": null,
+        "n": 1,
+        "p90": null,
+        "sample_sufficient": false
+      },
+      "n": 2,
+      "null_by_reason": {
+        "arch_delta": {
+          "fetch_failed": 1,
+          "no_modules": 1
+        },
+        "ci_first_green": {
+          "report_null": 1
+        },
+        "diff_lines": {
+          "pr_meta_null": 1
+        },
+        "first_review_pass": {
+          "report_null": 1
+        },
+        "legacy_delta": {
+          "fetch_failed": 1
+        }
+      }
+    }
+  },
+  "kind": "mcq-skill-effect",
+  "schema_version": 1,
+  "summary": {
+    "merged_prs": 4,
+    "null_by_reason": {
+      "arch_delta": {
+        "fetch_failed": 1,
+        "no_modules": 1
+      },
+      "ci_first_green": {
+        "report_null": 1
+      },
+      "diff_lines": {
+        "pr_meta_null": 1
+      },
+      "first_review_pass": {
+        "report_null": 1
+      },
+      "legacy_delta": {
+        "fetch_failed": 1
+      }
+    },
+    "unattributed_n": 1,
+    "unjoined_prs": 0,
+    "with_n": 1,
+    "without_n": 2
+  },
+  "window": {
+    "from": "2026-11-21T00:00:00Z",
+    "to": "2026-11-28T00:00:00Z"
+  },
+  "workers": {
+    "w1": {
+      "n_with": 1,
+      "n_without": 1,
+      "skill_from": "2026-11-22T00:00:00Z"
+    },
+    "w2": {
+      "n_with": 0,
+      "n_without": 1,
+      "skill_from": null
+    }
+  }
+}
