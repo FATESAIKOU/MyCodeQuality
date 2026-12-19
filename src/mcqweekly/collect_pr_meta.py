@@ -1,13 +1,14 @@
 """Collect private per-PR metadata for the current published weekly run (#194)."""
 
 import json
+import os
 import re
 import time
 from pathlib import Path
 
 from mcqreport.common import ToolError, parse_utc
 from mcqweekly.errors import TOOL_ERRORS
-from mcqweekly.fsio import render, replace_atomically
+from mcqweekly.fsio import fsync_dir, render, write_new_file
 from mcqweekly.pacing import Pacer, QuotaStop, RateLimitStop
 from mcqweekly.safety import private_location
 from mcqweekly.shared import DEFAULT_MIN_INTERVAL, DEFAULT_MIN_REMAINING
@@ -16,6 +17,25 @@ from taskquality.formats import parse_pr_id
 
 PR_META_KIND = "mcq-task-pr-meta"
 PR_META_SCHEMA_VERSION = 2
+
+
+def _publish(path: Path, text: str):
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        write_new_file(tmp, text)
+        os.replace(tmp, path)
+    except (*TOOL_ERRORS, OSError):
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    try:
+        fsync_dir(path.parent)
+    except OSError:
+        pass  # The replacement is already published; directory durability is best-effort.
 
 
 def _read(path: Path):
@@ -119,7 +139,7 @@ def run_collect_pr_meta(work, *, window_from=None, window_to=None, offline=False
         rows.append({"pr": key, "additions": count("additions"), "deletions": count("deletions"), "base_sha": sha})
     result = {"kind": PR_META_KIND, "schema_version": PR_META_SCHEMA_VERSION, "window": window, "prs": rows}
     try:
-        replace_atomically(output, render(result))
+        _publish(output, render(result))
     except (*TOOL_ERRORS, OSError):
         raise ToolError("write_failed", "cannot write pr-meta") from None
     return 0 if len(rows) == len(population) else 3

@@ -52,6 +52,8 @@ def test_c1b_c18_success_and_dedup(work, capsys):
     assert (out["kind"], out["schema_version"], out["window"]) == ("mcq-task-pr-meta", 2, WINDOW)
     assert out["prs"] == [{"pr": f"sample/project#{n}", "additions": 4, "deletions": None, "base_sha": "a" * 40} for n in (2, 3)]
     assert len(runner.calls) == 3
+    for n in (2, 3):
+        assert runner.calls.count(["gh", "api", f"repos/sample/project/pulls/{n}"]) == 1
     assert "sample/project" not in str(capsys.readouterr()).lower()
 
 
@@ -91,12 +93,73 @@ def test_c12_no_run_and_private_guard(tmp_path, capsys):
     assert not (tmp_path / "pr-meta.json").exists()
 
 
-def test_c12_write_failure_preserves_previous(work, monkeypatch):
+SECRET = "fake-token-194-private"
+
+
+def assert_private(capsys):
+    captured = capsys.readouterr()
+    for stream in (captured.out, captured.err):
+        assert "sample/project" not in stream.lower()
+        assert SECRET not in stream
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_c12_write_failure_preserves_previous(work, monkeypatch, capsys, existing):
+    import mcqweekly.collect_pr_meta as module
+    output = work / "pr-meta.json"
+    if existing:
+        output.write_text("old")
+    def fail(*args):
+        raise OSError(f"sample/project {SECRET}")
+    monkeypatch.setattr(module.os, "replace", fail)
+    assert invoke(work, Runner()) == 2
+    assert output.read_text() == "old" if existing else not output.exists()
+    assert not (work / "pr-meta.json.tmp").exists()
+    assert_private(capsys)
+
+
+def test_c12_directory_fsync_failure_is_published(work, monkeypatch, capsys):
     import mcqweekly.collect_pr_meta as module
     output = work / "pr-meta.json"
     output.write_text("old")
     def fail(*args):
-        raise OSError("private details")
-    monkeypatch.setattr(module, "replace_atomically", fail)
+        raise OSError(f"sample/project {SECRET}")
+    monkeypatch.setattr(module, "fsync_dir", fail)
+    assert invoke(work, Runner()) == 0
+    assert len(json.loads(output.read_text())["prs"]) == 2
+    assert_private(capsys)
+
+
+def test_diagnostics_do_not_expose_private_values(work, monkeypatch, capsys):
+    from pathlib import Path
+    assert invoke(work, Runner(), "--from", f"sample/project {SECRET}", "--to", WINDOW["to"]) == 2
+    assert_private(capsys)
+    put(work / "runs/1/reports/2.json", {"ticket": f"sample/project#{SECRET}", "prs": [{"state": "merged", "pr": "sample/project#2"}]})
     assert invoke(work, Runner()) == 2
-    assert output.read_text() == "old"
+    assert_private(capsys)
+    (work / "runs/1/reports/2.json").unlink()
+    original = Path.read_text
+    def fail_read(path, *args, **kwargs):
+        if path.name == "out.json":
+            raise OSError(f"sample/project {SECRET}")
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "read_text", fail_read)
+    assert invoke(work, Runner()) == 2
+    assert_private(capsys)
+
+
+def test_runner_private_error_is_not_printed(work, capsys):
+    runner = Runner(f"sample/project {SECRET}")
+    assert invoke(work, runner) == 3
+    assert_private(capsys)
+
+
+def test_output_symlink_into_git_worktree_is_rejected(work, tmp_path, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").mkdir()
+    target = repo / "target.json"
+    (work / "pr-meta.json").symlink_to(target)
+    assert invoke(work, Runner()) == 2
+    assert "private_in_repo" in capsys.readouterr().err
+    assert not target.exists()
