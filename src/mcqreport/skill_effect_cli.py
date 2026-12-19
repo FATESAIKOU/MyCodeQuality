@@ -22,7 +22,7 @@ METRIC_COLUMNS = (
     ("legacy_delta", "legacy_delta"), ("diff_lines", "diff 行數"),
 )
 CONCLUSION = "本表只報數與 n，不做顯著性判斷。"
-LIMITATION = "限制：只比較可歸屬的整體組別，不提供每 worker 指標；不調整票的規模與類型，時間、模型、任務與審查者也可能改變，組間比較只能描述，不能歸因給技能。"
+LIMITATION = "限制：只比較可歸屬的整體組別；不調整票的規模與類型，時間、模型、任務與審查者也可能改變，組間比較只能描述，不能歸因給技能。各 repo 的 CI／評分設定可能不同（見 config_digest_count），組間差異含設定差異。"
 
 
 def window_times(from_text, to_text) -> dict:
@@ -98,11 +98,26 @@ def _groups_out(groups) -> dict:
 
 
 def _workers_out(cutover, groups) -> dict:
+    """Per worker: counts; for a worker with a cutover, its own before/after metrics (the main comparison, C-9).
+
+    All of a worker's PRs come from its own repos, so one taskquality config covers them unless config_digest changed
+    inside the window; then its metrics are left out (config_changed true) and it stays out of the main comparison.
+    """
     out = {worker: {"skill_from": _utc_text(cutover[worker]), "n_with": 0, "n_without": 0} for worker in cutover}
     for row in groups["with"]:
         out[row["worker"]]["n_with"] += 1
     for row in groups["without"]:
         out[row["worker"]]["n_without"] += 1
+    for worker, entry in out.items():
+        if cutover[worker] is None:
+            continue
+        before = [r for r in groups["without"] if r["worker"] == worker]
+        after = [r for r in groups["with"] if r["worker"] == worker]
+        changed = len({r["config_digest"] for r in before + after}) > 1
+        entry["config_changed"] = changed
+        if not changed:
+            entry["with"] = se.summarize(after)
+            entry["without"] = se.summarize(before)
     return dict(sorted(out.items()))
 
 
@@ -122,7 +137,7 @@ def _summary_out(rows, groups, unjoined, duplicates) -> dict:
 def build_output(reports, arch, pr_meta, roster, cutover, window_text) -> dict:
     for index, report in enumerate(reports):
         _list(report.get("prs"), f"report {index} prs")
-    digest = se.common_config_digest(reports)
+    digest_count = se.config_digest_count(reports)
     se.reconcile_tickets(reports)
     rows, unjoined = se.join_population(reports, arch["tickets"], pr_meta)
     cutover_map = se.load_cutover(cutover)
@@ -131,7 +146,7 @@ def build_output(reports, arch, pr_meta, roster, cutover, window_text) -> dict:
         "kind": OUT_KIND,
         "schema_version": OUT_SCHEMA_VERSION,
         "window": window_text,
-        "formula": {"config_digest": digest, "sample_min": SAMPLE_MIN},
+        "formula": {"config_digest_count": digest_count, "sample_min": SAMPLE_MIN},
         "groups": _groups_out(groups),
         "workers": _workers_out(cutover_map, groups),
         "summary": _summary_out(rows, groups, unjoined, sum(p.get("state") == "merged" for r in reports for p in r["prs"]) - len(rows)),
@@ -147,22 +162,46 @@ def _cell(stats) -> str:
     return f"{float(stats['median']):.4f} (n={stats['n']})"
 
 
+def _metric_row(label, stats) -> str:
+    cells = [label, str(stats["n"])] + [_cell(stats[metric]) for metric, _ in METRIC_COLUMNS]
+    return "| " + " | ".join(cells) + " |"
+
+
+def _table(rows) -> list:
+    header = ["組", "n"] + [label for _, label in METRIC_COLUMNS]
+    return ["| " + " | ".join(header) + " |", "| " + " | ".join(["---"] * len(header)) + " |"] + rows
+
+
+def _main_lines(out) -> list:
+    """Same-repo before/after per worker with a cutover; a worker whose config changed in the window is listed, not compared."""
+    lines = ["## 主要比較（同 repo 切點前後）", ""]
+    workers = [(w, e) for w, e in out["workers"].items() if e["skill_from"] is not None]
+    if not workers:
+        return lines + ["沒有設定切點的 worker。", ""]
+    rows = []
+    for worker, entry in workers:
+        if entry["config_changed"]:
+            lines.append(f"- {worker}：窗內 config_digest 有變動（config_changed），前後指標不計入主要比較。")
+            continue
+        rows.append(_metric_row(f"{worker} 切點前（without）", entry["without"]))
+        rows.append(_metric_row(f"{worker} 切點後（with）", entry["with"]))
+    if rows:
+        lines += [""] + _table(rows)
+    return lines + [""]
+
+
 def render_md(out) -> str:
     window, summary = out["window"], out["summary"]
-    header = ["組", "n"] + [label for _, label in METRIC_COLUMNS]
     lines = [
         f"# 技能效果量測（{window['from']} 至 {window['to']}）",
         "",
         f"- 母體（merged PR）：{summary['merged_prs']}；共用：{summary['shared_n']}；未歸屬：{summary['unattributed_n']}；接合不上：{summary['unjoined_prs']}",
         f"- 樣本門檻：{out['formula']['sample_min']}；不足的格子只列數，不出中位數與比率的結論。",
         "",
-        "| " + " | ".join(header) + " |",
-        "| " + " | ".join(["---"] * len(header)) + " |",
     ]
-    for name in ("with", "without"):
-        stats = out["groups"][name]
-        cells = [GROUP_LABELS[name], str(stats["n"])] + [_cell(stats[metric]) for metric, _ in METRIC_COLUMNS]
-        lines.append("| " + " | ".join(cells) + " |")
+    lines += _main_lines(out)
+    lines += ["## 參考（跨 repo 合計）", "", "跨 repo 合計含設定差異，僅供參考。", ""]
+    lines += _table([_metric_row(GROUP_LABELS[name], out["groups"][name]) for name in ("with", "without")])
     lines += ["", LIMITATION, "", CONCLUSION, ""]
     return "\n".join(lines)
 

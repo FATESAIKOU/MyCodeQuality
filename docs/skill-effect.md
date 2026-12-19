@@ -15,7 +15,7 @@
 
 | 旗標 | 內容 | 隱私 |
 |---|---|---|
-| `--reports <dir>` | taskquality-report 目錄，每票一份（`schema_version` 2，有 `config_digest`） | 一般 |
+| `--reports <dir>` | taskquality-report 目錄，每票一份（`schema_version` 2，有非空的 `config_digest`；各 repo 的值可以不同） | 一般 |
 | `--arch-delta <file>` | `mcq-task-arch-delta`（`collect-arch-delta` 產出） | 一般 |
 | `--pr-meta <file>` | `mcq-task-pr-meta`（見下），含 PR repo 名 | **私有** |
 | `--roster <file>` | `mcq-worker-roster-v2`：worker 邏輯編號 → repo，含 shared repos | **私有** |
@@ -89,10 +89,10 @@ mcq-report skill-effect \
 
 頂層鍵固定：`kind`、`schema_version`、`window`、`formula`、`groups`、`workers`、`summary`。
 
-- `formula`：`config_digest`（各票共同的 taskquality 設定，不一致 → exit 2 `config_mismatch`）與 `sample_min`（20，與 `table` 同一個常數）。
+- `formula`：`config_digest_count`（窗內相異 `config_digest` 的個數；各 repo 的 CI 設定可以不同，所以不要求相同，缺、空或非字串才 exit 2 `config_mismatch`）與 `sample_min`（20，與 `table` 同一個常數）。
 - `groups.with`、`groups.without`：各含 `n`、`null_by_reason`，以及五個指標（見 4.2）。
 - `groups.shared` 和 `groups.unattributed`：只有 `{"n": k}`（共用 repo 與未列入 roster 的 repo）。不算比率，避免把無法歸屬的 PR 混進比較。
-- `workers`：worker 編號 → `{skill_from, n_with, n_without}`。**不含 repo 名**。
+- `workers`：worker 編號 → 物件，**不含 repo 名**。無切點的 worker 只有 `{skill_from, n_with, n_without}`。有切點的 worker 另有 `config_changed`：窗內它的 PR 所屬票的 `config_digest` 只有一種時為 `false`，並帶上它**自己**切點前（`without`）與切點後（`with`）的指標（形狀同 `groups.with`）；超過一種時為 `true`，前後指標不輸出（同 repo 的設定變了，前後不可比）。
 - `summary`：`merged_prs`、`with_n`、`without_n`、`shared_n`、`unattributed_n`、`unjoined_prs`、`duplicate_prs`，以及 `null_by_reason`（母體全部 PR 的加總）。`unjoined_prs` 包含母體外 arch 列，以及來自非勝出票、其 report 未列該 merged PR 的 arch 列；非勝出票 report 已列的重複 PR 對應 arch 列則忽略。票鍵以小寫判斷重複 report。
 
 ### 4.2 指標
@@ -118,7 +118,7 @@ mcq-report skill-effect \
 
 ### 4.4 Markdown
 
-一張表：列＝`with`、`without`，欄＝五個指標。每格寫 `num/den`（比率）或 `中位數 (n=…)`（數值）；不足的格子標「樣本不足」。最後一句固定是「本表只報數與 n，不做顯著性判斷。」
+先列「主要比較（同 repo 切點前後）」：每個有切點且 `config_changed: false` 的 worker 一組兩列（切點前、切點後）；`config_changed: true` 的 worker 只寫一句說明。再列「參考（跨 repo 合計）」，段下固定寫「跨 repo 合計含設定差異，僅供參考。」，列為 `with`、`without`。每格寫 `num/den`（比率）或 `中位數 (n=…)`（數值）；不足的格子標「樣本不足」。限制段含一句「各 repo 的 CI／評分設定可能不同（見 config_digest_count），組間差異含設定差異。」最後一句固定是「本表只報數與 n，不做顯著性判斷。」
 
 ## 5. 第一次讀數流程
 
@@ -134,6 +134,7 @@ mcq-report skill-effect \
 - 不調整票的規模與類型；`with` 組若多是小票，數字會偏。Markdown 結尾固定寫一句這條限制（見設計 §4.4），但不依票的規模自動提醒。
 - 時間、模型、任務與審查者可能改變；組間比較只能描述，不能歸因給技能（Markdown 結尾同樣有這句限制）。
 - 共用 repo 無法歸到單一 worker；`shared` 只計數。
+- 跨 repo 的 `with`／`without` 含各 repo 的設定差異（CI 設定不同），只作參考；要看技能前後請讀 `workers.<w>` 的同 repo 比較。窗內設定改過的 worker 沒有前後指標（`config_changed: true`）。
 - arch-delta 只留整數 `pr`；同一票內跨 repo 的同號 PR 會 exit 2 `duplicate_pr`（C-17）。
 
 roster、pr-meta 與輸出皆為 v2，與 v1 不相容；消費者應檢查 schema_version 並升級解析器。母體取窗口內票的 merged PR，不再按合併時間過濾；歸組仍按各 PR 的合併時間。

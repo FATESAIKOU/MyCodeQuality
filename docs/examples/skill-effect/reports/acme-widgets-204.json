@@ -1,0 +1,28 @@
+{
+  "config_digest": "cfg-example-1",
+  "kind": "taskquality-report",
+  "metrics": {
+    "ci_first_green": {
+      "den": 1,
+      "num": 1
+    },
+    "review_first_pass": {
+      "den": 1,
+      "num": 1
+    }
+  },
+  "prs": [
+    {
+      "ci_first_green": true,
+      "first_review_pass": true,
+      "merged_at": "2026-11-21T10:00:00Z",
+      "pr": "acme/repo-a#313",
+      "state": "merged",
+      "verdicts": 1
+    }
+  ],
+  "schema_version": 2,
+  "status": "ok",
+  "ticket": "acme/repo-a#204",
+  "tool_version": "0.13.0"
+}

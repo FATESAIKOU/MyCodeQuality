@@ -212,18 +212,26 @@ def test_C6_distribution_hides_median_below_min():
     assert enough["sample_sufficient"] is True and enough["median"] is not None
 
 
-# C-7: one config_digest across all tickets
+# C-7: every report carries a non-empty config_digest; repos may differ, so the digests are counted, not compared
 
-def test_C7_equal_digests_are_returned():
-    assert se.common_config_digest([report([], digest="cfg-1"), report([], digest="cfg-1")]) == "cfg-1"
+def test_C7_distinct_digests_are_counted_not_rejected():
+    assert se.config_digest_count([report([], digest="cfg-1"), report([], digest="cfg-1")]) == 1
+    assert se.config_digest_count([report([], digest="cfg-1"), report([], digest="cfg-2")]) == 2
+    assert se.config_digest_count([report([], digest=d) for d in ("a", "b", "a")]) == 2
 
 
-@pytest.mark.parametrize("digests", [["cfg-1", "cfg-2"], ["cfg-1", None], ["cfg-1", ""]])
-def test_C7_mismatched_or_missing_digest_is_config_mismatch(digests):
+@pytest.mark.parametrize("digests", [["cfg-1", None], ["cfg-1", ""], ["cfg-1", 7]])
+def test_C7_missing_empty_or_non_string_digest_is_config_mismatch(digests):
     reports = [report([], digest=d) for d in digests]
     with pytest.raises(ToolError) as exc:
-        se.common_config_digest(reports)
+        se.config_digest_count(reports)
     assert exc.value.code == "config_mismatch"
+
+
+def test_C7_no_reports_is_no_reports():
+    with pytest.raises(ToolError) as exc:
+        se.config_digest_count([])
+    assert exc.value.code == "no_reports"
 
 
 # C-15: cutover times are strict UTC

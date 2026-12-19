@@ -4,7 +4,7 @@ Pure functions: no I/O, no clock, no network. The design is docs/design-notes/19
 Public API:
 - load_roster(roster) -> dict: lowercased repo -> worker, or None for shared (C-2).
 - load_cutover(cutover) -> dict: worker -> datetime or None (C-15; skill_from must be UTC ...Z).
-- common_config_digest(reports) -> str (C-7).
+- config_digest_count(reports) -> int: how many distinct config_digest values the reports carry (C-7).
 - normalize_pr(pr) -> str: "owner/repo#N" with owner/repo lowercased (C-17).
 - join_population(reports, arch_tickets, pr_meta) -> (rows, unjoined_prs): merged PRs of the window joined to
   arch-delta and pr-meta (C-17).
@@ -90,13 +90,14 @@ def load_cutover(cutover) -> dict:
     return out
 
 
-def common_config_digest(reports) -> str:
+def config_digest_count(reports) -> int:
+    """Distinct config_digest values. Each report must carry a non-empty string; repos may differ (C-7)."""
     digests = [r.get("config_digest") if isinstance(r, dict) else None for r in reports]
     if not digests:
         raise ToolError("no_reports", "no taskquality report in the window")
-    if any(not isinstance(d, str) or not d for d in digests) or len(set(digests)) != 1:
-        raise ToolError("config_mismatch", "taskquality reports must share one non-empty config_digest")
-    return digests[0]
+    if any(not isinstance(d, str) or not d for d in digests):
+        raise ToolError("config_mismatch", "every taskquality report must carry a non-empty config_digest")
+    return len(set(digests))
 
 
 def normalize_pr(pr) -> str:
@@ -126,7 +127,7 @@ def _merged_population(reports) -> dict:
                 continue
             key = normalize_pr(_req(pr, "pr", "report pr"))
             if key not in population or ticket < population[key][0]:
-                population[key] = (ticket, pr)
+                population[key] = (ticket, pr, report.get("config_digest"))
     return population
 
 
@@ -181,11 +182,12 @@ def _arch_fields(arch_row) -> dict:
     return fields
 
 
-def _joined_row(key, pr, arch_row, meta) -> dict:
+def _joined_row(key, pr, arch_row, meta, digest) -> dict:
     merged_at = parse_utc(_req(pr, "merged_at", "report pr"), "report pr merged_at")
     row = {
         "pr": key,
         "merged_at": merged_at,
+        "config_digest": digest,
         "first_review_pass": _flag(pr.get("first_review_pass")),
         "ci_first_green": _flag(pr.get("ci_first_green")),
         "repo": key.split("#")[0],
@@ -201,7 +203,7 @@ def join_population(reports, arch_tickets, pr_meta) -> tuple[list[dict], int]:
                   for report in reports for pr in report["prs"] if pr["state"] == "merged"}
     arch, unjoined = _arch_rows(arch_tickets, population, report_prs)
     meta = _pr_meta_index(pr_meta, population)
-    rows = [_joined_row(key, population[key][1], arch.get(key), meta[key]) for key in sorted(population)]
+    rows = [_joined_row(key, population[key][1], arch.get(key), meta[key], population[key][2]) for key in sorted(population)]
     return rows, unjoined
 
 
