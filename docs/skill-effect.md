@@ -137,3 +137,13 @@ mcq-report skill-effect \
 - arch-delta 只留整數 `pr`；同一票內跨 repo 的同號 PR 會 exit 2 `duplicate_pr`（C-17）。
 
 roster、pr-meta 與輸出皆為 v2，與 v1 不相容；消費者應檢查 schema_version 並升級解析器。母體取窗口內票的 merged PR，不再按合併時間過濾；歸組仍按各 PR 的合併時間。
+
+### Collecting PR metadata
+
+Run `mcq-weekly collect-pr-meta --work <private-work-dir>` after a successful
+weekly collection. It reads the published run's reports and writes private
+`pr-meta.json` in the work directory. Optional `--from` and `--to` must be
+provided together and match the run window. `--offline` makes no network calls;
+`--min-remaining` controls the quota threshold. The command exits 3 and writes
+a partial file if any PR could not be collected; the reader rejects a partial
+population. Exit 2 indicates an input, privacy, or write error.
