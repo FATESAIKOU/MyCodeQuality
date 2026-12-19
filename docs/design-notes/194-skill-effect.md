@@ -56,7 +56,7 @@
 3. **對不上**：arch-delta 的某個 PR 組不出的字串在母體找不到（例如 PR 不在票所在的 repo）→ 不歸屬、不進任何指標，計入 `summary.unjoined_prs`（露出數目，不靜默丟）。
 4. **反方向**：母體的 merged PR 在 arch-delta 沒有列（例如該列被略過）→ 該 PR 的 `arch_delta` 與 `legacy_delta` 為 `null`，原因 `no_arch_row`，計入 `null_by_reason`，不靜默少算。
 5. **pr-meta 的鍵集合必須恰好等於母體的鍵集合**；不等 → exit 2 `population_mismatch`（不猜）。
-6. **同一個正規化字串鍵出現在兩張票** → exit 2 `duplicate_pr`（不猜）。**同一張票的 arch-delta 列中，整數 `pr` 重複**（可能是同票內不同 repo 的同號 PR；arch-delta 只留整數，無法分辨）→ exit 2 `duplicate_pr`。
+6. **同一個正規化字串鍵出現在多張票** → 只取票鍵小寫後字典序最小的票之 report PR 列及 arch-delta 列，其餘忽略；忽略的 report 出現次數計入 `duplicate_prs`。**同一張票的 arch-delta 列中，整數 `pr` 重複**（可能是同票內不同 repo 的同號 PR；arch-delta 只留整數，無法分辨）→ exit 2 `duplicate_pr`。
 7. 票層合成 `delta` 不用於本指標：它只對整張票有定義，且合成公式（156 §5.3）已凍結，本設計不新增逐 PR 的合成。
 
 ### 1.4 對照表（私有，不進 repo）
@@ -215,7 +215,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 
 ### 5.2 JSON 輸出（`mcq-skill-effect`，`schema_version` 2）
 
-以下每層均為完全相等的鍵集合，動態鍵只限指定項目；v1 輸出缺少 `shared`，與 v2 不相容。消費者須依 `schema_version` 選擇解析器並升級後再讀 v2，不可把 v2 當 v1。
+此格式尚未對外發佈；新增 `duplicate_prs` 是同版修正，schema_version 保持 2。以下每層均為完全相等的鍵集合，動態鍵只限指定項目；v1 輸出缺少 `shared`，與 v2 不相容。消費者須依 `schema_version` 選擇解析器並升級後再讀 v2，不可把 v2 當 v1。
 
 - 頂層：`{kind, schema_version, window, formula, groups, workers, summary}`；`kind` 固定 `mcq-skill-effect`，版本為整數 2。
 - `window`：`{from, to}`；`formula`：`{sample_min, config_digest}`，不記 CI 設定本身。
@@ -224,7 +224,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 - 兩個比率指標各為 `{n, num, den, null_rows, sample_sufficient}`，`n = den`，`null_rows = 組的 n - den`。三個數值指標各為 `{n, median, p90, sample_sufficient}`，`n` 是非 null 的數目。
 - 每組的 `null_by_reason` 及 `summary.null_by_reason` 均為以五個指標名稱為鍵的物件；每個指標值是 `{原因: 個數}` 的動態計數物件，無缺值時為 `{}`。組內每指標原因個數總和等於組 `n` 減該指標 `n`；summary 包含母體四組（含 shared、unattributed）的缺值。例如母體只有一筆 shared PR，`additions: null`、`deletions: 3`，則 `groups.shared = {"n": 1}`，`summary.null_by_reason.diff_lines = {"pr_meta_null": 1}`；shared 不輸出組內 diff 指標或比率。測試須驗證此計數及 shared 的鍵集合。
 - `workers` 是 worker 邏輯編號到 `{skill_from, n_with, n_without}` 的物件；不輸出每人指標或 repo。
-- `summary`：`{merged_prs, with_n, without_n, shared_n, unattributed_n, unjoined_prs, null_by_reason}`。恆等式 `merged_prs = with_n + without_n + shared_n + unattributed_n`；`unjoined_prs` 是母體外 arch 列數，不加入此和式。arch 列數 = 接上母體的 arch 列數 + `unjoined_prs`；母體數 = 接上 arch 的母體 PR 數 + 缺 arch 列的母體 PR 數。
+- `summary`：`{merged_prs, with_n, without_n, shared_n, unattributed_n, unjoined_prs, duplicate_prs, null_by_reason}`；`duplicate_prs` 永遠輸出，為忽略的重複 merged PR 出現次數。去重前 merged PR 出現次數 = `merged_prs + duplicate_prs`。恆等式 `merged_prs = with_n + without_n + shared_n + unattributed_n`；`unjoined_prs` 是母體外 arch 列數，不加入此和式。排除被忽略票的重複 PR 列後，arch 列數 = 接上母體的 arch 列數 + `unjoined_prs`；母體數 = 接上 arch 的母體 PR 數 + 缺 arch 列的母體 PR 數。
 
 ### 5.3 Markdown
 
@@ -248,16 +248,16 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 - **C-6**：`SAMPLE_MIN` 由 `mcqreport.table` 匯入；比率的 `sample_sufficient` 以 `den` 判斷、數值以 `n` 判斷；`n < SAMPLE_MIN` → `sample_sufficient: false`，數值的 `median`、`p90` 為 `null`。*改壞例*：把門檻寫死成 10 → 「與 table 同門檻」測試轉紅。
 - **C-7**：各票的 taskquality-report `config_digest` 必須相同，且都有值；否則 exit 2 `config_mismatch`。窗內一張報告都沒有 → exit 2 `no_reports`（不猜空母體）。`formula` 只記該 digest（§5.2）。*改壞例*：不寫 `formula.config_digest` → 結構測試轉紅；混入另一個 digest → exit 2 測試轉紅。
 - **C-8**（194，不同於 156 C-8）：`mcq-report table`（含 `--arch-delta`）與 `compare` 的既有黃金檔位元組不變。*改壞例*：在 `table` 的輸出加一個 `skill_effect` 鍵 → 黃金檔測試轉紅。
-- **C-9**（v2 升級起）：`mcq-skill-effect` 的頂層與各層鍵集合白名單完全相等（§5.2；`groups` 只含 `with`、`without`、`shared`、`unattributed`）；Markdown 含固定結論句，不含 `p_value`、`ci_low`、`ci_high`、`significant` 等字樣。*改壞例*：加入 `p_value` → 鍵集合測試轉紅。
+- **C-9**（v2 升級起）：`mcq-skill-effect` 的頂層與各層鍵集合白名單完全相等（§5.2，summary 含永遠露出的 `duplicate_prs`；`groups` 只含 `with`、`without`、`shared`、`unattributed`）；Markdown 含固定結論句，不含 `p_value`、`ci_low`、`ci_high`、`significant` 等字樣。*改壞例*：加入 `p_value` → 鍵集合測試轉紅。
 - **C-10**：同輸入兩次執行位元組相同；輸出不含生成時間。*改壞例*：加 `generated_at` → 確定性測試轉紅。
 - **C-11**：`--from`／`--to` 與 `arch-delta.json`、`mcq-task-pr-meta` 的 window 不一致 → exit 2。*改壞例*：略過 window 比對 → 守衛測試轉紅。
-- **C-12**（PR-3 起）：命令 `mcq-weekly collect-pr-meta --work <dir> [--from <UTC> --to <UTC>] [--offline] [--min-remaining <n>]`，讀 `<work>/out.json` 的 `current` 所指 `<work>/runs/<n>/run.json` 的 window 與該 run 的 `reports/*.json`，寫 `<work>/pr-meta.json`；`--work` 與輸出均以 `private_location` 守衛；`--work` 下路徑按既有 collect-arch-delta 慣例解析。找不到 run 或 reports → `no_run`，exit 2，不寫輸出。兩個 window 旗標須同時給出，若給出須與 run window 相等，否則 exit 2，不寫輸出；未給則使用 run window。母體依 §1.3 從 reports 取 merged PR，正規化去重；跨票重複拒絕 `duplicate_pr`，exit 2。每個成功查詢的母體 PR 寫一列；成功取得但欄位不可用則該欄位寫 null。`--offline` 零網路呼叫，未處理的 PR 不寫入；限流立即停止，未處理項不寫入；單個非限流失敗不寫該項並繼續。任何未處理或失敗項時仍寫合法 v2 部分檔、exit 3，reader 因 `population_mismatch` exit 2 拒絕；全部成功 exit 0。讀寫或守衛錯誤 exit 2，不留下新輸出；以暫存檔和原子替換寫入，失敗時既有輸出保持不變。測試 collector 成功輸出直接交給 v2 reader 並通過；離線、限流、單項失敗的部分檔交給 reader 必須因母體不等而拒絕。*改壞例*：離線仍呼叫網路或失敗項填假列 → 替身計數或 reader 拒絕測試轉紅。
+- **C-12**（PR-3 起）：命令 `mcq-weekly collect-pr-meta --work <dir> [--from <UTC> --to <UTC>] [--offline] [--min-remaining <n>]`，讀 `<work>/out.json` 的 `current` 所指 `<work>/runs/<n>/run.json` 的 window 與該 run 的 `reports/*.json`，寫 `<work>/pr-meta.json`；`--work` 與輸出均以 `private_location` 守衛；`--work` 下路徑按既有 collect-arch-delta 慣例解析。找不到 run 或 reports → `no_run`，exit 2，不寫輸出。兩個 window 旗標須同時給出，若給出須與 run window 相等，否則 exit 2，不寫輸出；未給則使用 run window。母體依 §1.3 從 reports 取 merged PR，正規化去重；跨票重複選票鍵小寫後字典序最小的票，母體每 PR 僅一鍵。每個成功查詢的母體 PR 寫一列；成功取得但欄位不可用則該欄位寫 null。`--offline` 零網路呼叫，未處理的 PR 不寫入；限流立即停止，未處理項不寫入；單個非限流失敗不寫該項並繼續。任何未處理或失敗項時仍寫合法 v2 部分檔、exit 3，reader 因 `population_mismatch` exit 2 拒絕；全部成功 exit 0。讀寫或守衛錯誤 exit 2，不留下新輸出；以暫存檔和原子替換寫入，失敗時既有輸出保持不變。測試 collector 成功輸出直接交給 v2 reader 並通過；離線、限流、單項失敗的部分檔交給 reader 必須因母體不等而拒絕。*改壞例*：離線仍呼叫網路或失敗項填假列 → 替身計數或 reader 拒絕測試轉紅。
 - **C-13**：roster、切點檔、pr-meta、`--out`、`--md` 經 `private_location`（`src/mcqreport/private_path.py`），位於 git worktree 之內 → exit 2 `private_in_repo`。*改壞例*：拿掉檢查 → 測試轉紅。
 - **C-14**：所有 repo 名（包括不在 roster 的 repo）均不得出現在 reader 的對外報告（JSON／Markdown）與所有診斷（stdout／stderr／錯誤）；collector 的 stdout／stderr 也不得印 repo 名。私有 pr-meta 中間檔是例外，collector 輸出必須含 §2.2 的 `pr` 鍵以供接合；診斷只用固定標籤、worker 編號與個數。`parse_utc` 使用固定欄位標籤，重複票錯誤不印票鍵，OSError 包裝為固定檔案錯誤標籤，不印路徑或原始例外。測試分開驗證私有 collector artifact 含必要 `pr` 鍵，以及 reader 對外報告和 reader／collector 診斷不含 repo 名；涵蓋混合大小寫、shared、未列 roster、無效時間、重複票、檔案錯誤。*改壞例*：把 PR 鍵當時間錯誤標籤或印 OSError 路徑 → 掃描測試轉紅。
 
 - **C-15**：切點時刻必須是 UTC 的 `…Z` 格式；無時區或格式不符 → exit 2。*改壞例*：接受無時區字串 → 解析測試轉紅。
 - **C-16**：公開範例與測試資料全為合成；`tests/test_public_names.py` 通過。*改壞例*：範例放入私有名稱 → 該測試轉紅。
-- **C-17**：§1.3 的接合規則：正規化（`owner/repo` 小寫）後字串鍵完全相等才接上；母體外 arch 列計入 `unjoined_prs`；母體 merged PR 在 arch-delta 無列 → 仍歸屬並計 `no_arch_row`；測試兩方向及 §5.2 恆等式；pr-meta 鍵集合與母體不等 → exit 2 `population_mismatch`；同一鍵出現兩張票，或同票 arch-delta 整數 `pr` 重複 → exit 2 `duplicate_pr`。*改壞例*：改成只比整數 → 接合測試轉紅；字串比對不做小寫正規化 → 大小寫不同的同一 PR 測試轉紅（會變成 `unjoined`）；略過 `population_mismatch` 檢查 → 測試轉紅；同票同號不報錯 → 測試轉紅；母體 PR 無 arch-delta 列時不記 `no_arch_row`、靜默當 0 → 「無列」測試轉紅。
+- **C-17**：§1.3 的接合規則：正規化（`owner/repo` 小寫）後字串鍵完全相等才接上；母體外 arch 列計入 `unjoined_prs`；母體 merged PR 在 arch-delta 無列 → 仍歸屬並計 `no_arch_row`；測試兩方向及 §5.2 恆等式；pr-meta 鍵集合與母體不等 → exit 2 `population_mismatch`；同一鍵出現多張票時取小寫票鍵字典序最小者，忽略其餘列並計 `duplicate_prs`；同票 arch-delta 整數 `pr` 重複 → exit 2 `duplicate_pr`。*改壞例*：改成只比整數 → 接合測試轉紅；字串比對不做小寫正規化 → 大小寫不同的同一 PR 測試轉紅（會變成 `unjoined`）；略過 `population_mismatch` 檢查 → 測試轉紅；同票同號不報錯 → 測試轉紅；母體 PR 無 arch-delta 列時不記 `no_arch_row`、靜默當 0 → 「無列」測試轉紅。
 - **C-18**（PR-3 起）：`mcqreport` 內的 `mcq-task-pr-meta` 的 `kind`、`schema_version` 常數，與 `mcqweekly.collect_pr_meta` 的同名常數由測試釘住相等（`mcqreport` 不 import `mcqweekly`，比照 `table.py:22-23` 的做法）。*改壞例*：改其中一個常數 → 釘住測試轉紅。
 
 ## 7. 測試策略
@@ -289,6 +289,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 | `ci_workflows` 設定改了，口徑跟著變 | 有可能 | `config_digest` 鎖定；各票不一致 → exit 2（C-7） |
 | roster 過期（新 repo 沒加） | 有可能 | 增加的 `unattributed` 數會上升，可見 |
 | 母體與 window 的跨週偏差 | 有（§4.1） | 只影響窗邊界的票；累積窗下每張票只計一次 |
+| 跨票共用 PR | 常見 | 選小寫票鍵字典序最小的票，忽略其他出現並計 `duplicate_prs`（C-17） |
 | 同票內跨 repo 的同號 PR（arch-delta 只留整數） | 有可能，罕見 | 同票 arch-delta 整數重複 → exit 2 `duplicate_pr`（C-17）；大小寫不同的 `owner/repo` 先正規化再比（§1.3 第 2 點） |
 | `collect-pr-meta` 的 API 成本 | 估計：每個 PR 一次 `pulls/<n>` | 與 156 §2.4 同樣要用 `--min-remaining` 與離線模式；實際 PR 數未知，見 §10 |
 | 把組間差異歸因給技能 | 混淆多 | §4.4，只描述、不歸因 |
