@@ -93,7 +93,7 @@ mcq-report skill-effect \
 - `groups.with`、`groups.without`：各含 `n`、`null_by_reason`，以及五個指標（見 4.2）。
 - `groups.shared` 和 `groups.unattributed`：只有 `{"n": k}`（共用 repo 與未列入 roster 的 repo）。不算比率，避免把無法歸屬的 PR 混進比較。
 - `workers`：worker 編號 → `{skill_from, n_with, n_without}`。**不含 repo 名**。
-- `summary`：`merged_prs`、`with_n`、`without_n`、`shared_n`、`unattributed_n`、`unjoined_prs`、`duplicate_prs`，以及 `null_by_reason`（母體全部 PR 的加總）。
+- `summary`：`merged_prs`、`with_n`、`without_n`、`shared_n`、`unattributed_n`、`unjoined_prs`、`duplicate_prs`，以及 `null_by_reason`（母體全部 PR 的加總）。`unjoined_prs` 包含母體外 arch 列，以及來自非勝出票、其 report 未列該 merged PR 的 arch 列；非勝出票 report 已列的重複 PR 對應 arch 列則忽略。票鍵以小寫判斷重複 report。
 
 ### 4.2 指標
 

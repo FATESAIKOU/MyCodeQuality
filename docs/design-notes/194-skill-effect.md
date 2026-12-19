@@ -52,11 +52,11 @@
 接合規則（C-17）：
 
 1. **母體**＝window 內的票（與 `collect-arch-delta` 同一組 `tickets`）之 **merged** PR，以 taskquality-report 的 `pr` 字串為鍵的集合（§4.1）。
-2. **正規化**：比較前，三個來源的字串鍵一律把 `owner/repo` 部分轉成小寫。理由：與 `ticket_key`（`src/mcqweekly/shared.py:52-54`）同口徑；`parse_pr_id`（`src/taskquality/formats.py:104-111`）本身不轉大小寫，若不正規化，大小寫不同會變成 `unjoined`。arch-delta 的 PR 鍵＝所屬票的 `owner/repo`（取自票的 `ticket` 字串）＋ `#` ＋ 整數 `pr`。正規化後的字串與母體的字串**完全相等**才接上。
-3. **對不上**：arch-delta 的某個 PR 組不出的字串在母體找不到（例如 PR 不在票所在的 repo）→ 不歸屬、不進任何指標，計入 `summary.unjoined_prs`（露出數目，不靜默丟）。
+2. **正規化**：比較前，三個來源的字串鍵一律把 `owner/repo` 部分轉成小寫。理由：與 `ticket_key`（`src/mcqweekly/shared.py:52-54`）同口徑；`parse_pr_id`（`src/taskquality/formats.py:104-111`）本身不轉大小寫，若不正規化，大小寫不同會變成 `unjoined`。arch-delta 的 PR 鍵＝所屬票的 `owner/repo`（取自票的 `ticket` 字串）＋ `#` ＋ 整數 `pr`。正規化後的字串與母體的字串**完全相等**，且 arch 列來自該 PR 的勝出票，才接上。載入 report 時以票鍵小寫判重，重複則回報固定標籤 `duplicate_ticket`。
+3. **對不上**：arch-delta 列的 PR 鍵不在母體，或鍵在母體但列來自非勝出票且該票 report 沒有此 merged PR → 不接合、計入 `summary.unjoined_prs`。例如 report `acme/a#1` 含 `acme/b#7`，report `acme/b#2` 不含此 PR，而後者 arch 有整數 7，則該列計入一次。
 4. **反方向**：母體的 merged PR 在 arch-delta 沒有列（例如該列被略過）→ 該 PR 的 `arch_delta` 與 `legacy_delta` 為 `null`，原因 `no_arch_row`，計入 `null_by_reason`，不靜默少算。
 5. **pr-meta 的鍵集合必須恰好等於母體的鍵集合**；不等 → exit 2 `population_mismatch`（不猜）。
-6. **同一個正規化字串鍵出現在多張票** → 只取票鍵小寫後字典序最小的票之 report PR 列及 arch-delta 列，其餘忽略；忽略的 report 出現次數計入 `duplicate_prs`。**同一張票的 arch-delta 列中，整數 `pr` 重複**（可能是同票內不同 repo 的同號 PR；arch-delta 只留整數，無法分辨）→ exit 2 `duplicate_pr`。
+6. **同一個正規化字串鍵出現在多張票** → 只取票鍵小寫後字典序最小的票之 report PR 列及 arch-delta 列，其餘 report 的該 merged PR 出現次數計入 `duplicate_prs`；這些被忽略票中對應的 arch 列也忽略，不計入 `unjoined_prs`。**同一張票的 arch-delta 列中，整數 `pr` 重複**（可能是同票內不同 repo 的同號 PR；arch-delta 只留整數，無法分辨）→ exit 2 `duplicate_pr`。
 7. 票層合成 `delta` 不用於本指標：它只對整張票有定義，且合成公式（156 §5.3）已凍結，本設計不新增逐 PR 的合成。
 
 ### 1.4 對照表（私有，不進 repo）
@@ -174,7 +174,7 @@
 - `without`：其餘歸屬的 PR，即重建前（`merged_at < skill_from`）**或** `skill_from` 為 `null` 的 worker。
 - `shared`：PR 的 repo 在 `shared_repos`（不計入任一組，只計數）。輸出形狀為 `{"n": k}`，**不算比率**。
 - `unattributed`：PR 的 repo 不在 roster（不計入任一組，只計數）。輸出形狀為 `{"n": k}`，**不算比率**（§5.2）。
-- `unjoined_prs` 是母體外的 arch-delta PR 列數，不屬於母體的任何組；母體內缺 arch 列的 PR 仍按 repo 和切點分組，兩個架構指標記 `no_arch_row`。
+- `unjoined_prs` 是母體外的 arch-delta 列，加上來自非勝出票且其 report 未列該 merged PR 的 arch 列數；母體內缺 arch 列的 PR 仍按 repo 和切點分組，兩個架構指標記 `no_arch_row`。
 
 `with` 與 `without` 為整體分組比較，可能跨不同時期與 worker。每 worker 僅輸出切點及兩組數量，不提供每 worker 指標或前後指標比較。
 
@@ -224,7 +224,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 - 兩個比率指標各為 `{n, num, den, null_rows, sample_sufficient}`，`n = den`，`null_rows = 組的 n - den`。三個數值指標各為 `{n, median, p90, sample_sufficient}`，`n` 是非 null 的數目。
 - 每組的 `null_by_reason` 及 `summary.null_by_reason` 均為以五個指標名稱為鍵的物件；每個指標值是 `{原因: 個數}` 的動態計數物件，無缺值時為 `{}`。組內每指標原因個數總和等於組 `n` 減該指標 `n`；summary 包含母體四組（含 shared、unattributed）的缺值。例如母體只有一筆 shared PR，`additions: null`、`deletions: 3`，則 `groups.shared = {"n": 1}`，`summary.null_by_reason.diff_lines = {"pr_meta_null": 1}`；shared 不輸出組內 diff 指標或比率。測試須驗證此計數及 shared 的鍵集合。
 - `workers` 是 worker 邏輯編號到 `{skill_from, n_with, n_without}` 的物件；不輸出每人指標或 repo。
-- `summary`：`{merged_prs, with_n, without_n, shared_n, unattributed_n, unjoined_prs, duplicate_prs, null_by_reason}`；`duplicate_prs` 永遠輸出，為忽略的重複 merged PR 出現次數。去重前 merged PR 出現次數 = `merged_prs + duplicate_prs`。恆等式 `merged_prs = with_n + without_n + shared_n + unattributed_n`；`unjoined_prs` 是母體外 arch 列數，不加入此和式。排除被忽略票的重複 PR 列後，arch 列數 = 接上母體的 arch 列數 + `unjoined_prs`；母體數 = 接上 arch 的母體 PR 數 + 缺 arch 列的母體 PR 數。
+- `summary`：`{merged_prs, with_n, without_n, shared_n, unattributed_n, unjoined_prs, duplicate_prs, null_by_reason}`；`duplicate_prs` 永遠輸出，為忽略的重複 merged PR 出現次數。去重前 merged PR 出現次數 = `merged_prs + duplicate_prs`。恆等式 `merged_prs = with_n + without_n + shared_n + unattributed_n`；`unjoined_prs` 包含母體外 arch 列及非勝出票且其 report 未列該 merged PR 的 arch 列，不加入此和式。排除被忽略票的同一 merged PR 對應 arch 列後，arch 列數 = 接上勝出票母體的 arch 列數 + `unjoined_prs`；母體數 = 接上 arch 的母體 PR 數 + 缺 arch 列的母體 PR 數。
 
 ### 5.3 Markdown
 
@@ -257,7 +257,7 @@ mcq-report skill-effect --reports <dir> --arch-delta <file> --pr-meta <file> --r
 
 - **C-15**：切點時刻必須是 UTC 的 `…Z` 格式；無時區或格式不符 → exit 2。*改壞例*：接受無時區字串 → 解析測試轉紅。
 - **C-16**：公開範例與測試資料全為合成；`tests/test_public_names.py` 通過。*改壞例*：範例放入私有名稱 → 該測試轉紅。
-- **C-17**：§1.3 的接合規則：正規化（`owner/repo` 小寫）後字串鍵完全相等才接上；母體外 arch 列計入 `unjoined_prs`；母體 merged PR 在 arch-delta 無列 → 仍歸屬並計 `no_arch_row`；測試兩方向及 §5.2 恆等式；pr-meta 鍵集合與母體不等 → exit 2 `population_mismatch`；同一鍵出現多張票時取小寫票鍵字典序最小者，忽略其餘列並計 `duplicate_prs`；同票 arch-delta 整數 `pr` 重複 → exit 2 `duplicate_pr`。*改壞例*：改成只比整數 → 接合測試轉紅；字串比對不做小寫正規化 → 大小寫不同的同一 PR 測試轉紅（會變成 `unjoined`）；略過 `population_mismatch` 檢查 → 測試轉紅；同票同號不報錯 → 測試轉紅；母體 PR 無 arch-delta 列時不記 `no_arch_row`、靜默當 0 → 「無列」測試轉紅。
+- **C-17**：§1.3 的接合規則：正規化（`owner/repo` 小寫）後字串鍵完全相等才接上；母體外 arch 列及非勝出票且其 report 未列該 merged PR 的 arch 列計入 `unjoined_prs`；母體 merged PR 在 arch-delta 無列 → 仍歸屬並計 `no_arch_row`；測試兩方向及 §5.2 恆等式；pr-meta 鍵集合與母體不等 → exit 2 `population_mismatch`；同一鍵出現多張票時取小寫票鍵字典序最小者，忽略其餘列並計 `duplicate_prs`；同票 arch-delta 整數 `pr` 重複 → exit 2 `duplicate_pr`。*改壞例*：改成只比整數 → 接合測試轉紅；字串比對不做小寫正規化 → 大小寫不同的同一 PR 測試轉紅（會變成 `unjoined`）；略過 `population_mismatch` 檢查 → 測試轉紅；同票同號不報錯 → 測試轉紅；母體 PR 無 arch-delta 列時不記 `no_arch_row`、靜默當 0 → 「無列」測試轉紅。
 - **C-18**（PR-3 起）：`mcqreport` 內的 `mcq-task-pr-meta` 的 `kind`、`schema_version` 常數，與 `mcqweekly.collect_pr_meta` 的同名常數由測試釘住相等（`mcqreport` 不 import `mcqweekly`，比照 `table.py:22-23` 的做法）。*改壞例*：改其中一個常數 → 釘住測試轉紅。
 
 ## 7. 測試策略

@@ -426,3 +426,20 @@ def test_C14_stdout_stderr_and_reports_hide_every_repo(case, tmp_path, capsys):
     else:
         assert rc == 2
     assert all(repo not in text.lower() for repo in sensitive)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_duplicate_ticket_case_insensitive_in_both_orders(tmp_path, capsys, reverse):
+    work = _work(tmp_path)
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    source = json.loads(next((EX / "reports").glob("*.json")).read_text())
+    tickets = ["Acme/Widgets#1", "aCME/wIDGETS#1"]
+    if reverse:
+        tickets.reverse()
+    for i, ticket in enumerate(tickets):
+        data = dict(source, ticket=ticket)
+        (reports / f"{i}.json").write_text(json.dumps(data))
+    rc, err = _run(_argv(work, reports=str(reports)), capsys)
+    assert rc == 2 and "duplicate_ticket" in err
+    assert "acme/widgets" not in err.lower()

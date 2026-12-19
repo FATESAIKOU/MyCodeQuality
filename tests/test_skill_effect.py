@@ -294,6 +294,17 @@ def test_C17_same_pr_in_two_tickets_selects_smallest_ticket_independent_of_order
     assert rows[0]["arch_delta_reason"] == "no_arch_row"
 
 
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_C17_nonwinning_ticket_without_report_pr_is_unjoined(reverse):
+    reports = [report([pr_entry(7, repo="acme/b")], ticket="acme/a#1"),
+               report([], ticket="acme/b#2")]
+    arch = [arch_ticket([arch_row(7)], ticket="ACME/b#2")]
+    rows, unjoined = se.join_population(reports[::-1] if reverse else reports, arch,
+                                       {"prs": [meta_row(7, "acme-bot-1", repo="acme/b")]})
+    assert unjoined == 1
+    assert rows[0]["arch_delta_reason"] == "no_arch_row"
+
 def test_C17_same_integer_pr_twice_on_one_arch_ticket_is_duplicate_pr():
     reports = [report([pr_entry(17)])]
     arch = [arch_ticket([arch_row(17), arch_row(17)])]
