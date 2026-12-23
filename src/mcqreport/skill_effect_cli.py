@@ -14,6 +14,7 @@ PR_META_KIND = "mcq-task-pr-meta"
 PR_META_SCHEMA_VERSION = 2
 PR_META_KEYS = frozenset({"kind", "schema_version", "window", "prs"})
 PR_META_ROW_KEYS = frozenset({"pr", "additions", "deletions", "base_sha"})
+PR_META_COUNT_KEYS = ("additions", "deletions")  # the numeric fields the diff-lines metric reads
 OUT_KIND = "mcq-skill-effect"
 OUT_SCHEMA_VERSION = 2
 GROUP_LABELS = {"with": "with（有技能）", "without": "without（無技能）"}
@@ -61,6 +62,14 @@ def load_arch_delta(obj, window) -> dict:
     return obj
 
 
+def _count_ok(value) -> bool:
+    """additions/deletions are a count or null (not available): no strings, bools, fractions or negatives (§2.1).
+
+    The collector writes `type(value) is int and value >= 0`, else null; that is the whole legal set here too.
+    """
+    return value is None or (type(value) is int and value >= 0)
+
+
 def load_pr_meta(obj, window) -> dict:
     """Top-level and per-PR keys must equal the whitelist (C-1a). A null value is legal: it means not available."""
     if not isinstance(obj, dict) or set(obj) != PR_META_KEYS:
@@ -72,6 +81,8 @@ def load_pr_meta(obj, window) -> dict:
     for row in _list(obj["prs"], "pr-meta prs"):
         if not isinstance(row, dict) or set(row) != PR_META_ROW_KEYS:
             raise ToolError("pr_meta_bad_shape", f"each pr-meta row must have exactly {sorted(PR_META_ROW_KEYS)}")
+        if not all(_count_ok(row[key]) for key in PR_META_COUNT_KEYS):
+            raise ToolError("pr_meta_bad_shape", "pr-meta additions and deletions must be non-negative integers or null")
     return obj
 
 

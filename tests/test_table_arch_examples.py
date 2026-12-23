@@ -169,7 +169,9 @@ def test_C8_the_sum_is_decimal_not_a_float_sum():
     """
     assert _exact_sum([0.015], 2) == 0.02
     assert _exact_sum([0.00015], 4) == 0.0002
-    assert _exact_sum([0.1, 0.2, 0.3], 2) == 0.6
+    # 0.005 + 0.015 + 0.025 is 0.045 in decimals, and half-up at 2 places is 0.05. The float 0.045 sits just below
+    # the decimal 0.045, so a float implementation (round(sum(values), 2)) gives 0.04 here.
+    assert _exact_sum([0.005, 0.015, 0.025], 2) == 0.05
 
 
 def test_C8_the_sum_rounds_half_up_not_half_even():

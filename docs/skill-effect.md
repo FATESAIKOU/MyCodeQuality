@@ -42,6 +42,7 @@
 
 - 頂層與每個 PR 的鍵集合必須**完全相等**於上面的白名單（缺鍵或多鍵 → exit 2 `pr_meta_bad_shape`，C-1a）。
 - 取不到的值寫 `null`，這是合法值：`additions` 或 `deletions` 為 `null` 時，diff 指標計入 `null_by_reason`，不當 0。
+- `additions`、`deletions` 是**非負整數或 `null`**（設計 §2.2、§4.2 的「整數或 `null`」）。字串、布林、小數、負數 → exit 2 `pr_meta_bad_shape`，訊息固定 `pr-meta additions and deletions must be non-negative integers or null`：不含值與 repo 名（C-14）。這是 `collect-pr-meta` 寫得出的完整集合（`int >= 0` 或 `null`），合法的產出不會被拒。`base_sha` 是字串或 `null`，讀取端不使用，不檢查。
 - `prs` 的鍵集合必須等於母體（window 內票的 merged PR）：不等 → exit 2 `population_mismatch`（C-17）。
 
 第一次讀數的 pr-meta 由 PM 以一次性 `gh` 產生；`collect-pr-meta` 之後才會有指令（PR-3'）。格式相同，來源不影響讀取。
@@ -59,6 +60,48 @@
 - repo 不分大小寫；任何重複 repo → exit 2 `roster_conflict`，錯誤只寫 worker 編號與個數。量測窗內轉派的 repo（包括窗邊界）須列為 shared；reader 不驗證歷史。worker 編號須符合 `w[0-9]+`（C-2）。
 - `skill_from: null` ＝ 一直沒有技能（對照組）。
 - 歸屬到某 worker 而切點檔沒有它 → exit 2 `cutover_missing`，不當成 `without`（C-3）。
+
+### 2.3 錯誤（exit 2）
+
+所有錯誤都是 exit 2，stderr 一行 `mcq-report: error <碼>: <訊息>`。所有輸入都在第一次寫檔之前讀完、檢查完；檢查失敗不留任何輸出檔（`--out`、`--md` 都不寫）。標籤一律是旗標去掉 `--`（`arch-delta`、`pr-meta`、`roster`、`cutover`），report 的標籤是 `report`。除了 argparse 的原文，訊息不含輸入值與 repo 名（C-14）。旗標缺、或 argparse 層拒絕時是 `bad_arguments`，訊息是 argparse 的原文；時間值不合法是 `bad_time`。
+
+**讀不到或讀不懂輸入**
+
+- `unreadable`：`--arch-delta`、`--pr-meta`、`--roster`、`--cutover` 開不起來（不存在、無權限）→ `<標籤>: <系統錯誤字串>`，例如 `roster: No such file or directory`。
+- `unreadable`（report）：`--reports` 目錄裡的每個 report 開不起來 → `report: <系統錯誤字串>`。
+- `unreadable`（`--reports` 目錄本身）：目錄存在但列不出內容（`os.listdir` 失敗，例如無讀取權限）→ 訊息固定是 `file error`，標籤與系統錯誤字串都不帶。這條路徑不經過逐檔讀取的標籤（`src/mcqreport/cli.py` 的 `_run_skill_effect` 兜底 `OSError`）。
+- `bad_json`：任何輸入不是合法 JSON（含 UTF-8 解不開、巢狀過深、數字過長）→ `<標籤> is not valid JSON`；report 的標籤是 `report`。壞掉的 JSON **不是** `unreadable`。
+- `bad_time` → 一律改寫成固定的 `invalid timestamp`：`--from`／`--to`、切點檔的 `skill_from`、`--arch-delta` 與 `--pr-meta` 的 `window.from`／`window.to`、report 的 PR `merged_at` 不是 `YYYY-MM-DDTHH:MM:SSZ`。
+- `bad_input`：兜底，訊息固定 `invalid input`；輸入讓程式丟出 `ValueError`／`OverflowError`／`RecursionError` 時走這條。
+
+**`--reports` 的內容**
+
+- `bad_reports_dir`：`--reports` 不是目錄 → `reports directory unavailable`。
+- `bad_report`：檔案不是 `kind: taskquality-report` 的物件，或 `ticket` 不是字串 → `report is not a taskquality-report`／`report needs a string ticket`。
+- `bad_schema_version`：report 的 `schema_version` 不是 2 → `report schema_version must be 2`。
+- `duplicate_ticket`：同一票（不分大小寫）有兩份 report → `more than one report for ticket`。
+
+**其他輸入的結構**
+
+- `bad_arch_delta`：`--arch-delta` 不是 `mcq-task-arch-delta` → `--arch-delta is not a mcq-task-arch-delta`。
+- `window_mismatch`：`--arch-delta` 或 `--pr-meta` 的 `window` 不是物件，或 `from`／`to` 不等於 `--from`／`--to`（C-11）。
+- `pr_meta_bad_shape`：pr-meta 的鍵集合不對、`kind` 不對、`schema_version` 不是 2（含舊版 1），或 `additions`／`deletions` 型別不對（見 §2.1）。
+- `roster_bad_shape`：roster 不是物件、`schema` 不是 `mcq-worker-roster-v2`、`workers` 不是物件；worker 編號不符 `w[0-9]+`、worker 項不是物件或 `repos` 不是陣列；`shared_repos` 不是陣列；repo 不符 `owner/repo`。
+- `roster_conflict`：見 §2.2；訊息只寫涉及的 worker 編號與重複個數。
+- `bad_cutover`：切點檔的 `schema` 不是 `mcq-skill-cutover-v1`、`workers` 不是物件，或 worker 編號不符 `w[0-9]+`。
+- `cutover_missing`：歸屬到某 worker 而切點檔沒有它（C-3），訊息只寫 worker 編號。
+- `bad_shape`：清單或物件形狀不對（例如 report 的 `prs`、arch-delta 的 `tickets`、pr-meta 的 `prs` 不是陣列），或欄位缺、型別不對（report 的 PR 缺 `state`／`pr`／`merged_at`、arch-delta 的 `pr` 不是整數、切點檔的 worker 不是物件或缺 `skill_from`）。
+- `bad_pr`：PR 字串不符 `owner/repo#N` → `pr must look like owner/repo#N`。
+- `duplicate_pr`：arch-delta 同一票內同一個 PR 出現兩次（C-17）。
+- `population_mismatch`：pr-meta 的 PR 集合不等於母體，或有重複列（C-17）。
+- `no_reports`：`--reports` 目錄裡沒有任何 report → `no taskquality report in the window`。
+- `config_mismatch`：有 report 的 `config_digest` 缺、空或不是字串（C-7）。
+- `reconcile_mismatch`：票層比率與逐 PR 加總不符（C-5），訊息只寫 report 序號與指標名。
+
+**隱私與輸出**
+
+- `private_in_repo`：`--roster`、`--cutover`、`--pr-meta`、`--out`、`--md` 的路徑（或任一祖先）在 git worktree 內（C-13），訊息只寫旗標名。
+- `write_failed`：`--out` 或 `--md` 寫不進去（父目錄不存在、無權限、磁碟滿），訊息固定是 `cannot write output`：不含路徑與系統錯誤字串，因為路徑可能帶有 repo 名（C-14）。`--out` 寫失敗時不寫 `--md`；`--md` 失敗時 `--out` 已經寫好。
 
 ## 3. 用法（可重跑的範例）
 

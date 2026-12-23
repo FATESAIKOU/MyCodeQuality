@@ -482,6 +482,11 @@ QUOTED_FLOW_REJECTS = [
     ('a: {"k": "v,w" "j": x}\n', "unsupported_syntax"),
     # #187 review: 'a:","' is a plain scalar ending at the comma, leaving an unpaired quote, as PyYAML reads it.
     ('a: [a:","]\n', "bad_scalar"),
+    # #207: a quote that follows a closed quoted scalar is plain text, not the start of another quoted scalar.
+    # So `"""` is the quoted scalar `""` plus text, refused as text after a closing quote (unsupported_syntax),
+    # not as an unterminated quote (bad_scalar).
+    ('a: ["""]\n', "unsupported_syntax"),
+    ('a: {"k": """}\n', "unsupported_syntax"),
 ]
 
 
