@@ -471,6 +471,8 @@ def _flow_split(rest, close):
     parts = []
     part_start = 1
     blank = True  # the current element has only spaces so far; kept as a flag so the scan stays linear
+    # A quote starts a quoted scalar only at an element start or at a flow value, right after the key's colon (#187).
+    quote_ok = True
     pos = 1
     while pos < len(rest):
         ch = rest[pos]
@@ -483,14 +485,19 @@ def _flow_split(rest, close):
             parts.append(rest[part_start:pos])
             part_start = pos + 1
             blank = True
-        elif ch in "'\"" and blank:
+            quote_ok = True
+        elif ch in "'\"" and quote_ok:
             _, pos = _quoted(rest, pos)
             blank = False
+            quote_ok = False
             continue
         elif ch == "?" or (ch == ":" and blank):
             raise ParseError("unsupported_syntax")  # PyYAML ends or refuses plain scalars here in flow context
         elif ch != " ":
             blank = False
+            # Only a key/value separator (': ' in flow context) starts a value, so only then may a quote
+            # open a quoted scalar. A bare ':' stays inside the plain scalar, as PyYAML reads it (#187).
+            quote_ok = ch == ":" and rest[pos + 1 : pos + 2] == " "
         pos += 1
     raise ParseError("unsupported_syntax")  # the collection does not close on this line
 
