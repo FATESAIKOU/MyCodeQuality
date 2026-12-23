@@ -13,9 +13,18 @@ import pytest
 from mcqreport import cli
 from mcqreport.common import ToolError, read_json_file
 from mcqreport.compare import compare_tables
-from mcqreport.table import ARCH_DELTA_KIND, ARCH_DELTA_SCHEMA_VERSION, build_table, render_md
+from mcqreport.table import (
+    ARCH_DELTA_KEYS,
+    ARCH_DELTA_KIND,
+    ARCH_DELTA_SCHEMA_VERSION,
+    CODE_QUALITY_KEYS,
+    _exact_sum,
+    build_table,
+    render_md,
+)
 from mcqweekly.collect_arch_delta import DELTA_KIND, DELTA_SCHEMA_VERSION
 from qmetrics.code_quality import combine
+from test_collect_arch_delta import _formula, _out, _run, _single_pr_work
 
 ARCH = Path(__file__).resolve().parent.parent / "docs" / "examples" / "weekly-table" / "arch"
 WINDOW = {"from": "2026-11-21T00:00:00Z", "to": "2026-11-28T00:00:00Z"}
@@ -150,6 +159,68 @@ def test_C8_sums_are_decimal_exact_and_never_negative_zero():
     assert s["code_quality_delta"] == 0.0 and repr(s["code_quality_delta"]) == "0.0"
     assert repr(s["legacy_delta_sum"]) == "0.0"
     assert repr(s["arch_delta_sum"]) == "0.0"
+
+
+def test_C8_the_sum_is_decimal_not_a_float_sum():
+    """A written value may carry more decimals than the column's places (a hand-edited or foreign arch-delta).
+
+    `_exact_sum` rounds the decimal sum; these are cases where a float sum lands on the other side of the boundary:
+    0.015 at 2 places is 0.02 half-up, `round(sum(...), 2)` gives 0.01 (0.015 is held just below the boundary).
+    """
+    assert _exact_sum([0.015], 2) == 0.02
+    assert _exact_sum([0.00015], 4) == 0.0002
+    assert _exact_sum([0.1, 0.2, 0.3], 2) == 0.6
+
+
+def test_C8_the_sum_rounds_half_up_not_half_even():
+    """0.125 at 2 places is 0.13 half-up; half-even would give 0.12. 0.045 is the same boundary at the next digit."""
+    assert _exact_sum([0.125], 2) == 0.13
+    assert _exact_sum([0.045], 2) == 0.05
+
+
+def test_C8_a_negative_zero_sum_is_written_as_positive_zero():
+    """-0.001 rounds to zero at 2 places; the sign must not survive into the JSON (`-0.0`)."""
+    value = _exact_sum([-0.001], 2)
+    assert value == 0.0
+    assert repr(value) == "0.0"
+
+
+def test_C8_a_row_whose_rounded_sum_is_negative_zero_gives_zero():
+    arch = _arch()
+    arch["tickets"] = [{
+        "ticket": "acme/widgets#1", "status": "ok", "prs": [],
+        "code_quality": {"delta": -0.00001, "legacy_delta": -0.00001, "arch_delta": -0.00001, "arch_status": "ok"},
+    }]
+    reports = [{"kind": "taskquality-report", "schema_version": 2, "ticket": "acme/widgets#1", "status": "ok"}]
+    s = build_table(reports, WINDOW, arch_delta=arch)["summary"]
+    assert repr(s["code_quality_delta"]) == "0.0"
+    assert repr(s["legacy_delta_sum"]) == "0.0"
+    assert repr(s["arch_delta_sum"]) == "0.0"
+
+
+def test_C8_two_arch_entries_for_one_ticket_are_rejected():
+    """A duplicated ticket would silently drop one entry (§5.3: one entry per ticket)."""
+    arch = copy.deepcopy(_arch())
+    arch["tickets"][1]["ticket"] = arch["tickets"][0]["ticket"]
+    with pytest.raises(ToolError) as err:
+        build_table(_reports(), WINDOW, arch_delta=arch)
+    assert err.value.code == "duplicate_ticket"
+
+
+def test_C8_the_reader_key_sets_are_the_keys_collect_arch_delta_writes(tmp_path):
+    """ARCH_DELTA_KEYS / CODE_QUALITY_KEYS are reader-side copies; a key added or dropped on either side turns this red."""
+    work, fake = _single_pr_work(tmp_path)
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    written = _out(work)
+    assert set(written) == ARCH_DELTA_KEYS
+    qualities = [item["code_quality"] for item in written["tickets"] if item["code_quality"] is not None]
+    assert qualities  # a null-only run would make the second check vacuous
+    assert {frozenset(cq) for cq in qualities} == {CODE_QUALITY_KEYS}
+    # the frozen example comes from the same command, so it has the same keys
+    assert set(_arch()) == ARCH_DELTA_KEYS
+    assert {frozenset(item["code_quality"]) for item in _arch()["tickets"] if item["code_quality"] is not None} == {
+        CODE_QUALITY_KEYS
+    }
 
 
 def test_C8_null_rows_are_not_summed_into_the_totals():

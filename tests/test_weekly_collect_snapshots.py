@@ -111,7 +111,11 @@ def test_snapshot_path_that_is_a_symlink_fails_the_ticket_as_write(tmp_path):
     assert collect(tmp_path, gh, extra=["--no-missing-check"]) == 3
     table = json.loads((tmp_path / "w" / "runs" / "001" / "table.json").read_text(encoding="utf-8"))
     assert table["failed_tickets"] == [{"ticket": TICKET, "stage": "write", "code": "unsafe_path"}]
+    # the refusal is a per-ticket write failure: no row, and nothing written or renamed over the link
+    assert table["rows"] == []
+    assert os.path.islink(tmp_path / "w" / SNAP)  # a publish (os.replace) would have replaced the link with a file
     assert target.read_text(encoding="utf-8") == "{}"  # the link target was not written through
+    assert load_valid_snapshot(tmp_path / "w" / SNAP, TICKET) is None
 
 
 def test_invalid_snapshot_file_is_still_absent_for_collect_arch_delta(tmp_path, capsys):
