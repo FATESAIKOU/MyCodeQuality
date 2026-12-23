@@ -444,6 +444,20 @@ QUOTED_FLOW_CASES = [
     'a: {"k,x": v}\n',
     'a: {"k": "v: w"}\n',
     'a: {"k": }\n',
+    # #187: a quoted flow-map value may contain commas (the quote branch also starts right after a key's colon).
+    'a: {"k": "v,w"}\n',
+    "a: {'k': 'v,w'}\n",
+    'a: {k: "v,w"}\n',
+    "a: {k: 'v,w'}\n",
+    'a: {"k,x": "v,y"}\n',
+    'a: {"k": "v,w", "j": "x,y"}\n',
+    'a: {"k": "v,w" , "j": x}\n',
+    'a: {"k": "v: w,x"}\n',
+    'a: {"k": "a,b", "j": "c:d,e"}\n',
+    'a: {"k": "v\\",w"}\n',
+    "a: {'k': 'it''s, ok'}\n",
+    'a: ["v,w", "x:y,z"]\n',
+    'a: {k: "v,w"}  # c\n',
 ]
 
 
@@ -458,6 +472,10 @@ QUOTED_FLOW_REJECTS = [
     ('a: [a, "b"c]\n', "unsupported_syntax"),
     ('a: ["x"]]\n', "unsupported_syntax"),
     ('a: ["x, y]\n', "bad_scalar"),  # the quote never closes
+    # #187: an unclosed quoted flow value is still refused, and so is a comma-free run of two values.
+    ('a: {"k": "v,w}\n', "bad_scalar"),
+    ("a: {'k': 'v,w}\n", "bad_scalar"),
+    ('a: {"k": "v,w" "j": x}\n', "unsupported_syntax"),
 ]
 
 
@@ -470,9 +488,8 @@ def test_c2_quoted_flow_reject_gives_its_code(text, code):
     assert info.value.code == code
 
 
-@pytest.mark.xfail(strict=True, reason="#184 finding: after ':' the blank flag is never reset, so a quoted "
-                   "flow-map value is split at its commas; strict, so a fix turns this into a failure to remove the mark")
 def test_c1_quoted_flow_value_with_comma_matches_oracle():
+    """#187: the shape #184 found; the comma inside the quoted value is not a separator."""
     text = 'a: {"k": "v,w"}\n'
     assert parse_workflow(text) == oracle(text)
 
