@@ -119,6 +119,28 @@ def test_C1a_wrong_kind_is_bad_pr_meta(tmp_path, capsys):
     assert rc == 2 and "pr_meta_bad_shape" in err
 
 
+@pytest.mark.parametrize("key", ["additions", "deletions"])
+@pytest.mark.parametrize("value", ["x", True, False, -1, 1.5, [], {}])
+def test_C1a_a_count_that_is_not_a_non_negative_integer_is_pr_meta_bad_shape(key, value, tmp_path, capsys):
+    """The collector writes these as an int >= 0 or null, so anything else is a hand-edited file (one fixed line)."""
+    work = _work(tmp_path)
+    _set_pr_meta(work, lambda d: d["prs"][0].update({key: value}))
+    rc, err = _run(_argv(work), capsys)
+    assert rc == 2
+    assert err == "mcq-report: error pr_meta_bad_shape: pr-meta additions and deletions must be non-negative integers or null\n"
+    assert not (work / "skill-effect.json").exists() and not (work / "skill-effect.md").exists()
+
+
+@pytest.mark.parametrize("key", ["additions", "deletions"])
+def test_C1a_a_count_of_zero_or_null_is_legal(key, tmp_path, capsys):
+    """0 is a count and null means not available (§2.1); neither may be rejected."""
+    work = _work(tmp_path)
+    _set_pr_meta(work, lambda d: d["prs"][0].update({key: 0}))
+    assert _run(_argv(work), capsys)[0] == 0
+    _set_pr_meta(work, lambda d: d["prs"][0].update({key: None}))
+    assert _run(_argv(work), capsys)[0] == 0
+
+
 # ---- C-8: table and compare bytes do not change ----
 
 def test_C8_table_with_arch_delta_bytes_are_unchanged(tmp_path, capsys):
