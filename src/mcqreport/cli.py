@@ -286,9 +286,19 @@ def _run_compare(args) -> int:
 
 
 def _run_skill_effect(args) -> int:
-    skill_effect_cli.check_private_paths(args)
-    reports = _load_reports(args.reports, private_labels=True)
-    skill_effect_cli.write_outputs(args, reports)
+    """The inputs are private, so every error that leaves this path has a fixed label (C-14)."""
+    try:
+        skill_effect_cli.check_private_paths(args)
+        reports = _load_reports(args.reports, private_labels=True)
+        skill_effect_cli.write_outputs(args, reports)
+    except ToolError as e:
+        if e.code == "bad_time":
+            raise ToolError(e.code, "invalid timestamp") from None
+        raise
+    except OSError:
+        raise ToolError("unreadable", "file error") from None
+    except (ValueError, OverflowError, RecursionError):
+        raise ToolError("bad_input", "invalid input") from None
     return EXIT_OK
 
 
@@ -360,17 +370,14 @@ def main(argv=None) -> int:
             return _run_skill_effect(args)
         return _run_select(args)
     except ToolError as e:
-        message = "invalid timestamp" if "args" in locals() and args.cmd == "skill-effect" and e.code == "bad_time" else e.message
-        sys.stderr.write(f"mcq-report: error {e.code}: {_one_line(message)}\n")
+        sys.stderr.write(f"mcq-report: error {e.code}: {_one_line(e.message)}\n")
         return EXIT_TOOL_ERROR
     except OSError as e:
-        detail = e.strerror if "args" in locals() and args.cmd == "skill-effect" else str(e)
-        sys.stderr.write(f"mcq-report: error unreadable: {_one_line(str(detail))}\n")
+        sys.stderr.write(f"mcq-report: error unreadable: {_one_line(str(e))}\n")
         return EXIT_TOOL_ERROR
     except (ValueError, OverflowError, RecursionError) as e:
         # Last line of defence for input that slips past the explicit checks: still one line, still exit 2.
-        detail = "invalid input" if "args" in locals() and args.cmd == "skill-effect" else str(e)
-        sys.stderr.write(f"mcq-report: error bad_input: {_one_line(detail)}\n")
+        sys.stderr.write(f"mcq-report: error bad_input: {_one_line(str(e))}\n")
         return EXIT_TOOL_ERROR
 
 
