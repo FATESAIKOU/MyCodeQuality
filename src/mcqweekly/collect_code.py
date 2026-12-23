@@ -453,15 +453,23 @@ def _load_offline_manifest(manifest_path: Path) -> dict:
     return data
 
 
+def _keep_list_error(list_errors: dict[str, dict], repo: str, list_record: dict | None) -> None:
+    """#130: a failed listing that carries a record goes to run.json's list_errors; a stop leaves no entry at all."""
+    if list_record is not None:
+        list_errors[repo] = list_record
+
+
 def _collect_online(
     repos: list[str],
     collect_from: datetime.datetime,
     collect_to: datetime.datetime,
     collector: CodeCollector,
     counting: Counting,
+    list_errors: dict[str, dict],
     max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
     max_targets_per_repo: int = DEFAULT_MAX_TARGETS_PER_REPO,
 ) -> tuple[dict[str, list[dict]], dict[str, int], dict[str, str], str | None, dict[str, list[str]]]:
+    """One pass over the repos. list_errors (#130) is filled in place in the caller's dict, so it is not handed back."""
     candidates: dict[str, list[dict]] = {}
     candidates_skipped: dict[str, int] = {repo: 0 for repo in repos}
     targets_skipped: dict[str, list[str]] = {}
@@ -469,10 +477,11 @@ def _collect_online(
     abort_reason: str | None = None
     for idx, repo in enumerate(repos):
         try:
-            items, err = list_artifacts(counting, repo)
+            items, err, list_record = list_artifacts(counting, repo)
             if err is not None:
                 repo_reasons[repo] = err
                 candidates[repo] = []
+                _keep_list_error(list_errors, repo, list_record)
                 continue
             chosen, all_expired, skipped, skipped_targets = choose_code_artifacts_detailed(
                 repo,
@@ -614,9 +623,11 @@ def _prepare_collection(
     min_remaining: int,
     time_func,
     sleeper,
+    list_errors: dict[str, dict],
     max_candidates_per_week: int = DEFAULT_MAX_CANDIDATES_PER_WEEK,
     max_targets_per_repo: int = DEFAULT_MAX_TARGETS_PER_REPO,
 ) -> tuple[Counting | None, CodeCollector, dict, dict[str, int], dict, str | None, dict[str, list[str]]]:
+    """Build the runner, the collector and the candidate map for this run. list_errors (#130) is filled in place online."""
     if offline:
         mdata = _load_offline_manifest(manifest_path)
         return (
@@ -649,6 +660,7 @@ def _prepare_collection(
         collect_to,
         collector,
         counting,
+        list_errors,
         max_candidates_per_week=max_candidates_per_week,
         max_targets_per_repo=max_targets_per_repo,
     )
@@ -690,9 +702,11 @@ def run_collect_code(
         ensure_private_dir(work_dir / sub)
     manifest_path = work_dir / "manifests" / f"code-{manifest_key(collect_from, collect_to, repos)}.json"
 
+    # #130: list_errors is filled in place by the online pass; --offline sends no gh call, so it stays empty there.
+    list_errors: dict[str, dict] = {}
     counting, collector, candidates, candidates_skipped, repo_reasons, abort_reason, targets_skipped = _prepare_collection(
         offline, manifest_path, work_dir, repos, collect_from, collect_to,
-        runner, bytes_runner, min_interval, min_remaining, time_func, sleeper,
+        runner, bytes_runner, min_interval, min_remaining, time_func, sleeper, list_errors,
         max_candidates_per_week=max_candidates_per_week,
         max_targets_per_repo=max_targets_per_repo,
     )
@@ -743,6 +757,8 @@ def run_collect_code(
     }
     if targets_skipped:
         run_meta["targets_skipped"] = targets_skipped
+    if list_errors:
+        run_meta["list_errors"] = list_errors
     replace_atomically(run_dir / "run.json", render(run_meta))
     _publish_run_and_manifest(
         work_dir, run_dir, manifest_path, window, repos, candidates, repo_reasons, abort_reason, collector, offline, collect_only

@@ -13,13 +13,29 @@ from mcqreport.common import ToolError, parse_utc
 from taskquality.fetch import invoke_runner
 from mcqweekly.errors import TOOL_ERRORS
 from mcqweekly.fsio import fsync_dir
-from mcqweekly.pacing import RateLimitStop
+from mcqweekly.pacing import QuotaStop, RateLimitStop
 
 SAFE_FILE_RE = re.compile(r"[A-Za-z0-9._-]+")
 MAX_ZIP_BYTES = 32 * 2**20
 MAX_MEMBER_BYTES = 16 * 2**20
 MAX_TOTAL_BYTES = 32 * 2**20
 LIST_ARGV = ["gh", "api", "--paginate", "repos/{repo}/actions/artifacts?per_page=100"]
+# #130: the closed vocabularies behind run.json's list_errors. `summary` is built from these only, so no stderr text is
+# ever copied into a published file (whitelist, not masking).
+RUNNER_ERROR_CODES = frozenset({"gh_unavailable", "gh_failed"})
+BAD_OUTPUT_CODES = frozenset({"bad_json", "bad_shape", "bad_time"})
+HTTP_STATUS_RE = re.compile(r"http(?:/\d(?:\.\d)?)?\s*(\d{3})")
+NETWORK_MARKERS = (
+    "could not resolve host",
+    "dial tcp",
+    "i/o timeout",
+    "connection refused",
+    "connection reset",
+    "tls handshake",
+    "proxyconnect",
+    "temporary failure in name resolution",
+)
+AUTH_MARKERS = ("authentication failed", "bad credentials", "requires authentication", "invalid token")
 
 
 class ArtifactFail(Exception):
@@ -65,21 +81,49 @@ def parse_artifact_pages(stdout: str) -> list[dict]:
     return items
 
 
-def list_artifacts(counting, repo: str) -> tuple[list[dict] | None, str | None]:
-    """One paginated REST listing per repo. Rate limits propagate (RateLimitStop); other failures are repo-level."""
+def gh_failure_summary(stderr: str) -> str:
+    """One word from a closed vocabulary for a failed gh call; any input returns a word and never raises (#130 C-5).
+
+    Only stderr is read (stdout is never looked at), and nothing but the vocabulary leaves this function."""
+    text = stderr.lower() if isinstance(stderr, str) else ""
+    match = HTTP_STATUS_RE.search(text)
+    if match is not None:
+        status = int(match.group(1))
+        if 100 <= status <= 599:
+            return f"HTTP {status}"
+    if any(marker in text for marker in NETWORK_MARKERS):
+        return "network"
+    if any(marker in text for marker in AUTH_MARKERS):
+        return "auth"
+    return "other"
+
+
+def _runner_error_record(code) -> dict:
+    return {"kind": "runner_error", "exit_code": None, "summary": code if code in RUNNER_ERROR_CODES else "gh_failed"}
+
+
+def _bad_output_record(code) -> dict:
+    return {"kind": "bad_output", "exit_code": None, "summary": code if code in BAD_OUTPUT_CODES else "bad_output"}
+
+
+def list_artifacts(counting, repo: str) -> tuple[list[dict] | None, str | None, dict | None]:
+    """One paginated REST listing per repo. Stops propagate (RateLimitStop and QuotaStop); other failures are repo-level.
+
+    Third value (#130): None on success, else {"kind", "exit_code", "summary"} for run.json's list_errors.
+    items is None <=> reason == "list_failed" <=> the third value is not None; the reason string itself is unchanged."""
     argv = [part.format(repo=repo) for part in LIST_ARGV]
     try:
-        stdout, _stderr, code = invoke_runner(counting, argv)
-    except RateLimitStop:
+        stdout, stderr, code = invoke_runner(counting, argv)
+    except (RateLimitStop, QuotaStop):
         raise
-    except TOOL_ERRORS:
-        return None, "list_failed"
+    except TOOL_ERRORS as e:
+        return None, "list_failed", _runner_error_record(getattr(e, "code", None))
     if code != 0:
-        return None, "list_failed"
+        return None, "list_failed", {"kind": "exit_nonzero", "exit_code": int(code), "summary": gh_failure_summary(stderr)}
     try:
-        return parse_artifact_pages(stdout), None
-    except TOOL_ERRORS:
-        return None, "list_failed"
+        return parse_artifact_pages(stdout), None, None
+    except TOOL_ERRORS as e:
+        return None, "list_failed", _bad_output_record(getattr(e, "code", None))
 
 
 def _tighten(path: Path) -> None:

@@ -9,6 +9,7 @@ import pytest
 
 from mcqreport.common import ToolError
 from mcqweekly import _artifacts, collect
+from mcqweekly.pacing import QuotaStop, RateLimitStop
 
 MOVED_NAMES = (
     "LIST_ARGV",
@@ -30,6 +31,34 @@ MOVED_NAMES = (
 def test_collect_reexports_match_artifacts_module():
     for name in MOVED_NAMES:
         assert getattr(collect, name) is getattr(_artifacts, name), name
+
+
+@pytest.mark.parametrize("stderr, expected", [
+    ("gh: Resource not accessible by integration (HTTP 403)", "HTTP 403"),  # the real gh shape
+    ("HTTP 404 Not Found", "HTTP 404"),                                        # no parentheses
+    ("HTTP/1.1 407 Proxy Authentication Required", "HTTP 407"),               # a proxy status line
+    ("HTTP 999 nonsense", "other"),                                           # outside 100-599
+    ("gh: Could not resolve host: github.com", "network"),
+    ("dial tcp 127.0.0.1:443: i/o timeout", "network"),
+    ("TLS handshake timeout", "network"),
+    ("gh: Bad credentials", "auth"),
+    ("", "other"),
+    ("gh: something nobody has seen before", "other"),
+    (None, "other"),  # C-5: any input returns a word, none raises
+])
+def test_gh_failure_summary_vocabulary(stderr, expected):
+    """C-5 (#130): stderr in, one closed-vocabulary word out; the text itself is never returned."""
+    assert _artifacts.gh_failure_summary(stderr) == expected
+
+
+@pytest.mark.parametrize("stop", [RateLimitStop, QuotaStop])
+def test_c130i_a_stop_propagates_out_of_list_artifacts(stop):
+    """C-3 (#130): a stop is a stop, not a listing failure — it is re-raised, so it can never become a list_errors entry."""
+    def runner(_argv):
+        raise stop()
+
+    with pytest.raises(stop):
+        _artifacts.list_artifacts(runner, "acme/alpha")
 
 
 def _make_zip_bytes(entries: list[tuple[str, bytes]]) -> bytes:
