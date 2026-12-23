@@ -250,6 +250,7 @@ class Collector:
         self.outside = 0  # artifacts whose ticket is outside the c/d population (M3)
         self.unfiltered = False  # a repo was taken with no population on record (no check online, or an old manifest offline)
         self.listed: dict[str, dict] = {}  # lowercase repo -> {"repo", "artifacts", "population"?} for successful listings only
+        self.list_errors: dict[str, dict] = {}  # repo -> {"kind", "exit_code", "summary"} for this run's failed listings (#130)
         self.downloads = 0
         self.cache_hits = 0
         self.artifact_count = 0
@@ -297,10 +298,14 @@ class Collector:
             raise
 
     # --- per repo -------------------------------------------------------------------
-    def process_repo(self, repo: str, items: list[dict] | None, failure: str | None, saved: dict | None = None) -> None:
-        """saved (offline only): this repo's population record from the manifest; None when the manifest has none."""
+    def process_repo(self, repo: str, items: list[dict] | None, failure: str | None, saved: dict | None = None,
+                     list_record: dict | None = None) -> None:
+        """saved (offline only): this repo's population record from the manifest; None when the manifest has none.
+        list_record (online only, #130): this repo's list_errors entry when its artifact listing failed, else None."""
         if items is None:
             self.repo_reasons.append({"repo": repo, "reason": failure})
+            if list_record is not None:
+                self.list_errors[repo] = list_record
             return
         if self.offline:
             record = saved
@@ -475,8 +480,8 @@ def run_collect(
                     collector.process_repo(repo, rec["artifacts"], None, saved=rec.get("population"))
                 continue
             pacer.ensure_quota()
-            items, failure = list_artifacts(counting, repo)
-            collector.process_repo(repo, items, failure)
+            items, failure, list_record = list_artifacts(counting, repo)
+            collector.process_repo(repo, items, failure, list_record=list_record)
         except (RateLimitStop, QuotaStop) as e:
             abort_reason = e.code
             collector.repo_reasons.append({"repo": repo, "reason": abort_reason})
@@ -568,5 +573,7 @@ def _publish_collect(collector, repos, lo, hi, work_dir, runs, table_api, pacer,
         "missing_check": "skipped" if offline else ("on" if missing_check else "off"),
         "exit_code": exit_code,
     }
+    if collector.list_errors:
+        run["list_errors"] = collector.list_errors
     publish(work_dir, runs, None, collector.reports, table, md, run)
     return exit_code

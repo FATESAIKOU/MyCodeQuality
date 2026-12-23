@@ -1108,3 +1108,47 @@ def test_corrupt_commit_cache_unlinked_and_rewritten(tmp_path, monkeypatch):
     assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], FakeGh(arts, zips, commits)) == 0
     assert cfile in unlinked
     assert json.loads(cfile.read_text())["committed_at"] == COMMIT_CURR
+
+
+# ---- #130 C-1..C-3, C-9: run.json's list_errors for collect-code -----------------------------------
+
+class MissingGh(FakeGh):
+    """R1's artifact listing raises FileNotFoundError, as a runner with no gh on PATH would."""
+
+    def __call__(self, argv):
+        if len(argv) >= 4 and argv[2] == "--paginate" and f"repos/{R1}/" in argv[3]:
+            self.calls.append(list(argv))
+            raise FileNotFoundError(2, "No such file or directory", "gh")
+        return super().__call__(argv)
+
+
+def test_c130f_a_runner_error_is_one_entry_with_the_self_coded_summary(tmp_path):
+    """C-3: an exception out of the listing is runner_error, carries no exit code, and keeps gh_unavailable."""
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    gh = MissingGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], gh) == 3
+    run_meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert run_meta["list_errors"] == {R1: {"kind": "runner_error", "exit_code": None, "summary": "gh_unavailable"}}
+    assert run_meta["repo_reasons"][R1] == "list_failed"
+    report = json.loads((work / "runs" / "001" / "arch-weekly.json").read_text())
+    assert next(r for r in report["repos"] if r["repo"] == R1)["status"] == "missing_artifact"
+
+
+def test_c130g_a_fully_successful_collect_code_has_no_list_errors_key(tmp_path):
+    """C-1: absent (not {}) on a clean run, with and without --collect-only."""
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    gh = FakeGh(arts, zips, commits)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], gh) == 0
+    assert "list_errors" not in json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--collect-only", "--min-interval", "0"], gh) == 0
+    assert "list_errors" not in json.loads((work / "runs" / "002" / "run.json").read_text())
+
+
+def test_c130h_a_rate_limit_stop_leaves_no_entry_and_keeps_its_reason(tmp_path):
+    """C-3: RateLimitStop propagates instead of becoming list_failed, so no repo gets an entry."""
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    gh = FakeGh(arts, zips, commits, rate_limit_at=2)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], gh) == 3
+    run_meta = json.loads((work / "runs" / "001" / "run.json").read_text())
+    assert "list_errors" not in run_meta
+    assert run_meta["repo_reasons"][R2] == "rate_limited"

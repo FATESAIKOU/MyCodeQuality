@@ -59,7 +59,21 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 - 每個 repo 列表之前、每次下載之前，查 core remaining；低於 `--min-remaining`（預設 2500）就睡到 reset 再查，最多暫停 3 次。`rate_limit` 查詢本身不計入 gh_calls，也不受間隔限制。
 - **rate limit**（429、含 rate limit 的 403、GraphQL RATE_LIMITED）→ 立即中止、不重試；尚未完成的 repo 記 `{"repo", "reason": "rate_limited"}`；下載途中被擋時，該 repo 還沒處理的單（含正在下載的那一張）各記 `{"ticket", "reason": "rate_limited"}`。已有的結果照常發佈，exit 3。一般的 403（權限不足）只讓該 repo 記 `list_failed`，其餘照跑。
 - 一週估計：6～7 次列表＋約 400 次下載＋7 次 issue list，約 420 次 REST，在 `--min-interval 3` 下約 21 分鐘；全部命中快取時下載為 0 次。
-- run.json 記 `gh_calls`、`gh_api_calls`、`downloads`、`cache_hits`、`rate_limit_waits`（額度暫停次數）、`rate_limit_stop`（中止原因或 `null`）、`quota_checks`、`min_interval`、`min_remaining`、`missing_check`、`artifacts`。
+- run.json 記 `gh_calls`、`gh_api_calls`、`downloads`、`cache_hits`、`rate_limit_waits`（額度暫停次數）、`rate_limit_stop`（中止原因或 `null`）、`quota_checks`、`min_interval`、`min_remaining`、`missing_check`、`artifacts`；`list_errors`（選填，僅列表失敗時，見下一節）。
+
+### `list_failed` 的診斷欄位（#130）
+
+`run.json` 的 artifact 列表失敗不再只有一個字串：`collect` 與 `collect-code` 在**至少一個 repo 的列表失敗**時，於 `run.json` 加一個選填的頂層鍵 `list_errors`：
+
+    "list_errors": {"acme/widgets": {"kind": "exit_nonzero", "exit_code": 1, "summary": "HTTP 403"}}
+
+- 鍵是 repo 的原樣拼法（與同檔 `repos`、`repo_reasons` 相同），每鍵恰一筆；沒有失敗時整個鍵不出現。
+- `kind`：`runner_error`（gh 執行不起來）、`exit_nonzero`（gh 結束碼非 0）、`bad_output`（回傳不是可解析的 artifact 分頁）。
+- `exit_code`：只有 `exit_nonzero` 有值（gh 的結束碼），其餘為 `null`。
+- `summary`：封閉詞彙，不搬 stderr 原文——`HTTP <nnn>`／`network`／`auth`／`other`（`exit_nonzero`）、`gh_unavailable`／`gh_failed`（`runner_error`）、`bad_json`／`bad_shape`／`bad_time`／`bad_output`（`bad_output`）；判定只讀 stderr，不看 stdout。
+- 只影響診斷：`repo_reasons`、`incomplete_reasons`、`failed`、manifest、`table.*`、`out.json`、`artifacts.json`、`arch-weekly.*` 都不含此欄，exit code 不變。`--offline` 零 gh，`list_errors` 不出現；`collect-arch-delta` 沒有此欄。
+- 母體（`gh issue list`）失敗仍記 `list_failed` 但不產生條目：`repo_reasons` 有 `list_failed` 而 `list_errors` 沒有＝母體查詢失敗。
+- `summary` 是給人看的；機器判斷請用 `kind` 與 `exit_code`。
 
 ### 與 run 的關係
 
@@ -172,6 +186,7 @@ mcq-weekly collect-code \
 - `--offline` 零 `gh` 呼叫，僅使用已儲存的 `manifests/code-<key>.json`、`<work>/artifacts/<id>/` 與 `<work>/commits/`（不重新截斷）。
 - `--max-candidates-per-week K`（整數 `1`–`50`，預設 `5`；非法 → exit 2 `bad_arguments`）：先依 `artifact_name` 去重，再依 `(repo, target, 名稱日期所屬 ISO 週)` 分組，每組只保留 `created_at` 最新的 `K` 份（同分時 `artifact_name` 升冪）；其餘不下載、不查 commits，計入 `run.json` 的 `candidates_skipped`（每 repo 一個計數，為該 repo 所有 target 被丟份數之和）。注意：上限依 `created_at` 截斷，而 arch-weekly 依 `committed_at` 選取；兩者順序不一致，且同一 (repo, target, ISO 週) 的候選數超過上限時，`committed_at` 最新者可能不在收集結果中。
 - `--max-targets-per-repo N`（整數 `1`–`50`，預設 `8`；非法 → exit 2 `bad_arguments`）：每 repo 最多收集 N 個 target（依名稱字典序）；超出者不收集，列入 `run.json` 的 `targets_skipped`（`{repo: [target…]}`，只含非空者）並使 exit 為 3，stderr 每個 repo 印一行 `warning:`。`--offline` 不重新截斷，不計 `targets_skipped`。單 target 或 target 數不超過 N 的 repo 行為與輸出不變。
+- `run.json` 的 `list_errors`（選填）與 `collect` 同形狀，見「`list_failed` 的診斷欄位（#130）」。
 - `collect` 與 `collect-code` 各自使用獨立的 `--work` 目錄。
 
 ### `--work` 佈局

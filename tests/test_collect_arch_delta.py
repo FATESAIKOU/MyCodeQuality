@@ -627,3 +627,17 @@ def test_m36_consecutive_prs_download_each_point_once(tmp_path):
     assert statuses == ["ok", "ok", "ok"]
     downloads = [c for c in fake.calls if len(c) >= 3 and c[1] == "api" and c[2].endswith("/zip")]
     assert len(downloads) == 4
+
+
+# ---- #130 C-9: the listing cache and run.json are untouched here ----------------------------------
+
+def test_c130_listing_cache_keeps_only_items_and_error(tmp_path):
+    """C-9: collect-arch-delta drops the third value; its cache stays {"items", "error"} and its run.json gains no key."""
+    work, fake = _single_pr_work(tmp_path)
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    caches = list((work / "arch-delta-cache").glob("artifacts-*.json"))
+    assert len(caches) == 1
+    doc = json.loads(caches[0].read_text(encoding="utf-8"))
+    assert set(doc) == {"items", "error"}
+    assert doc["error"] is None
+    assert "list_errors" not in json.loads((work / "runs" / "001" / "run.json").read_text(encoding="utf-8"))

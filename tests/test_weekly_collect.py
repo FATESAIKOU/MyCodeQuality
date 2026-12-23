@@ -1172,6 +1172,7 @@ def test_fix2_issue_list_failure_takes_no_artifact_even_when_one_is_published(tm
     assert t["rows"] == [] and gh.byte_calls == []
     assert t["incomplete_reasons"] == [{"repo": R1, "reason": "list_failed"}]
     assert run_of(tmp_path)["exit_code"] == 3
+    assert "list_errors" not in run_of(tmp_path)  # #130 C-2: a population failure leaves no entry
 
 
 def test_fix2_truncated_closed_list_takes_no_artifact_even_when_one_is_published(tmp_path):
@@ -1440,3 +1441,97 @@ def test_i101_collect_reuses_snapshot_without_jobs_calls(tmp_path):
     assert not any("/jobs" in call[2] for call in gh.calls if len(call) > 2)
     assert not any("/jobs" in call[2] for call in gh.byte_calls if len(call) > 2)
     assert "| 181 | 4 |" in (run_dir(tmp_path) / "table.md").read_text(encoding="utf-8")
+
+
+# ---- #130 C-1..C-8: run.json's list_errors (a whitelist summary of a failed artifact listing) --------------------
+
+C130_STDERR = "gh: Resource not accessible by integration (HTTP 403)"
+
+
+def c130_gh(code: int = 1, stderr: str = C130_STDERR) -> FakeGh:
+    """R1's artifact listing fails with this exit code and stderr; R2 lists and takes one artifact normally."""
+    return FakeGh(listing={R1: ("", stderr, code), R2: listed_ok(artifact_row(700, task_name(R2, 1)))},
+                  zips={700: artifact_zip(R2, 1)},
+                  issues={R2: [issue_row(1, CLOSED)]})
+
+
+C130_RUN_KEYS = {
+    "kind", "schema_version", "command", "tool_version", "window", "repos", "artifacts", "downloads", "cache_hits",
+    "failed", "prs", "gh_calls", "gh_api_calls", "rate_limit_waits", "rate_limit_stop", "quota_checks", "min_interval",
+    "min_remaining", "missing_check", "exit_code",
+}
+
+
+@pytest.mark.parametrize("code", [1, 2, -9])
+def test_c130a_a_failed_listing_is_one_exit_nonzero_entry_with_the_gh_exit_code(tmp_path, code):
+    """C-1 / C-2 / C-4 / C-7: one entry per failed listing, three keys, the gh exit code as a plain int."""
+    assert collect(tmp_path, c130_gh(code), repos=(R1, R2)) == 3
+    run = run_of(tmp_path)
+    assert set(run["list_errors"]) == {R1}
+    assert run["list_errors"][R1] == {"kind": "exit_nonzero", "exit_code": code, "summary": "HTTP 403"}
+    assert len(run["list_errors"][R1]) == 3
+    assert type(run["list_errors"][R1]["exit_code"]) is int
+    assert set(run) == C130_RUN_KEYS | {"list_errors"}
+    assert run["repos"] == [R1, R2]  # the key is the repo's own spelling, not lowercased
+    reasons = {r["repo"]: r["reason"] for r in table_of(tmp_path)["incomplete_reasons"] if "repo" in r}
+    assert reasons[R1] == "list_failed"
+    assert [row["ticket"] for row in table_of(tmp_path)["rows"]] == [f"{R2}#1"]  # the other repo is unaffected
+
+
+def test_c130b_unparsable_listing_is_bad_output_with_a_null_exit_code(tmp_path):
+    """C-3: a ToolError out of parse_artifact_pages is bad_output, and only exit_nonzero carries an exit code."""
+    assert collect(tmp_path, FakeGh(listing={R1: ("{not-json", "", 0)})) == 3
+    assert run_of(tmp_path)["list_errors"] == {R1: {"kind": "bad_output", "exit_code": None, "summary": "bad_json"}}
+
+
+# Synthetic secrets, spelled out by concatenation so no scanner reads them as a real credential.
+C130_TOKEN = "gh" + "p_" + "A" * 36
+C130_PAT = "github" + "_pat_" + "B" * 30
+C130_BEARER = "C" * 32
+C130_USERINFO = "D" * 32
+C130_RANDOM = "E" * 40
+C130_SECRETS = (C130_TOKEN, C130_PAT, C130_BEARER, C130_USERINFO, C130_RANDOM)
+C130_CREDENTIAL_STDERR = (
+    f"gh: bad credentials {C130_TOKEN} {C130_PAT}\n"
+    f"Authorization: Bearer {C130_BEARER}\n"
+    f"https://x-access-token:{C130_USERINFO}@github.com/acme/alpha/actions?token={C130_BEARER}\n"
+    f"{C130_RANDOM}\n"
+)
+
+
+def test_c130c_credentials_in_the_listing_stderr_never_reach_run_json(tmp_path):
+    """C-6: summary is built from a closed vocabulary, so not one byte of stderr or its markers is published."""
+    assert collect(tmp_path, FakeGh(listing={R1: ("", C130_CREDENTIAL_STDERR, 1)})) == 3
+    text = (run_dir(tmp_path) / "run.json").read_text(encoding="utf-8")
+    for secret in C130_SECRETS:
+        assert secret not in text
+        assert secret[:8] not in text
+    for marker in ("gh" + "p_", "github" + "_pat_", "Bearer", "x-access-token"):
+        assert marker not in text
+    assert run_of(tmp_path)["list_errors"][R1]["summary"] == "auth"
+
+
+def test_c130d_a_fully_successful_collect_has_no_list_errors_key(tmp_path):
+    """C-1 / C-7: the key is absent (not {}), and the rest of run.json is exactly the keys it always had."""
+    gh = FakeGh(listing={R1: listed_ok(artifact_row(701, task_name(R1, 1)))},
+                zips={701: artifact_zip(R1, 1)}, issues={R1: [issue_row(1, CLOSED)]})
+    assert collect(tmp_path, gh) == 0
+    run = run_of(tmp_path)
+    assert "list_errors" not in run
+    assert set(run) == C130_RUN_KEYS
+    assert run["exit_code"] == 0
+
+
+def test_c130e_offline_replay_reports_no_list_errors_and_sends_no_gh_call(tmp_path):
+    """C-8: --offline sends nothing and cannot report a listing failure; the replay's reasons and rows are unchanged."""
+    assert collect(tmp_path, c130_gh(), repos=(R1, R2)) == 3
+    online = table_of(tmp_path)
+    silent = FakeGh()
+    assert collect(tmp_path, silent, repos=(R1, R2), extra=["--offline"]) == 3
+    assert silent.calls == [] and silent.byte_calls == []
+    run = run_of(tmp_path, n="002")
+    assert "list_errors" not in run
+    assert set(run) == C130_RUN_KEYS
+    replay = table_of(tmp_path, n="002")
+    assert replay["incomplete_reasons"] == online["incomplete_reasons"]
+    assert replay["rows"] == online["rows"]

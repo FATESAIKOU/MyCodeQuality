@@ -187,7 +187,7 @@ class _Engine:
                     raise ArtifactFail("api", "bad_cache")
                 self.listings[repo] = (saved["items"], saved.get("error"))
             else:
-                items, err = list_artifacts(self.counting, repo)
+                items, err, _list_record = list_artifacts(self.counting, repo)
                 replace_atomically(self.cache_dir / f"{key}.json", render({"items": items, "error": err}))
                 self.listings[repo] = (items, err)
         return self.listings[repo]
