@@ -207,8 +207,12 @@ def render_md(out) -> str:
 
 
 def _write_text(path, text) -> None:
-    with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
+    """A write error is one fixed label: neither the path nor the OSError text can reach stderr (C-14)."""
+    try:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+    except OSError:
+        raise ToolError("write_failed", "cannot write output") from None
 
 
 def write_outputs(args, reports) -> None:

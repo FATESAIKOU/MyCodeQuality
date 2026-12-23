@@ -312,6 +312,29 @@ def test_C14_roster_conflict_error_names_no_login(tmp_path, capsys):
     assert not re.search(r"acme-bot-1|acme-bot-2|acme-human-9", err, re.IGNORECASE)
 
 
+def test_C14_out_write_failure_names_no_path_and_no_repo(tmp_path, capsys):
+    """A failed --out write is one fixed line: the path itself can carry a repo name (C-14)."""
+    work = _work(tmp_path)
+    out = tmp_path / "AcMe" / "RePo-A" / "out.json"  # the parent directory does not exist
+    rc, err = _run(_argv(work, out=str(out)), capsys)
+    assert rc == 2 and "write_failed" in err
+    assert "acme" not in err.lower() and "no such file" not in err.lower()
+    assert not (work / "skill-effect.md").exists()
+
+
+def test_C14_oserror_without_strerror_prints_a_fixed_label_not_none(tmp_path, capsys, monkeypatch):
+    """OSError("detail") carries strerror None; the skill-effect path must not print it."""
+    work = _work(tmp_path)
+
+    def fail(args, reports):
+        raise OSError("AcMe/RePo-A: synthetic failure")
+
+    monkeypatch.setattr(cli.skill_effect_cli, "write_outputs", fail)
+    rc, err = _run(_argv(work), capsys)
+    assert rc == 2 and "unreadable: file error" in err
+    assert "none" not in err.lower() and "acme" not in err.lower()
+
+
 # ---- C-15: cutover time format ----
 
 def test_C15_cutover_without_z_is_exit_2(tmp_path, capsys):
@@ -487,6 +510,10 @@ def test_C9_C17_summary_counts_and_shared_nulls(tmp_path, capsys):
     summary, groups = out["summary"], out["groups"]
     assert out["schema_version"] == 2
     assert summary["merged_prs"] == sum(groups[g]["n"] for g in ("with", "without", "shared", "unattributed"))
+    assert summary["with_n"] == groups["with"]["n"]
+    assert summary["without_n"] == groups["without"]["n"]
+    assert summary["shared_n"] == groups["shared"]["n"] == 1
+    assert summary["unattributed_n"] == groups["unattributed"]["n"]
     assert groups["shared"] == {"n": 1}
     assert summary["null_by_reason"]["diff_lines"] == {"pr_meta_null": 1}
     assert summary["unjoined_prs"] == 1

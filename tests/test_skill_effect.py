@@ -1,6 +1,6 @@
 """#194 PR-1: contracts C-2..C-7, C-15, C-17 of the skill-effect pure functions.
 
-Everything is synthetic: repo acme/widgets, workers w1 and w2, logins acme-bot-1 and acme-bot-2.
+Everything is synthetic: repos acme/widgets and acme/repo-b, workers w1 and w2.
 """
 
 import copy
@@ -39,9 +39,8 @@ def arch_ticket(rows, ticket="acme/widgets#1"):
     return {"ticket": ticket, "prs": rows}
 
 
-def meta_row(num, login, additions=10, deletions=3, repo="acme/widgets"):
-    return {"pr": f"{repo}#{num}", "author_login": login, "additions": additions, "deletions": deletions,
-            "base_sha": None}
+def meta_row(num, additions=10, deletions=3, repo="acme/widgets"):
+    return {"pr": f"{repo}#{num}", "additions": additions, "deletions": deletions, "base_sha": None}
 
 
 def scenario():
@@ -52,7 +51,7 @@ def scenario():
         pr_entry(12, merged_at="2026-11-21T00:00:00Z", repo="acme/other"),
     ])]
     arch = [arch_ticket([arch_row(10), arch_row(11), arch_row(12)])]
-    meta = {"prs": [meta_row(10, "acme-bot-1"), meta_row(11, "acme-bot-1"), meta_row(12, "acme-human-9", repo="acme/other")]}
+    meta = {"prs": [meta_row(10), meta_row(11), meta_row(12, repo="acme/other")]}
     return reports, arch, meta
 
 
@@ -118,14 +117,14 @@ def test_C3_merged_at_at_or_after_skill_from_is_with_and_before_is_without():
 def test_C3_boundary_is_inclusive_and_created_at_is_ignored():
     reports = [report([pr_entry(20, merged_at="2026-11-20T03:00:00Z", created_at="2026-11-19T00:00:00Z")])]
     rows, _ = se.join_population(reports, [arch_ticket([arch_row(20)])],
-                                 {"prs": [meta_row(20, "acme-bot-1")]})
+                                 {"prs": [meta_row(20)]})
     groups = se.attribute(rows, se.load_roster(ROSTER), cutover_index())
     assert [r["pr"] for r in groups["with"]] == ["acme/widgets#20"]
 
 
 def test_C3_null_skill_from_puts_every_pr_of_that_worker_in_without():
     reports = [report([pr_entry(30, merged_at="2099-01-01T00:00:00Z", repo="acme/repo-b")])]
-    rows, _ = se.join_population(reports, [arch_ticket([arch_row(30)])], {"prs": [meta_row(30, "acme-bot-2", repo="acme/repo-b")]})
+    rows, _ = se.join_population(reports, [arch_ticket([arch_row(30)])], {"prs": [meta_row(30, repo="acme/repo-b")]})
     groups = se.attribute(rows, se.load_roster(ROSTER), cutover_index())
     assert [r["pr"] for r in groups["without"]] == ["acme/repo-b#30"]
     assert groups["with"] == []
@@ -149,7 +148,7 @@ def test_C4_null_is_in_neither_num_nor_den():
 
 def test_C4_null_is_counted_by_reason_in_summary():
     reports = [report([pr_entry(40, first=None, ci=None)])]
-    rows, _ = se.join_population(reports, [arch_ticket([arch_row(40)])], {"prs": [meta_row(40, "acme-bot-1")]})
+    rows, _ = se.join_population(reports, [arch_ticket([arch_row(40)])], {"prs": [meta_row(40)]})
     summary = se.summarize(rows)
     assert summary["first_review_pass"] == {"n": 0, "num": 0, "den": 0, "null_rows": 1, "sample_sufficient": False}
     assert summary["null_by_reason"]["first_review_pass"] == {"report_null": 1}
@@ -255,15 +254,14 @@ def test_C15_non_utc_z_time_is_bad_time(value):
 def test_C17_owner_repo_case_is_normalised_before_joining():
     reports = [report([pr_entry(10, repo="Acme/Widgets")])]
     rows, unjoined = se.join_population(reports, [arch_ticket([arch_row(10)])],
-                                        {"prs": [meta_row(10, "acme-bot-1", repo="Acme/Widgets")]})
+                                        {"prs": [meta_row(10, repo="Acme/Widgets")]})
     assert rows[0]["arch_delta"] == 1.5 and unjoined == 0
 
 
 def test_C17_arch_pr_outside_population_is_unjoined_and_population_pr_without_row_is_no_arch_row():
     reports = [report([pr_entry(10), pr_entry(11)])]
     arch = [arch_ticket([arch_row(10), arch_row(99)])]
-    rows, unjoined = se.join_population(reports, arch, {"prs": [meta_row(10, "acme-bot-1"),
-                                                               meta_row(11, "acme-bot-1")]})
+    rows, unjoined = se.join_population(reports, arch, {"prs": [meta_row(10), meta_row(11)]})
     assert unjoined == 1
     by_pr = {r["pr"]: r for r in rows}
     assert by_pr["acme/widgets#11"]["arch_delta"] is None
@@ -273,15 +271,15 @@ def test_C17_arch_pr_outside_population_is_unjoined_and_population_pr_without_ro
 def test_C17_null_arch_value_keeps_the_row_status_as_reason():
     reports = [report([pr_entry(12)])]
     arch = [arch_ticket([arch_row(12, arch=None, legacy=None, status="transient")])]
-    rows, _ = se.join_population(reports, arch, {"prs": [meta_row(12, "acme-bot-1")]})
+    rows, _ = se.join_population(reports, arch, {"prs": [meta_row(12)]})
     assert rows[0]["legacy_delta_reason"] == "transient"
 
 
 def test_C17_pr_meta_keys_must_equal_the_population():
     reports = [report([pr_entry(13), pr_entry(14)])]
     arch = [arch_ticket([arch_row(13), arch_row(14)])]
-    missing = {"prs": [meta_row(13, "acme-bot-1")]}
-    extra = {"prs": [meta_row(13, "acme-bot-1"), meta_row(14, "acme-bot-1"), meta_row(15, "acme-bot-1")]}
+    missing = {"prs": [meta_row(13)]}
+    extra = {"prs": [meta_row(13), meta_row(14), meta_row(15)]}
     for meta in (missing, extra):
         with pytest.raises(ToolError) as exc:
             se.join_population(reports, arch, meta)
@@ -293,7 +291,7 @@ def test_C17_same_pr_in_two_tickets_selects_smallest_ticket_independent_of_order
                report([pr_entry(16, first=True)], ticket="acme/widgets#10")]
     arch = [arch_ticket([arch_row(16, arch=99)], ticket="acme/widgets#2"),
             arch_ticket([arch_row(16, arch=7)], ticket="ACME/widgets#10")]
-    meta = {"prs": [meta_row(16, "acme-bot-1")]}
+    meta = {"prs": [meta_row(16)]}
     for rs, ar in ((reports, arch), (reports[::-1], arch[::-1])):
         rows, unjoined = se.join_population(rs, ar, meta)
         assert len(rows) == 1 and rows[0]["first_review_pass"] is True
@@ -309,7 +307,7 @@ def test_C17_nonwinning_ticket_without_report_pr_is_unjoined(reverse):
                report([], ticket="acme/b#2")]
     arch = [arch_ticket([arch_row(7)], ticket="ACME/b#2")]
     rows, unjoined = se.join_population(reports[::-1] if reverse else reports, arch,
-                                       {"prs": [meta_row(7, "acme-bot-1", repo="acme/b")]})
+                                       {"prs": [meta_row(7, repo="acme/b")]})
     assert unjoined == 1
     assert rows[0]["arch_delta_reason"] == "no_arch_row"
 
@@ -317,7 +315,7 @@ def test_C17_same_integer_pr_twice_on_one_arch_ticket_is_duplicate_pr():
     reports = [report([pr_entry(17)])]
     arch = [arch_ticket([arch_row(17), arch_row(17)])]
     with pytest.raises(ToolError) as exc:
-        se.join_population(reports, arch, {"prs": [meta_row(17, "acme-bot-1")]})
+        se.join_population(reports, arch, {"prs": [meta_row(17)]})
     assert exc.value.code == "duplicate_pr"
 
 
@@ -331,7 +329,7 @@ def test_C17_open_prs_are_not_in_the_population():
 def test_C17_non_string_arch_status_is_unknown_and_never_crashes(status):
     reports = [report([pr_entry(22)])]
     arch = [arch_ticket([arch_row(22, arch=None, legacy=None, status=status)])]
-    rows, _ = se.join_population(reports, arch, {"prs": [meta_row(22, "acme-bot-1")]})
+    rows, _ = se.join_population(reports, arch, {"prs": [meta_row(22)]})
     assert rows[0]["arch_delta_reason"] == "unknown"
     assert se.summarize(rows)["null_by_reason"]["arch_delta"] == {"unknown": 1}
 
@@ -350,7 +348,7 @@ def test_M3_non_number_is_none(value):
 
 def test_M3_bool_additions_make_diff_lines_null():
     reports = [report([pr_entry(23)])]
-    meta = {"prs": [{**meta_row(23, "acme-bot-1"), "additions": True}]}
+    meta = {"prs": [{**meta_row(23), "additions": True}]}
     rows, _ = se.join_population(reports, [arch_ticket([arch_row(23)])], meta)
     assert rows[0]["diff_lines"] is None
 
@@ -365,13 +363,13 @@ def test_L3_non_finite_number_is_none(value):
 
 def test_C17_diff_lines_are_the_sum_of_additions_and_deletions():
     reports = [report([pr_entry(24)])]
-    rows, _ = se.join_population(reports, [arch_ticket([arch_row(24)])], {"prs": [meta_row(24, "acme-bot-1")]})
+    rows, _ = se.join_population(reports, [arch_ticket([arch_row(24)])], {"prs": [meta_row(24)]})
     assert rows[0]["diff_lines"] == 13
 
 
 def test_C17_diff_lines_null_when_either_side_is_missing():
     reports = [report([pr_entry(19)])]
-    meta = {"prs": [{**meta_row(19, "acme-bot-1"), "deletions": None}]}
+    meta = {"prs": [{**meta_row(19), "deletions": None}]}
     rows, _ = se.join_population(reports, [arch_ticket([arch_row(19)])], meta)
     assert rows[0]["diff_lines"] is None
     assert se.summarize(rows)["null_by_reason"]["diff_lines"] == {"pr_meta_null": 1}
@@ -380,7 +378,7 @@ def test_C17_diff_lines_null_when_either_side_is_missing():
 @pytest.mark.parametrize("merged_at", ["2026-11-21T00:00:00Z", "2026-11-28T00:00:00Z", "2027-01-01T00:00:00Z"])
 def test_C2_shared_reassignment_and_outside_window_are_counted_only(merged_at):
     reports = [report([pr_entry(101, merged_at=merged_at, repo="Acme/Shared")])]
-    rows, _ = se.join_population(reports, [], {"prs": [meta_row(101, None, additions=None, repo="ACME/SHARED")]})
+    rows, _ = se.join_population(reports, [], {"prs": [meta_row(101, additions=None, repo="ACME/SHARED")]})
     index = se.load_roster({"schema": se.ROSTER_KIND, "workers": {}, "shared_repos": ["acme/shared"]})
     groups = se.attribute(rows, index, {})
     assert len(groups["shared"]) == 1 and not groups["with"] and not groups["without"]
