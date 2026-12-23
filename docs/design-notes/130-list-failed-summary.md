@@ -22,7 +22,7 @@
 ```
 
 - 全成功、或 `--offline`：整個鍵**不存在**（不是 `{}`）。選填鍵「非空才寫」有前例（`collect-code` 的 `targets_skipped`）。
-- 鍵是 repo 的原樣拼法：與`--repos` 清單的拼法逐字相同；每鍵恰一筆；不轉小寫（`load_repos` 已擋大小寫重複）。
+- 鍵是 repo 的原樣拼法：與 `--repos` 清單的拼法逐字相同；每鍵恰一筆；不轉小寫（`load_repos` 已擋大小寫重複）。
 - 每個值**恰三鍵**：`kind`、`exit_code`、`summary`。
 
 | `kind` | 何時 | `summary` 值域 | 判定來源 |
@@ -62,7 +62,7 @@ def list_artifacts(counting, repo: str) -> tuple[list[dict] | None, str | None, 
 | 編號 | 契約 | 測試 |
 |---|---|---|
 | **C-1** | 當至少一個 repo 的 artifact 列表失敗且非 `--offline`，`run.json` 有頂層鍵 `list_errors`；其值為物件，每個值恰含 `kind`、`exit_code`、`summary` 三鍵，不多不少。全部成功或 `--offline` 時該鍵不存在（`"list_errors" not in run`），不是 `{}`。`run.json` 其餘鍵與 `schema_version` 不變。 | `test_c130a`（collect）、`test_c130d`（全成功）、`test_c130g`（collect-code 全成功） |
-| **C-2** | `set(list_errors)` == 該次執行中 `list_artifacts` 回 `"list_failed"` 的 repo 集；每個鍵與`--repos` 清單的拼法逐字相同；每 repo 恰一筆。**母體**（`gh issue list`）失敗造成的 `list_failed` 不產生條目——所以線上的 `collect` 中「`table.json` 的 `incomplete_reasons` 有 `list_failed` 而 `list_errors` 沒有」＝ 母體查詢失敗；`--offline` 一律沒有條目（`collect` 的離線重放遇到 manifest 沒有這個 repo 的條目時也記 `list_failed`）。 | `test_c130a` 的鍵集斷言；`test_fix2_issue_list_failure_takes_no_artifact_even_when_one_is_published` 的 `"list_errors" not in run` |
+| **C-2** | `set(list_errors)` == 該次執行中 `list_artifacts` 回 `"list_failed"` 的 repo 集；每個鍵與 `--repos` 清單的拼法逐字相同；每 repo 恰一筆。**母體**（`gh issue list`）失敗造成的 `list_failed` 不產生條目——所以線上的 `collect` 中「`table.json` 的 `incomplete_reasons` 有 `list_failed` 而 `list_errors` 沒有」＝ 母體查詢失敗；`--offline` 一律沒有條目（`collect` 的離線重放遇到 manifest 沒有這個 repo 的條目時也記 `list_failed`）。 | `test_c130a` 的鍵集斷言；`test_fix2_issue_list_failure_takes_no_artifact_even_when_one_is_published` 的 `"list_errors" not in run` |
 | **C-3** | 每次列表失敗恰有一個 `kind`，值在三者之內，對應固定：例外 → `runner_error`；`code != 0` → `exit_nonzero`；`parse_artifact_pages` 的 ToolError → `bad_output`。`RateLimitStop`／`QuotaStop` 造成的停止**不產生任何條目**，該 repo 的 `repo_reasons` 仍是 `rate_limited`／`quota_unknown`。 | `test_c130b`（bad_output）、`test_c130f`（runner_error）、`test_c130h`（限流）、`test_c130i`（兩種停止都由 `list_artifacts` 原樣往上丟）、既有限流與壞 JSON 測試 |
 | **C-4** | `kind == "exit_nonzero"` 時 `exit_code` 等於該次 gh 的結束碼，型別 `int`（bool 不算），可為負；其他 kind 為 `null`。 | `test_c130a` 用 1、2、-9 三個值參數化 |
 | **C-5** | `summary` 只能是 §1 表的值域之一（逐字、大小寫一致），單行 ASCII，長度 ≤ 16，無控制字元；`exit_nonzero` 的判定**只看 stderr**（stdout 不看、不存）；任何輸入都不拋例外（空字串 → `other`；`(HTTP 403)` 與 `HTTP 403` 都 → `HTTP 403`；`HTTP/1.1 407` → `HTTP 407`）。 | `test_gh_failure_summary_vocabulary`（`tests/test_artifacts_module.py`，表格化）、`test_c130j`（stdout 有 HTTP 碼也不算） |
