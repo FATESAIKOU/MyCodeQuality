@@ -298,14 +298,18 @@ class Collector:
             raise
 
     # --- per repo -------------------------------------------------------------------
+    def _note_list_failure(self, repo: str, failure: str | None, list_record: dict | None) -> None:
+        """A repo whose artifact listing failed: the reason as always, plus run.json's record when there is one (#130)."""
+        self.repo_reasons.append({"repo": repo, "reason": failure})
+        if list_record is not None:
+            self.list_errors[repo] = list_record
+
     def process_repo(self, repo: str, items: list[dict] | None, failure: str | None, saved: dict | None = None,
                      list_record: dict | None = None) -> None:
         """saved (offline only): this repo's population record from the manifest; None when the manifest has none.
         list_record (online only, #130): this repo's list_errors entry when its artifact listing failed, else None."""
         if items is None:
-            self.repo_reasons.append({"repo": repo, "reason": failure})
-            if list_record is not None:
-                self.list_errors[repo] = list_record
+            self._note_list_failure(repo, failure, list_record)
             return
         if self.offline:
             record = saved

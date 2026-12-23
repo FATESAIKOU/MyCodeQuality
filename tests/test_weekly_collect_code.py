@@ -1152,3 +1152,30 @@ def test_c130h_a_rate_limit_stop_leaves_no_entry_and_keeps_its_reason(tmp_path):
     run_meta = json.loads((work / "runs" / "001" / "run.json").read_text())
     assert "list_errors" not in run_meta
     assert run_meta["repo_reasons"][R2] == "rate_limited"
+
+
+def test_c130l_offline_replay_after_a_failed_listing_has_no_list_errors(tmp_path):
+    """C-8: --offline sends no gh call at all, so it cannot report the listing failure the online run saw."""
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    online = ["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"]
+    assert _run_cli(online, MissingGh(arts, zips, commits)) == 3
+    assert json.loads((work / "runs" / "001" / "run.json").read_text())["list_errors"]  # the online run did record one
+    silent = FakeGh()
+    assert _run_cli([*online, "--offline"], silent) == 3
+    assert silent.calls == []
+    run_meta = json.loads((work / "runs" / "002" / "run.json").read_text())
+    assert "list_errors" not in run_meta
+    assert run_meta["gh_calls"] == 0 and run_meta["gh_api_calls"] == 0
+    assert run_meta["repo_reasons"][R1] == json.loads((work / "runs" / "001" / "run.json").read_text())["repo_reasons"][R1]
+
+
+def test_c130m_list_errors_never_leaves_run_json(tmp_path):
+    """C-9: the manifest, artifacts.json, arch-weekly.json/md and out.json never carry the key."""
+    repos_file, work, arts, zips, commits = _setup_two_repo_env(tmp_path, include_prev=False)
+    assert _run_cli(["collect-code", "--repos", str(repos_file), "--week", WEEK, "--work", str(work), "--min-interval", "0"], MissingGh(arts, zips, commits)) == 3
+    run = work / "runs" / "001"
+    manifests = sorted((work / "manifests").glob("*.json"))
+    assert manifests
+    paths = [*manifests, run / "artifacts" / "artifacts.json", run / "arch-weekly.json", run / "arch-weekly.md", work / "out.json"]
+    for path in paths:
+        assert "list_errors" not in path.read_text(encoding="utf-8"), path

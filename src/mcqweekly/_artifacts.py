@@ -13,7 +13,7 @@ from mcqreport.common import ToolError, parse_utc
 from taskquality.fetch import invoke_runner
 from mcqweekly.errors import TOOL_ERRORS
 from mcqweekly.fsio import fsync_dir
-from mcqweekly.pacing import RateLimitStop
+from mcqweekly.pacing import QuotaStop, RateLimitStop
 
 SAFE_FILE_RE = re.compile(r"[A-Za-z0-9._-]+")
 MAX_ZIP_BYTES = 32 * 2**20
@@ -107,14 +107,14 @@ def _bad_output_record(code) -> dict:
 
 
 def list_artifacts(counting, repo: str) -> tuple[list[dict] | None, str | None, dict | None]:
-    """One paginated REST listing per repo. Rate limits propagate (RateLimitStop); other failures are repo-level.
+    """One paginated REST listing per repo. Stops propagate (RateLimitStop and QuotaStop); other failures are repo-level.
 
     Third value (#130): None on success, else {"kind", "exit_code", "summary"} for run.json's list_errors.
     items is None <=> reason == "list_failed" <=> the third value is not None; the reason string itself is unchanged."""
     argv = [part.format(repo=repo) for part in LIST_ARGV]
     try:
         stdout, stderr, code = invoke_runner(counting, argv)
-    except RateLimitStop:
+    except (RateLimitStop, QuotaStop):
         raise
     except TOOL_ERRORS as e:
         return None, "list_failed", _runner_error_record(getattr(e, "code", None))

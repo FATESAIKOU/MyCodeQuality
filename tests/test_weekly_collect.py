@@ -1535,3 +1535,19 @@ def test_c130e_offline_replay_reports_no_list_errors_and_sends_no_gh_call(tmp_pa
     replay = table_of(tmp_path, n="002")
     assert replay["incomplete_reasons"] == online["incomplete_reasons"]
     assert replay["rows"] == online["rows"]
+
+
+def test_c130j_only_stderr_classifies_a_failed_listing(tmp_path):
+    """C-5: stdout is never looked at; a status code that only appears there cannot pick the summary."""
+    gh = FakeGh(listing={R1: ('{"message": "Resource not accessible by integration (HTTP 403)"}', "gh: boom", 1)})
+    assert collect(tmp_path, gh) == 3
+    assert run_of(tmp_path)["list_errors"] == {R1: {"kind": "exit_nonzero", "exit_code": 1, "summary": "other"}}
+
+
+def test_c130k_list_errors_never_leaves_run_json(tmp_path):
+    """C-9: the manifest, table.json, table.md and out.json never carry the key; run.json is the only place it lives."""
+    assert collect(tmp_path, c130_gh(), repos=(R1, R2)) == 3
+    manifests = sorted((tmp_path / "w" / "manifests").glob("*.json"))
+    assert manifests
+    for path in [*manifests, run_dir(tmp_path) / "table.json", run_dir(tmp_path) / "table.md", tmp_path / "w" / "out.json"]:
+        assert "list_errors" not in path.read_text(encoding="utf-8"), path

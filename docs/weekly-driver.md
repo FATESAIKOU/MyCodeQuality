@@ -67,12 +67,12 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 
     "list_errors": {"acme/widgets": {"kind": "exit_nonzero", "exit_code": 1, "summary": "HTTP 403"}}
 
-- 鍵是 repo 的原樣拼法（與同檔 `repos`、`repo_reasons` 相同），每鍵恰一筆；沒有失敗時整個鍵不出現。
+- 鍵是 repo 的原樣拼法（與 `--repos` 清單的拼法相同），每鍵恰一筆；沒有失敗時整個鍵不出現。
 - `kind`：`runner_error`（gh 執行不起來）、`exit_nonzero`（gh 結束碼非 0）、`bad_output`（回傳不是可解析的 artifact 分頁）。
 - `exit_code`：只有 `exit_nonzero` 有值（gh 的結束碼），其餘為 `null`。
 - `summary`：封閉詞彙，不搬 stderr 原文——`HTTP <nnn>`／`network`／`auth`／`other`（`exit_nonzero`）、`gh_unavailable`／`gh_failed`（`runner_error`）、`bad_json`／`bad_shape`／`bad_time`／`bad_output`（`bad_output`）；判定只讀 stderr，不看 stdout。
 - 只影響診斷：`repo_reasons`、`incomplete_reasons`、`failed`、manifest、`table.*`、`out.json`、`artifacts.json`、`arch-weekly.*` 都不含此欄，exit code 不變。`--offline` 零 gh，`list_errors` 不出現；`collect-arch-delta` 沒有此欄。
-- 母體（`gh issue list`）失敗仍記 `list_failed` 但不產生條目：`repo_reasons` 有 `list_failed` 而 `list_errors` 沒有＝母體查詢失敗。
+- 母體（`gh issue list`）失敗仍記 `list_failed` 但不產生條目：線上的 `collect` 中，`table.json` 的 `incomplete_reasons` 有 `list_failed` 而 `list_errors` 沒有＝母體查詢失敗；`--offline` 一律無 `list_errors`。
 - `summary` 是給人看的；機器判斷請用 `kind` 與 `exit_code`。
 
 ### 與 run 的關係
