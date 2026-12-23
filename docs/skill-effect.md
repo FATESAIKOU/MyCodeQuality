@@ -63,7 +63,7 @@
 
 ### 2.3 錯誤（exit 2）
 
-所有錯誤都是 exit 2，stderr 一行 `mcq-report: error <碼>: <訊息>`。所有輸入都在第一次寫檔之前讀完、檢查完；檢查失敗不留任何輸出檔（`--out`、`--md` 都不寫）。標籤一律是旗標去掉 `--`（`arch-delta`、`pr-meta`、`roster`、`cutover`），report 的標籤是 `report`。除了 argparse 的原文，訊息不含輸入值與 repo 名（C-14）。旗標缺或值不合法時是 `bad_arguments`，訊息是 argparse 的原文。
+所有錯誤都是 exit 2，stderr 一行 `mcq-report: error <碼>: <訊息>`。所有輸入都在第一次寫檔之前讀完、檢查完；檢查失敗不留任何輸出檔（`--out`、`--md` 都不寫）。標籤一律是旗標去掉 `--`（`arch-delta`、`pr-meta`、`roster`、`cutover`），report 的標籤是 `report`。除了 argparse 的原文，訊息不含輸入值與 repo 名（C-14）。旗標缺、或 argparse 層拒絕時是 `bad_arguments`，訊息是 argparse 的原文；時間值不合法是 `bad_time`。
 
 **讀不到或讀不懂輸入**
 
@@ -86,10 +86,11 @@
 - `bad_arch_delta`：`--arch-delta` 不是 `mcq-task-arch-delta` → `--arch-delta is not a mcq-task-arch-delta`。
 - `window_mismatch`：`--arch-delta` 或 `--pr-meta` 的 `window` 不是物件，或 `from`／`to` 不等於 `--from`／`--to`（C-11）。
 - `pr_meta_bad_shape`：pr-meta 的鍵集合不對、`kind` 不對、`schema_version` 不是 2（含舊版 1），或 `additions`／`deletions` 型別不對（見 §2.1）。
-- `roster_bad_shape`、`roster_conflict`：見 §2.2。`roster_conflict` 只寫涉及的 worker 編號與重複個數。
+- `roster_bad_shape`：roster 不是物件、worker 項不是物件、`shared_repos` 不是陣列，或 repo 不符 `owner/repo`。
+- `roster_conflict`：見 §2.2。`roster_conflict` 只寫涉及的 worker 編號與重複個數。
 - `bad_cutover`：切點檔的 `schema` 不是 `mcq-skill-cutover-v1`、`workers` 不是物件，或 worker 編號不符 `w[0-9]+`。
 - `cutover_missing`：歸屬到某 worker 而切點檔沒有它（C-3），訊息只寫 worker 編號。
-- `bad_shape`：清單或物件形狀不對（例如 report 的 `prs`、arch-delta 的 `tickets`、pr-meta 的 `prs` 不是陣列），或欄位缺、型別不對（report 的 PR 缺 `state`／`pr`／`merged_at`、arch-delta 的 `pr` 不是整數、report 的 `ticket` 不是字串、切點檔的 worker 不是物件或缺 `skill_from`）。
+- `bad_shape`：清單或物件形狀不對（例如 report 的 `prs`、arch-delta 的 `tickets`、pr-meta 的 `prs` 不是陣列），或欄位缺、型別不對（report 的 PR 缺 `state`／`pr`／`merged_at`、arch-delta 的 `pr` 不是整數、切點檔的 worker 不是物件或缺 `skill_from`）。
 - `bad_pr`：PR 字串不符 `owner/repo#N` → `pr must look like owner/repo#N`。
 - `duplicate_pr`：arch-delta 同一票內同一個 PR 出現兩次（C-17）。
 - `population_mismatch`：pr-meta 的 PR 集合不等於母體，或有重複列（C-17）。
