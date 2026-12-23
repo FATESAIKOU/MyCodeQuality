@@ -322,6 +322,17 @@ def test_C14_out_write_failure_names_no_path_and_no_repo(tmp_path, capsys):
     assert not (work / "skill-effect.md").exists()
 
 
+def test_C14_md_write_failure_is_the_same_fixed_line_and_out_is_already_written(tmp_path, capsys):
+    """A failed --md write: same fixed line, and --out stays complete (the JSON write came first, C-11, C-14)."""
+    work = _work(tmp_path)
+    md = tmp_path / "AcMe" / "RePo-A" / "out.md"  # the parent directory does not exist
+    rc, err = _run(_argv(work, md=str(md)), capsys)
+    assert rc == 2 and "write_failed: cannot write output" in err
+    assert "acme" not in err.lower() and "no such file" not in err.lower()
+    assert (work / "skill-effect.json").read_text(encoding="utf-8") == (EX / "skill-effect.json").read_text(encoding="utf-8")
+    assert not md.exists()
+
+
 def test_C14_oserror_without_strerror_prints_a_fixed_label_not_none(tmp_path, capsys, monkeypatch):
     """OSError("detail") carries strerror None; the skill-effect path must not print it."""
     work = _work(tmp_path)

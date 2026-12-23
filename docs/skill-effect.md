@@ -60,6 +60,14 @@
 - `skill_from: null` ＝ 一直沒有技能（對照組）。
 - 歸屬到某 worker 而切點檔沒有它 → exit 2 `cutover_missing`，不當成 `without`（C-3）。
 
+### 2.3 錯誤（exit 2）
+
+所有錯誤都是 exit 2，stderr 一行 `mcq-report: error <碼>: <訊息>`。所有輸入都在第一次寫檔之前讀完、檢查完；檢查失敗不留任何輸出檔。
+
+- 讀不到輸入檔（`--arch-delta`、`--pr-meta`、`--roster`、`--cutover`，以及 `--reports` 目錄裡的每個 report）→ `unreadable`，訊息是 `<輸入標籤>: <系統錯誤字串>`，例如 `roster: No such file or directory`（report 的標籤是 `report`）。
+- `--out` 或 `--md` 寫不進去（父目錄不存在、無權限、磁碟滿）→ `write_failed`，訊息固定是 `cannot write output`：不含路徑與系統錯誤字串，因為路徑可能帶有 repo 名（C-14）。`--out` 寫失敗時不寫 `--md`；`--md` 失敗時 `--out` 已經寫好。
+- 其餘驗證錯誤碼（`private_in_repo`、`window_mismatch`、`pr_meta_bad_shape`、`population_mismatch`、`roster_conflict`、`cutover_missing`、`config_mismatch`、`duplicate_pr` 等）寫在各自規則所在的小節。
+
 ## 3. 用法（可重跑的範例）
 
 下面的指令就是範例輸出的來源。`reports`、`arch-delta` 在 repo 內，直接讀；私有的三份要先複製到 repo 外的工作目錄，因為 CLI 會拒絕 repo 內的私有路徑（C-13）。
