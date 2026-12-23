@@ -86,8 +86,8 @@
 - `bad_arch_delta`：`--arch-delta` 不是 `mcq-task-arch-delta` → `--arch-delta is not a mcq-task-arch-delta`。
 - `window_mismatch`：`--arch-delta` 或 `--pr-meta` 的 `window` 不是物件，或 `from`／`to` 不等於 `--from`／`--to`（C-11）。
 - `pr_meta_bad_shape`：pr-meta 的鍵集合不對、`kind` 不對、`schema_version` 不是 2（含舊版 1），或 `additions`／`deletions` 型別不對（見 §2.1）。
-- `roster_bad_shape`：roster 不是物件、worker 項不是物件、`shared_repos` 不是陣列，或 repo 不符 `owner/repo`。
-- `roster_conflict`：見 §2.2。`roster_conflict` 只寫涉及的 worker 編號與重複個數。
+- `roster_bad_shape`：roster 不是物件、`schema` 不是 `mcq-worker-roster-v2`、`workers` 不是物件；worker 編號不符 `w[0-9]+`、worker 項不是物件或 `repos` 不是陣列；`shared_repos` 不是陣列；repo 不符 `owner/repo`。
+- `roster_conflict`：見 §2.2；訊息只寫涉及的 worker 編號與重複個數。
 - `bad_cutover`：切點檔的 `schema` 不是 `mcq-skill-cutover-v1`、`workers` 不是物件，或 worker 編號不符 `w[0-9]+`。
 - `cutover_missing`：歸屬到某 worker 而切點檔沒有它（C-3），訊息只寫 worker 編號。
 - `bad_shape`：清單或物件形狀不對（例如 report 的 `prs`、arch-delta 的 `tickets`、pr-meta 的 `prs` 不是陣列），或欄位缺、型別不對（report 的 PR 缺 `state`／`pr`／`merged_at`、arch-delta 的 `pr` 不是整數、切點檔的 worker 不是物件或缺 `skill_from`）。
