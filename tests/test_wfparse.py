@@ -458,6 +458,10 @@ QUOTED_FLOW_CASES = [
     "a: {'k': 'it''s, ok'}\n",
     'a: ["v,w", "x:y,z"]\n',
     'a: {k: "v,w"}  # c\n',
+    # #187 review: only a key/value separator (': ') opens a quoted value; a bare ':' stays in the plain
+    # scalar, so the comma after it is still a separator and the trailing quote is plain text.
+    'a: [x:"y,z"]\n',
+    'a: [a:"]\n',
 ]
 
 
@@ -476,6 +480,8 @@ QUOTED_FLOW_REJECTS = [
     ('a: {"k": "v,w}\n', "bad_scalar"),
     ("a: {'k': 'v,w}\n", "bad_scalar"),
     ('a: {"k": "v,w" "j": x}\n', "unsupported_syntax"),
+    # #187 review: 'a:","' is a plain scalar ending at the comma, leaving an unpaired quote, as PyYAML reads it.
+    ('a: [a:","]\n', "bad_scalar"),
 ]
 
 

@@ -495,7 +495,9 @@ def _flow_split(rest, close):
             raise ParseError("unsupported_syntax")  # PyYAML ends or refuses plain scalars here in flow context
         elif ch != " ":
             blank = False
-            quote_ok = ch == ":"
+            # Only a key/value separator (': ' in flow context) starts a value, so only then may a quote
+            # open a quoted scalar. A bare ':' stays inside the plain scalar, as PyYAML reads it (#187).
+            quote_ok = ch == ":" and rest[pos + 1 : pos + 2] == " "
         pos += 1
     raise ParseError("unsupported_syntax")  # the collection does not close on this line
 
