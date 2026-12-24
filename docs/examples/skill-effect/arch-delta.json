@@ -20,7 +20,7 @@
   "kind": "mcq-task-arch-delta",
   "qmetrics": {
     "tool_versions": [
-      "0.13.0"
+      "0.14.0"
     ]
   },
   "schema_version": 1,
@@ -53,7 +53,7 @@
             "artifact:src"
           ],
           "status": "rebase_unchecked",
-          "tool_version": "0.13.0"
+          "tool_version": "0.14.0"
         }
       ],
       "status": "ok",
@@ -78,7 +78,7 @@
             "artifact:src"
           ],
           "status": "no_modules",
-          "tool_version": "0.13.0"
+          "tool_version": "0.14.0"
         }
       ],
       "status": "ok",
@@ -115,7 +115,7 @@
             "artifact:src"
           ],
           "status": "ok",
-          "tool_version": "0.13.0"
+          "tool_version": "0.14.0"
         }
       ],
       "status": "partial",
