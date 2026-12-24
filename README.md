@@ -31,6 +31,10 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### Unreleased
+
+- `collect-arch-delta`'s per-ticket values include only the merged PRs listed in that ticket's report (#211). `code_quality_delta`, `arch_delta_sum` and `legacy_delta_sum` are not directly comparable with tables produced by earlier versions.
+
 #### 0.13.0
 
 - `mcq-report table --arch-delta` (#156) adds an optional `code_quality` per row, five summary keys, and a top-level `formula`. It reads the `arch-delta.json` that `mcq-weekly collect-arch-delta` writes, and its window must equal `--from`/`--to` (exit 2 `window_mismatch` otherwise, no file written). Without the flag the output is byte-identical; `schema_version` stays 2. `mcq-report compare` does not read the new keys. See [docs/weekly-table.md](docs/weekly-table.md) §1.

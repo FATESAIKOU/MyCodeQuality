@@ -1,10 +1,11 @@
 """mcq-weekly collect-arch-delta (#156 PR-2): per-ticket code-quality Δ from each merged PR's before and after points.
 
 Input is the run that `mcq-weekly collect` published under the same --work (out.json → runs/<n>: run.json gives the
-window, reports/ gives the tickets) and the task snapshots (snapshots/). For each merged PR it asks GitHub for the
-merge commit, its first parent and the PR's commit list (rebase detection, design §2.1), takes the two qmetrics points
-from the code artifacts (design §2.2, v1: artifacts only), and combines them with qmetrics.code_quality. Writes
-arch-delta.json next to the run. No git call; the formula constants come from --formula, never from this module.
+window, reports/ gives the tickets and each ticket's merged PRs, #211) and the task snapshots (snapshots/). For each
+such merged PR it asks GitHub for the merge commit, its first parent and the PR's commit list (rebase detection, design
+§2.1), takes the two qmetrics points from the code artifacts (design §2.2, v1: artifacts only), and combines them with
+qmetrics.code_quality. Writes arch-delta.json next to the run.
+No git call; the formula constants come from --formula, never from this module.
 
 Design: docs/design-notes/156-task-score-arch.md §2, §5.2–§5.3, §9.4 (C-6, C-7, C-10, C-11, C-12).
 Exit codes: 0 complete; 2 usage, input or privacy error; 3 incomplete (a PR lacks data, or the run was stopped by a rate limit).
@@ -63,8 +64,8 @@ def load_formula(path: str) -> dict:
     return constants
 
 
-def _current_run(work_dir: Path) -> tuple[Path, dict, list[str]]:
-    """The run `collect` published last: its dir, its run.json, and the ticket names in its reports."""
+def _current_run(work_dir: Path) -> tuple[Path, dict, list[tuple[str, frozenset[str]]]]:
+    """The run `collect` published last: its dir, its run.json, and each ticket with its report's merged PR ids."""
     out_path = work_dir / "out.json"
     if not out_path.is_file():
         raise ToolError("no_run", "--work has no published collect run; run `mcq-weekly collect` with this --work first")
@@ -81,7 +82,14 @@ def _current_run(work_dir: Path) -> tuple[Path, dict, list[str]]:
         report = read_json_file(str(path), "report")
         if not isinstance(report.get("ticket"), str):
             raise ToolError("no_run", "a report has no ticket")
-        tickets.append(report["ticket"])
+        # the report is the one attribution source (#211): its merged PRs are the ticket's PRs
+        rows = report.get("prs")
+        if not isinstance(rows, list) or not all(
+            isinstance(row, dict) and isinstance(row.get("pr"), str) and isinstance(row.get("state"), str) for row in rows
+        ):
+            raise ToolError("no_run", "a report has no valid prs list; run `mcq-weekly collect` again")
+        merged = frozenset(row["pr"] for row in rows if row["state"] == "merged")
+        tickets.append((report["ticket"], merged))
     return run_dir, window, tickets
 
 
@@ -332,15 +340,24 @@ def _num(value) -> int | float:
     return int(number) if number.is_integer() else number
 
 
-def build_arch_delta(engine: _Engine, work_dir: Path, tickets: list[str], window: dict, constants: dict) -> dict:
+def build_arch_delta(engine: _Engine, work_dir: Path, tickets: list[tuple[str, frozenset[str]]], window: dict,
+                     constants: dict) -> dict:
     snapshots = work_dir / "snapshots"
     out_tickets = []
-    for ticket in sorted(tickets, key=ticket_key):
+    for ticket, report_ids in sorted(tickets, key=lambda t: ticket_key(t[0])):
         snap = load_valid_snapshot(snapshots / f"{snapshot_name(ticket)}.json", ticket)
         if snap is None:
             raise ToolError("no_snapshot", f"no valid snapshot for a ticket in the run; run `mcq-weekly collect` again: {ticket}")
+        merged_ids = {p["id"] for p in snap["prs"] if p.get("merged_at")}
+        missing = sorted(report_ids - merged_ids)
+        if missing:
+            # the report and the snapshot disagree: skipping the PR would under-count silently (#211)
+            raise ToolError("no_snapshot",
+                            f"report lists PR {missing[0]} as merged but the snapshot does not; "
+                            f"run `mcq-weekly collect` again: {ticket}")
         rows = []
-        for pr in sorted((p for p in snap["prs"] if p.get("merged_at")), key=lambda p: parse_pr_id(p["id"], "snapshot_bad_shape")[1]):
+        for pr in sorted((p for p in snap["prs"] if p["id"] in report_ids),
+                         key=lambda p: parse_pr_id(p["id"], "snapshot_bad_shape")[1]):
             owner_repo, number = parse_pr_id(pr["id"], "snapshot_bad_shape")
             rows.append(engine.pr_guarded(owner_repo, number, pr.get("merge_commit_sha")))
         out_tickets.append(_ticket_out(ticket, rows, constants))

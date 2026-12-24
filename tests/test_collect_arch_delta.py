@@ -13,10 +13,14 @@ from pathlib import Path
 
 import pytest
 
+from mcqreport.skill_effect import join_population
+from mcqreport.table import build_table
 from mcqweekly.cli import main
 from mcqweekly.collect_arch_delta import _fmt, _newest_by_target
 from mcqweekly.shared import snapshot_name
 from qmetrics.code_quality import ARCH_VERSION, LEGACY_RATIO_KEYS
+from taskquality.conventions import DEFAULT_CONFIG
+from taskquality.score import score_ticket
 
 REPO = "acme/alpha"
 TICKET = "acme/alpha#10"
@@ -126,16 +130,19 @@ def _work(tmp_path: Path, *, prs: list[dict], points: dict[str, tuple[int, float
     return _work_arts(tmp_path, prs=prs, arts=arts, commits=commits, pr_commits=pr_commits, **fake_kw)
 
 
-def _work_arts(tmp_path: Path, *, prs: list[dict], arts: list, commits=(), pr_commits=None, **fake_kw):
+def _work_arts(tmp_path: Path, *, prs: list[dict], arts: list, commits=(), pr_commits=None, report_prs=None, **fake_kw):
     """Like _work, but each artifact names its own target and creation time.
 
-    arts: (target, rev, legacy numerator out of 10, arch score, created_at[, formula, tool_version]); artifact ids are 100, 101, … in order."""
+    arts: (target, rev, legacy numerator out of 10, arch score, created_at[, formula, tool_version]); artifact ids are 100, 101, … in order.
+    report_prs: the run's ticket report `prs` rows; default lists every merged snapshot PR as merged (#211)."""
     work = tmp_path / "work"
     run = work / "runs" / "001"
     (run / "reports").mkdir(parents=True)
     (work / "out.json").write_text(json.dumps({"current": "runs/001"}), encoding="utf-8")
     (run / "run.json").write_text(json.dumps({"window": WINDOW}), encoding="utf-8")
-    (run / "reports" / "acme.alpha__10.json").write_text(json.dumps({"ticket": TICKET}), encoding="utf-8")
+    if report_prs is None:
+        report_prs = [{"pr": p["id"], "state": "merged"} for p in prs if p.get("merged_at")]
+    (run / "reports" / "acme.alpha__10.json").write_text(json.dumps({"ticket": TICKET, "prs": report_prs}), encoding="utf-8")
     (work / "snapshots").mkdir()
     snap = {"kind": "taskquality-snapshot", "schema_version": 1, "ticket": TICKET, "prs": prs}
     (work / "snapshots" / f"{snapshot_name(TICKET)}.json").write_text(json.dumps(snap), encoding="utf-8")
@@ -714,3 +721,164 @@ def test_c9_frozen_versions_after_the_formula_bump():
     assert REPO_SCHEMA_VERSION == 1
     assert FORMULA_VERSION == "code-quality-v1"
     assert DELTA_SCHEMA_VERSION == 1
+
+
+# ---- #211: a ticket's PRs are the merged PRs its own report lists (REPORT-i211-arch.md §4, C-1..C-10) ------------
+# The test names say i211 because C-1..C-10 above are #156's contract numbers.
+
+FOREIGN = 12  # a merged PR of the same repo that the ticket's report does not list
+FOREIGN_BASE, FOREIGN_MERGE = sha("foreign-base-1"), sha("foreign-merge-1")
+
+
+def _report_row(number: int, state: str = "merged") -> dict:
+    return {"pr": f"{REPO}#{number}", "state": state}
+
+
+def _two_pr_work(tmp_path: Path, *, prs=None, points=None, **kw):
+    """PR 11 and PR 12, both merged in the snapshot, both with artifacts unless `points` leaves PR 12 out."""
+    prs = prs if prs is not None else [_pr(11, MERGE), _pr(FOREIGN, FOREIGN_MERGE)]
+    if points is None:
+        points = {BASE: (2, 80.0), MERGE: (1, 84.0), FOREIGN_BASE: (2, 80.0), FOREIGN_MERGE: (5, 60.0)}
+    return _work(
+        tmp_path, prs=prs, points=points,
+        commits=[_commit(MERGE, [BASE], msg="one"), _commit(FOREIGN_MERGE, [FOREIGN_BASE], msg="two"),
+                 _commit(BASE, [sha("older")]), _commit(FOREIGN_BASE, [sha("older")])],
+        pr_commits={(REPO, 11): [_commit(sha("c1"), [BASE], msg="one")],
+                    (REPO, FOREIGN): [_commit(sha("c12"), [FOREIGN_BASE], msg="two")]},
+        **kw,
+    )
+
+
+def _add_ticket(work: Path, number: int, prs: list[dict], report_prs: list[dict]) -> None:
+    """Write (or overwrite) the report and snapshot of ticket acme/alpha#<number> in the published run."""
+    ticket = f"acme/alpha#{number}"
+    (work / "runs" / "001" / "reports" / f"acme.alpha__{number}.json").write_text(
+        json.dumps({"ticket": ticket, "prs": report_prs}), encoding="utf-8")
+    snap = {"kind": "taskquality-snapshot", "schema_version": 1, "ticket": ticket, "prs": prs}
+    (work / "snapshots" / f"{snapshot_name(ticket)}.json").write_text(json.dumps(snap), encoding="utf-8")
+
+
+def _scored(prs: list[dict]) -> dict:
+    """The report `collect` writes for this snapshot: scored by the real score_ticket."""
+    return score_ticket({"kind": "taskquality-snapshot", "schema_version": 1, "ticket": TICKET, "prs": prs}, None, DEFAULT_CONFIG)
+
+
+def test_i211_c1_report_limits_the_ticket_to_the_prs_it_lists(tmp_path):
+    work, fake = _two_pr_work(tmp_path, report_prs=[_report_row(11)])
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    ticket = _out(work)["tickets"][0]
+    assert [p["pr"] for p in ticket["prs"]] == [11]
+    solo, solo_fake = _single_pr_work(tmp_path / "solo")
+    assert _run(solo, solo_fake, _formula(tmp_path)) == 0
+    assert ticket["code_quality"] == _out(solo)["tickets"][0]["code_quality"]
+
+
+def test_i211_c2_an_excluded_pr_is_never_fetched(tmp_path):
+    work, fake = _two_pr_work(tmp_path, report_prs=[_report_row(11)])
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    assert not [c for c in fake.calls if f"pulls/{FOREIGN}" in " ".join(c) or FOREIGN_MERGE in " ".join(c)]
+
+
+def test_i211_c3_an_excluded_pr_without_artifact_does_not_make_the_ticket_partial(tmp_path):
+    work, fake = _two_pr_work(tmp_path, report_prs=[_report_row(11)], points={BASE: (2, 80.0), MERGE: (1, 84.0)})
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    assert _out(work)["tickets"][0]["status"] == "ok"
+
+
+def test_i211_c4_snapshot_merged_but_report_lists_none_is_no_merged_pr_and_null_in_the_table(tmp_path):
+    prs = [{**_pr(FOREIGN, FOREIGN_MERGE), "title": "unrelated change", "body": ""}]
+    report = _scored(prs)
+    assert report["prs"] == []
+    work, fake = _work(tmp_path, prs=prs, points={FOREIGN_BASE: (2, 80.0), FOREIGN_MERGE: (5, 60.0)},
+                       commits=[_commit(FOREIGN_MERGE, [FOREIGN_BASE])],
+                       pr_commits={(REPO, FOREIGN): [_commit(sha("c12"), [FOREIGN_BASE], msg="two")]}, report_prs=[])
+    (work / "runs" / "001" / "reports" / "acme.alpha__10.json").write_text(json.dumps(report), encoding="utf-8")
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    delta = _out(work)
+    assert delta["tickets"][0]["status"] == "no_merged_pr"
+    assert delta["tickets"][0]["code_quality"] is None and delta["tickets"][0]["prs"] == []
+    summary = build_table([report], WINDOW, arch_delta=delta)["summary"]
+    assert summary["code_quality_delta_null_rows"] == 1
+    assert summary["arch_delta_sum"] is None
+
+
+def test_i211_c5_the_report_decides_not_the_title(tmp_path):
+    prs = [{**_pr(11, MERGE), "title": "unrelated change"}, {**_pr(FOREIGN, FOREIGN_MERGE), "title": "feat: closes #10"}]
+    work, fake = _two_pr_work(tmp_path, prs=prs, report_prs=[_report_row(11)])
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    assert [p["pr"] for p in _out(work)["tickets"][0]["prs"]] == [11]
+
+
+def test_i211_c6_a_pr_counts_only_for_tickets_whose_report_lists_it(tmp_path):
+    work, fake = _single_pr_work(tmp_path)
+    _add_ticket(work, 10, [_pr(11, MERGE)], [])
+    _add_ticket(work, 11, [_pr(11, MERGE)], [_report_row(11)])
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    by_ticket = {t["ticket"]: t for t in _out(work)["tickets"]}
+    assert by_ticket[TICKET]["prs"] == [] and by_ticket[TICKET]["status"] == "no_merged_pr"
+    assert [p["pr"] for p in by_ticket["acme/alpha#11"]["prs"]] == [11]
+    _add_ticket(work, 10, [_pr(11, MERGE)], [_report_row(11)])
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    assert [[p["pr"] for p in t["prs"]] for t in _out(work)["tickets"]] == [[11], [11]]
+
+
+def test_i211_c7_only_merged_rows_of_the_report_count(tmp_path):
+    closed = {**_pr(13, sha("closed-13")), "merged_at": None, "state": "closed"}
+    prs = [_pr(11, MERGE), _pr(FOREIGN, FOREIGN_MERGE), closed]
+    report = [_report_row(11), _report_row(FOREIGN, state="open"), _report_row(13, state="closed_unmerged")]
+    work, fake = _two_pr_work(tmp_path, prs=prs, report_prs=report)
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    assert [p["pr"] for p in _out(work)["tickets"][0]["prs"]] == [11]
+    assert not [c for c in fake.calls if "pulls/13" in " ".join(c)]
+
+
+def test_i211_c11_same_number_in_another_repo_is_not_the_reports_pr(tmp_path):
+    beta = {**_pr(11, sha("beta-merge-11")), "id": "acme/beta#11"}
+    work, fake = _two_pr_work(tmp_path, prs=[_pr(11, MERGE), beta], report_prs=[_report_row(11)])
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    assert [p["pr"] for p in _out(work)["tickets"][0]["prs"]] == [11]
+    assert not [c for c in fake.calls if "acme/beta" in " ".join(c) or sha("beta-merge-11") in " ".join(c)]
+
+
+def test_i211_c8_report_merged_but_snapshot_not_is_no_snapshot_and_no_file_is_written(tmp_path, capsys):
+    prs = [_pr(11, MERGE), {**_pr(FOREIGN, FOREIGN_MERGE), "merged_at": None}]
+    work, fake = _two_pr_work(tmp_path, prs=prs, report_prs=[_report_row(11), _report_row(FOREIGN)])
+    assert _run(work, fake, _formula(tmp_path)) == 2
+    assert "no_snapshot" in capsys.readouterr().err
+    assert not (work / "runs" / "001" / "arch-delta.json").exists()
+
+
+def test_i211_c8_exit_2_leaves_an_earlier_arch_delta_byte_for_byte(tmp_path):
+    prs = [_pr(11, MERGE), {**_pr(FOREIGN, FOREIGN_MERGE), "merged_at": None}]
+    work, fake = _two_pr_work(tmp_path, prs=prs, report_prs=[_report_row(11), _report_row(FOREIGN)])
+    previous = b'{"kept": true}\n'
+    (work / "runs" / "001" / "arch-delta.json").write_bytes(previous)
+    assert _run(work, fake, _formula(tmp_path)) == 2
+    assert (work / "runs" / "001" / "arch-delta.json").read_bytes() == previous
+
+
+@pytest.mark.parametrize("body", [
+    {"ticket": TICKET},
+    {"ticket": TICKET, "prs": "11"},
+    {"ticket": TICKET, "prs": [{"state": "merged"}]},
+    {"ticket": TICKET, "prs": [{"pr": f"{REPO}#11"}]},
+], ids=["no-prs", "prs-not-a-list", "row-without-pr", "row-without-state"])
+def test_i211_c9_a_report_without_a_valid_prs_list_is_no_run_exit_2(tmp_path, capsys, body):
+    work, fake = _single_pr_work(tmp_path)
+    (work / "runs" / "001" / "reports" / "acme.alpha__10.json").write_text(json.dumps(body), encoding="utf-8")
+    assert _run(work, fake, _formula(tmp_path)) == 2
+    err = capsys.readouterr().err
+    assert "no_run" in err and "prs" in err
+
+
+def test_i211_c10_a_scored_report_joins_with_no_unjoined_row(tmp_path):
+    prs = [{**_pr(11, MERGE), "title": "feat: x, closes #10", "body": ""},
+           {**_pr(FOREIGN, FOREIGN_MERGE), "title": "unrelated change", "body": ""}]
+    report = _scored(prs)
+    work, fake = _two_pr_work(tmp_path, prs=prs)
+    (work / "runs" / "001" / "reports" / "acme.alpha__10.json").write_text(json.dumps(report), encoding="utf-8")
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    delta = _out(work)
+    population = [{"pr": p["pr"], "additions": 1, "deletions": 1} for p in report["prs"] if p["state"] == "merged"]
+    _rows, unjoined = join_population([report], delta["tickets"], {"prs": population})
+    assert unjoined == 0

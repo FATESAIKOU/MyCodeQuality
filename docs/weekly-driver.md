@@ -220,7 +220,7 @@ mcq-weekly collect-code \
 
 ## `mcq-weekly collect-arch-delta`（任務 Δ，#156）
 
-讀 `mcq-weekly collect` 在同一個 `--work` 發佈的那一輪（`out.json` → `runs/<n>`）與任務快照，對每個已合併 PR 取合併前後兩個點的 `qmetrics-repo.json`（只用 artifact：取不到的點記 `no_artifact`，不補算），算出逐票的程式碼品質 Δ，寫入該輪的 `arch-delta.json`。唯一做 gh 呼叫的步驟；不跑 git，不補算。公式常數來自 `--formula`（kind `mcq-arch-delta-formula`），本命令不內建任何數字；常數要在驗收時實算後凍結，見 `docs/design-notes/156-task-score-arch.md` §4.2。
+讀 `mcq-weekly collect` 在同一個 `--work` 發佈的那一輪（`out.json` → `runs/<n>`）與任務快照，對每張票的已合併 PR（見下）取合併前後兩個點的 `qmetrics-repo.json`（只用 artifact：取不到的點記 `no_artifact`，不補算），算出逐票的程式碼品質 Δ，寫入該輪的 `arch-delta.json`。唯一做 gh 呼叫的步驟；不跑 git，不補算。公式常數來自 `--formula`（kind `mcq-arch-delta-formula`），本命令不內建任何數字；常數要在驗收時實算後凍結，見 `docs/design-notes/156-task-score-arch.md` §4.2。
 
 ```
 mcq-weekly collect --work <work> ...                      # 先跑，同一個 --work
@@ -229,6 +229,7 @@ mcq-report table --reports <reports> --from <UTC> --to <UTC> --arch-delta <work>
 ```
 
 - **必須與 `collect` 同一個 `--work`**：讀不到已發佈的那一輪 → exit 2 `no_run`（不靜默輸出空檔）。`collect-arch-delta` 與 `collect-code` 各自的 `--work` 不共用，但兩者都可獨立排程，只要都早於成本週報（`docs/design-notes/156-task-score-arch.md` §7）。
+- 票的 PR＝本輪該票 report 中 `state` 為 `merged` 的 PR（合併 commit 取自同一份任務快照）。report 以 `no_ticket_ref` 排除的 PR 不查、不算。沒有任何這種 PR → 該票 `no_merged_pr`。report 列的 PR 在快照中不是已合併 → exit 2 `no_snapshot`，重跑 `collect`。exit 2 不寫也不刪 `arch-delta.json`：該輪若留有先前產的檔，不要拿它餵 `table`。
 - `--offline`：零 `gh` 呼叫，只重放已存的 GitHub 回應與快取的 artifact；快取不在就 `offline_missing`，該 PR 記 `fetch_failed`（票 `partial`）。
 - 額度與限流與 `collect-code` 相同（`--min-interval`、`--min-remaining`；限流立即中止，之後每個 PR 記 `fetch_failed`，exit 3）。
 - rebase 判定（§2.1）：單親且 N > 1 的 PR 要逐步走第一親鏈（最多 N 步）；N > 50 不檢查，標 `rebase_unchecked`（Δ 照算，票加 `flags`）。

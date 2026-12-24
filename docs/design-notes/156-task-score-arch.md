@@ -227,7 +227,7 @@ ratio_i = num_i / den_i
 
 ### 5.2 新模組與新檔（切割）
 
-- `src/mcqweekly/collect_arch_delta.py`（新）：讀各票 snapshot（已被 `collect` 取到的 `mcq-task--` artifact 快取）的已合併 PR，取 `merge_commit_sha`；對每個 PR 取兩個點的 `qmetrics-repo.json`（§2.2）；呼叫 `qmetrics` 的純函式（見下）算 `ΔL`、`ΔA`、組合；輸出 `arch-delta.json`。唯一做 I/O 與 gh 呼叫的模組；沿用 `_artifacts.py` 與 `pacing.py`。
+- `src/mcqweekly/collect_arch_delta.py`（新）：讀各票 snapshot（已被 `collect` 取到的 `mcq-task--` artifact 快取）中屬於本票 report 已合併者（#211）的 PR，取 `merge_commit_sha`；對每個 PR 取兩個點的 `qmetrics-repo.json`（§2.2）；呼叫 `qmetrics` 的純函式（見下）算 `ΔL`、`ΔA`、組合；輸出 `arch-delta.json`。唯一做 I/O 與 gh 呼叫的模組；沿用 `_artifacts.py` 與 `pacing.py`。
 - `src/qmetrics/code_quality.py`（新，純函式、無 I/O）：`legacy_quality(repo_report) → float|None`、`arch_quality(repo_report) → float|None`、`pr_delta(before_report, after_report) → dict`、`combine(deltas, constants) → dict`。放在 `qmetrics` 是因為它只讀 `qmetrics-repo.json` 的形狀；`mcqweekly`、`mcqreport` 向它取（依賴方向 `mcqweekly → qmetrics`、`mcqreport → qmetrics`，無環，與現行 `arch_weekly` 讀 `qmetrics-repo` 一致）。
 - `src/mcqreport/table.py`：`build_table` 多收選填的 `arch_delta: dict | None`；`render_md` 多一欄。仍不做 I/O、不連網。
 - `mcq-report table --arch-delta <arch-delta.json>`：新選填旗標，與 `--population` 同型。
