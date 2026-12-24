@@ -823,9 +823,21 @@ def test_i211_c6_a_pr_counts_only_for_tickets_whose_report_lists_it(tmp_path):
 
 
 def test_i211_c7_only_merged_rows_of_the_report_count(tmp_path):
-    work, fake = _two_pr_work(tmp_path, report_prs=[_report_row(11), _report_row(FOREIGN, state="open")])
+    closed = {**_pr(13, sha("closed-13")), "merged_at": None, "state": "closed"}
+    prs = [_pr(11, MERGE), _pr(FOREIGN, FOREIGN_MERGE), closed]
+    report = [_report_row(11), _report_row(FOREIGN, state="open"), _report_row(13, state="closed_unmerged")]
+    work, fake = _two_pr_work(tmp_path, prs=prs, report_prs=report)
     assert _run(work, fake, _formula(tmp_path)) == 0
     assert [p["pr"] for p in _out(work)["tickets"][0]["prs"]] == [11]
+    assert not [c for c in fake.calls if "pulls/13" in " ".join(c)]
+
+
+def test_i211_c11_same_number_in_another_repo_is_not_the_reports_pr(tmp_path):
+    beta = {**_pr(11, sha("beta-merge-11")), "id": "acme/beta#11"}
+    work, fake = _two_pr_work(tmp_path, prs=[_pr(11, MERGE), beta], report_prs=[_report_row(11)])
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    assert [p["pr"] for p in _out(work)["tickets"][0]["prs"]] == [11]
+    assert not [c for c in fake.calls if "acme/beta" in " ".join(c) or sha("beta-merge-11") in " ".join(c)]
 
 
 def test_i211_c8_report_merged_but_snapshot_not_is_no_snapshot_and_no_file_is_written(tmp_path, capsys):

@@ -4,8 +4,8 @@ Input is the run that `mcq-weekly collect` published under the same --work (out.
 window, reports/ gives the tickets and each ticket's merged PRs, #211) and the task snapshots (snapshots/). For each
 such merged PR it asks GitHub for the merge commit, its first parent and the PR's commit list (rebase detection, design
 §2.1), takes the two qmetrics points from the code artifacts (design §2.2, v1: artifacts only), and combines them with
-qmetrics.code_quality. Writes
-arch-delta.json next to the run. No git call; the formula constants come from --formula, never from this module.
+qmetrics.code_quality. Writes arch-delta.json next to the run.
+No git call; the formula constants come from --formula, never from this module.
 
 Design: docs/design-notes/156-task-score-arch.md §2, §5.2–§5.3, §9.4 (C-6, C-7, C-10, C-11, C-12).
 Exit codes: 0 complete; 2 usage, input or privacy error; 3 incomplete (a PR lacks data, or the run was stopped by a rate limit).
@@ -356,7 +356,7 @@ def build_arch_delta(engine: _Engine, work_dir: Path, tickets: list[tuple[str, f
                             f"report lists PR {missing[0]} as merged but the snapshot does not; "
                             f"run `mcq-weekly collect` again: {ticket}")
         rows = []
-        for pr in sorted((p for p in snap["prs"] if p["id"] in report_ids and p.get("merged_at")),
+        for pr in sorted((p for p in snap["prs"] if p["id"] in report_ids),
                          key=lambda p: parse_pr_id(p["id"], "snapshot_bad_shape")[1]):
             owner_repo, number = parse_pr_id(pr["id"], "snapshot_bad_shape")
             rows.append(engine.pr_guarded(owner_repo, number, pr.get("merge_commit_sha")))
