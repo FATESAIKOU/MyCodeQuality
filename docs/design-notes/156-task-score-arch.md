@@ -101,6 +101,8 @@
 
 **可比性守衛（必要）**：兩個點的 `qmetrics-repo.json` 必須 `tool_version`、`schema_version` 與 `arch_score.formula_version` 全相同，否則 Δ 不可比。處理：v1（只用 artifact）→ 該 PR `null`，原因 `not_comparable`；有 `--compute-missing`（第二階段）時，不同版本的點用目前版本重算，仍無法才 `null`／`not_comparable`。artifact 是不同時間、不同 `qmetrics_ref` 產的，這個守衛不能省。**每個 PR 的 `tool_version` 記在該 PR 上**（兩個點相同；`not_comparable` 時為 `null`），不同 PR 可以是不同版本（§5.3）。
 
+**公式版本還必須等於收集端的版本（#118）**：除兩點彼此相同外，兩點的 `arch_score.formula_version` 也必須等於收集端的 `ARCH_VERSION`（即輸出的 `formula.arch`），否則同樣 `not_comparable`（兩個 Δ 皆 `null`），該 PR 記 `note: "formula_mismatch"`。artifact 由呼叫端釘的 `qmetrics_ref` 產生，兩點可以同為舊版；不擋會把舊公式的分數標成新版。沒有 `arch_score` 的報告不受此條限制。不新增狀態值，`arch-delta.json` 的 `schema_version` 維持 1。
+
 **`legacy-quality-v1` 不在守衛的比對欄位內**：它由 `qmetrics-repo.json` 的 `ratios` 算出，沒有自己的版本欄；它的可比性靠 `tool_version` 間接保證（`ratios` 的定義變動必伴隨 `tool_version` 升版）。`legacy-quality-v1` 自身的公式（權重）改動則升其版本字串，並由輸出的 `formula` 區塊表達（§5.3）。
 
 **已知副作用**：`qmetrics` 每次升版，跨越升版的 PR 會因 `tool_version` 不同而 `not_comparable`（v1 直接輸出 `null`；第二階段的補算可救回）；歷史回填同理。本單**不回填歷史週**，也不做跨版本換算；`not_comparable` 的比例列為驗收項（§10.3 (a)）。
@@ -147,7 +149,7 @@
 
 ### 3.1 架構品質
 
-`arch_quality(commit)` ＝ 該 commit 的 `arch_score.score`（`arch-score-v1`，0–100，數字越大越好，`null` 時不可算）。架構 Δ（每票）＝ §2 的逐 PR 差之和，單位是「分」。**不用水準（After 的分數本身）**：水準是 repo 全體的，同一個 repo 的每張票都會得到同一個大數，無法區分票的貢獻；用戶的公式也是 After−Before。
+`arch_quality(commit)` ＝ 該 commit 的 `arch_score.score`（`arch-score-v2`，0–100，數字越大越好，`null` 時不可算）。架構 Δ（每票）＝ §2 的逐 PR 差之和，單位是「分」。**不用水準（After 的分數本身）**：水準是 repo 全體的，同一個 repo 的每張票都會得到同一個大數，無法區分票的貢獻；用戶的公式也是 After−Before。
 
 ### 3.2 「原本那串」：`legacy-quality-v1`（D-1 已決，使用者 12-12 選甲）
 
@@ -207,7 +209,7 @@ ratio_i = num_i / den_i
 ### 4.4 `null`、零與缺值（建議）
 
 - 兩個 Δ 都算得出：照上式。
-- `ΔA` 為 `null` 且原因為結構性（§2.3；缺資料不在此列，那是整票 `partial`）：**架構項貢獻 0，不改權重**（不把 `wL` 提到 1），輸出 `arch_status` 說明原因。理由：改權重會讓「架構算不出」的票的分數量級與別票不同，且有獎勵或處罰「算不出」的副作用；貢獻 0 對「算不出」不加獎也不加懲。**注意這不是單向保守**：F3 下 `ΔA` 缺失使這張票的進步幅度與退步幅度**都縮小**（只剩 legacy 一半的貢獻），對稱收縮，而非偏向某一方。**這與 `arch-score-v1` 內部「缺項重新正規化」的做法不同**（那是單一分數內部、為了 0–100 的可比；這裡是 Δ 的加總，沒有 0–100 的要求）。權重不改為 D-3 已決（使用者 12-12 選項一）。
+- `ΔA` 為 `null` 且原因為結構性（§2.3；缺資料不在此列，那是整票 `partial`）：**架構項貢獻 0，不改權重**（不把 `wL` 提到 1），輸出 `arch_status` 說明原因。理由：改權重會讓「架構算不出」的票的分數量級與別票不同，且有獎勵或處罰「算不出」的副作用；貢獻 0 對「算不出」不加獎也不加懲。**注意這不是單向保守**：F3 下 `ΔA` 缺失使這張票的進步幅度與退步幅度**都縮小**（只剩 legacy 一半的貢獻），對稱收縮，而非偏向某一方。**這與 `arch-score-v2` 內部「缺項重新正規化」的做法不同**（那是單一分數內部、為了 0–100 的可比；這裡是 Δ 的加總，沒有 0–100 的要求）。權重不改為 D-3 已決（使用者 12-12 選項一）。
 - `ΔL` 為 `null`（`src_failures`、無 Python，兩項通常同時不可算）：整個 `code_quality` 為 `null`（`status` 同原因）。本單不輸出任務分數（D-1 已決）。
 - **常數守衛**：`sL`、`sA` 取自傳入 `constants` 的已凍結值，再取 `max(s_frozen, floor)`（不從輸入批次計算中位數），輸出的 `formula.scales` 為已套下限後的值。只拒絕 `floor ≤ 0`、凍結值為負數或非有限值（`nan`／`inf`），一律以錯誤拒絕（不產生 `inf`／`nan`）；**凍結值恰為 0 合法**，照 `max` 處理（結果＝`floor`）。
 - `ΔA`＝0 且 `ΔL`＝0：`0`，狀態 `ok`（量到了、沒變，和 `null`（沒量到）不同）。
@@ -242,7 +244,7 @@ ratio_i = num_i / den_i
   "formula": {
     "code_quality": "code-quality-v1",
     "legacy": "legacy-quality-v1",
-    "arch": "arch-score-v1",
+    "arch": "arch-score-v2",
     "weights": {"legacy": 0.5, "arch": 0.5},
     "scales": {"legacy": 0.3, "arch": 0.8},
     "scale_floors": {"legacy": 0.05, "arch": 0.10},
@@ -299,7 +301,7 @@ ratio_i = num_i / den_i
 
 ### 5.6 版本標記
 
-- `code_quality.formula_version`＝`code-quality-v1`；`legacy-quality-v1`、`arch-score-v1` 各自的版本在 `formula` 內。任何常數（`weights`、`scales`、`scale_floors`、`k`）改動，或兩個子公式改動，都升對應版本字串；可比性以輸出的 `formula` 完整相等判斷（compare 本版不做，後續另案用它，§5.5）。
+- `code_quality.formula_version`＝`code-quality-v1`；`legacy-quality-v1`、`arch-score-v2` 各自的版本在 `formula` 內。任何常數（`weights`、`scales`、`scale_floors`、`k`）改動，或兩個子公式改動，都升對應版本字串；可比性以輸出的 `formula` 完整相等判斷（compare 本版不做，後續另案用它，§5.5）。
 - `qmetrics` 的 `REPO_SCHEMA_VERSION` 不動（只讀既有鍵）。`qmetrics` 的 `__version__` 因新增模組而升小版本（由實作 PR 決定，與 `mcqreport.__version__` 的規則一致）。
 - 舊報告相容：缺 `code_quality` ＝ `null`；`mcq-report table` 不給 `--arch-delta` 時輸出位元組與今天完全相同（`test_table_examples.py` 的黃金檔不變）。
 

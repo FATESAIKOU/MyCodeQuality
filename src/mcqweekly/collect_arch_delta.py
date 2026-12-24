@@ -25,7 +25,9 @@ from mcqweekly.pacing import Pacer, QuotaStop, RateLimitStop, default_bytes_runn
 from mcqweekly.run import EXIT_INCOMPLETE, EXIT_OK, load_valid_snapshot
 from mcqweekly.safety import private_location
 from mcqweekly.shared import DEFAULT_MIN_INTERVAL, DEFAULT_MIN_REMAINING, Counting, snapshot_name, ticket_key
-from qmetrics.code_quality import ARCH_VERSION, FORMULA_VERSION, LEGACY_VERSION, combine, effective_scales, pr_delta
+from qmetrics.code_quality import (
+    ARCH_VERSION, FORMULA_VERSION, LEGACY_VERSION, combine, effective_scales, foreign_formula, pr_delta,
+)
 from qmetrics.cohesion import round_half_up
 from taskquality.fetch import default_runner, invoke_runner
 from taskquality.formats import parse_pr_id
@@ -249,7 +251,13 @@ class _Engine:
             # both points have several targets: v1 does not guess which one is the repo's (design §2.2, C-6)
             return _unavailable("not_comparable", number, base, merge_sha, ["artifact", "artifact"], note="multi_target")
         target = shared[0]
-        delta = pr_delta(self._point(repo, before[target], base), self._point(repo, after[target], merge_sha))
+        before_point = self._point(repo, before[target], base)
+        after_point = self._point(repo, after[target], merge_sha)
+        if foreign_formula(before_point) or foreign_formula(after_point):
+            # an artifact built by an older pinned qmetrics: the collector's formula is not the one it scored with (#118)
+            return _row("not_comparable", number, base, merge_sha, [f"artifact:{target}", f"artifact:{target}"],
+                        legacy_reason="not_comparable", arch_reason="not_comparable", note="formula_mismatch")
+        delta = pr_delta(before_point, after_point)
         status = delta["status"]
         if status == "ok" and status_hint is not None:
             status = status_hint

@@ -13,7 +13,7 @@
 |---|---|
 | 1. 內聚指標 | 採用 **LCOM4（連通分量數）**，同時支援 **Class 層**（含 `@classmethod` 與 `@staticmethod` 工具類群組，排除純 DTO／存取器類別）與 **Module 層**（對齊 `metrics.funcs` 模組層級 def 範圍）。正規化內聚分 $C_{\text{unit}} = 1 - \frac{\text{LCOM4} - 1}{|V| - 1} \in [0, 1]$（$|V| \ge 2$）；$|V| < 2$ 時為 `null`。 |
 | 2. 合成分數公式 | $\text{arch\_score.score} \in [0, 100]$（越高越健康，最終以 `Decimal` `ROUND_HALF_UP` 至小數 2 位）：**內聚 40% ＋ 循環依賴 20% ＋ 扇出耦合 20% ＋ 認知複雜度護欄 20%**；任何維度為 `null` 時對其餘非 `null` 維度依原權重比例重正規化，並將實際有效權重寫入 `weights`。 |
-| 3. 版本釘選 | 固定常數 `SCORE_FORMULA_VERSION = "arch-score-v1"` 寫入 `qmetrics-repo.json`；搭配 `index.json`（格式不變）的 `qmetrics_ref`（強制 40 碼 commit SHA）、`python_version`、`rev` 共同構成可重現四元組。 |
+| 3. 版本釘選 | 固定常數 `SCORE_FORMULA_VERSION = "arch-score-v2"` 寫入 `qmetrics-repo.json`；搭配 `index.json`（格式不變）的 `qmetrics_ref`（強制 40 碼 commit SHA）、`python_version`、`rev` 共同構成可重現四元組。 |
 | 4. 介面擴充 | `qmetrics repo --json` 維持 `REPO_SCHEMA_VERSION = 1`（additive），所有回傳分支（含 `src_failures` 早退與 `applicable=false`）皆新增頂層 `arch_score` 物件；文字摘要統一名為 `arch_score:`。 |
 | 5. 最差模組清單 | 每個模組計算確定性 `score`（0–100，**越高越健康**）與字母序 `reasons[]`，以未四捨五入原始值過濾（`< 100.0`）並依 `(raw_score ASC, in_cycle DESC, fan_out DESC, complex_functions DESC, path ASC)` 排序輸出 Top $N$（預設 5）。 |
 | 6. 每週算分與週報 | 複用週一 `quality-report.yml`（呼叫 reusable `code-quality-report.yml`）產出快照；週報涵蓋所有可算 Python repo（不能算者列原因、不當失敗）；僅在 `(qmetrics_ref, python_version, formula_version)` 完全相同時計算 `delta_vs_prev_week`。**不自動開單**，PR-3 併入 `mcq-report` 子指令輸出週報彙總與 `worst_modules` 供每期檢討；最低實算驗收為至少兩個真實 repo（`FATESAIKOU/MyCodeQuality` 與第二個團隊內 Python repo）。 |
@@ -59,7 +59,7 @@
      - 其他 dunder 特殊方法（名稱符合 `__*__`，如 `__repr__`、`__eq__`、`__hash__`、`__len__`）。
      - `@staticmethod`（改由下方 B 節「Static 方法群組」處理，避免不綁定 `self`/`cls` 的工具方法永遠孤立卻又不致成為盲區）。
 2. **純資料容器（DTO / 存取器類別）豁免規則（H1、N1、N3、中-1、低-1、低-4、低-5、nit-2 定案）**：
-   - **單一屬性存取器（Accessor）定義**：方法屬於以下任一者，且其 body 內無任何分支／迴圈控制流（無 `If`/`For`/`AsyncFor`/`While`/`Try`/`Match`），僅對單一實例屬性（`self.<attr>`）做讀取、賦值或刪除：
+   - **單一屬性存取器（Accessor）定義**：方法屬於以下任一者，且其 body 內無任何語句層級的分支／迴圈控制流（無 `If`/`For`/`AsyncFor`/`While`/`Try`/`TryStar`/`Match`），不含 §9 裁決 2、4 禁止的節點與呼叫，僅對單一實例屬性（`self.<attr>`）做讀取、賦值或刪除。運算式層級的 `IfExp`、`BoolOp`、同步推導式與 `:=` 不算控制流（§9 裁決 4）：
      - 帶有 `@property`（或 `@<name>.setter` / `@<name>.deleter`）裝飾器；或
      - 方法名以 `get_` / `set_` 開頭。
    - **純建構工廠（Factory）定義（低-4、nit-2、v5 低-1 定案）**：`@classmethod` 或 `@staticmethod` 滿足其 body 內無分支／迴圈控制流（無 `If`/`For`/`AsyncFor`/`While`/`Try`/`Match`）、無 `ast.Global` / `ast.Nonlocal`、無對本類別其他方法或 `self` 的呼叫，且其最後（或唯一）陳述式為 `return cls(...)` 或 `return <ClassName>(...)`（允許於前序區域變數賦值或直接在 `return` 引數內呼叫標準函式解析，如 `data = json.loads(s); return ClassName(**data)` 或 `return ClassName(**json.loads(s))`）。
@@ -129,7 +129,7 @@
 
 ---
 
-## 3. 合成分數公式、權重與理由（`arch-score-v1`）
+## 3. 合成分數公式、權重與理由（`arch-score-v2`）
 
 ### 3.1 四個維度與權重（H2 定案：單一 Normative 公式）
 
@@ -164,7 +164,7 @@
 
 ### 3.4 版本釘選與欄位落點（L2 定案）
 
-1. **公式版本常數**：`SCORE_FORMULA_VERSION = "arch-score-v1"` 定義於 `qmetrics` 套件。任何權重、門檻（`FAN_OUT_OK`、`FAN_OUT_CAP`、`COMPLEX_THRESHOLD`）或 LCOM4 規則變更，**必須**遞增版本（如 `"arch-score-v2"`）。
+1. **公式版本常數**：`SCORE_FORMULA_VERSION = "arch-score-v2"` 定義於 `qmetrics` 套件（`v1`→`v2`：§9 裁決 4）。任何權重、門檻（`FAN_OUT_OK`、`FAN_OUT_CAP`、`COMPLEX_THRESHOLD`）或 LCOM4 規則變更，**必須**遞增版本（如 `"arch-score-v3"`）。
 2. **可重現四元組與檔案落點（不改動 `index.json` schema）**：
    - **`qmetrics-repo.json` 記錄**：`rev`、`python_version`、`tool_version`、`arch_score.formula_version`。
    - **`index.json` 記錄**（沿用 `src/mcqreport/index.py` 現有格式，不增刪欄位）：`qmetrics_ref`、`python_version`、`rev`。
@@ -215,11 +215,11 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
 - 新增選填參數：`--top-modules N`（非負整數，預設 `5`；`0` 表示 `worst_modules` 輸出空陣列 `[]`）。
 - **純文字輸出（未帶 `--json`）**統一名為 `arch_score:`：
   ```text
-  arch_score: 78.50 (arch-score-v1; cohesion=82.50, cycle=100.00, coupling=62.50, complexity=65.00)
+  arch_score: 78.50 (arch-score-v2; cohesion=82.50, cycle=100.00, coupling=62.50, complexity=65.00)
   worst_modules (top 5):
     39.50  src/pkg/god_module.py  [complex_functions, high_fan_out, in_cycle, low_cohesion]  lcom4=3 fan_out=9 complex=2
   ```
-  若 `score` 為 `null`，顯示 `arch_score: unknown (arch-score-v1)`。
+  若 `score` 為 `null`，顯示 `arch_score: unknown (arch-score-v2)`。
 
 ### 5.2 `qmetrics repo --json` Schema（Additive，維持 `REPO_SCHEMA_VERSION = 1`）
 
@@ -239,7 +239,7 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
   "git_version": "2.43.0",
   "rev": "88a3752...",
   "arch_score": {
-    "formula_version": "arch-score-v1",
+    "formula_version": "arch-score-v2",
     "raw_score": 78.5,
     "score": 78.5,
     "components": {
@@ -368,6 +368,7 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
      - `self.<m>(...)`（或第一參數 `recv_name` 之 `<recv_name>.<m>(...)`）：**算（禁止）**，無論 `<m>` 是否為 $V_{\text{cls}}$ 成員。
      - `<ClassName>.<m>(...)`（以當前 `ast.ClassDef.name` 直接呼叫同類別之 `@staticmethod`／`@classmethod`／方法，如 `Box.norm(v)`）：**算（禁止）**。
      - 外部／參數／內建函式／自由名稱呼叫（如 `v.strip()`、`int(v)`，以及在實例存取器內出現的 `cls.<m>(...)`）：**不算本類別方法呼叫（允許）**。因實例存取器（`v_inst`）的第一參數為實例接收者 `self`（`recv_name`），`cls` 在其中並非類別接收者而是未定義之自由／外部名稱（`@classmethod` 已於 `v_cls`／`v_factory` 分流，不會進入 `_is_single_attr_accessor`），故不另設 `cls` 特例。
+     - `super`、`__class__` 與非同步推導式：見裁決 4（禁止）。
   3. **單一屬性目標且右值不字面引用接收者**：僅允許單一目標 `Assign`（`len(targets) == 1`）或 `AnnAssign`，目標須為 `self.<attr>`（`ast.Attribute(value=ast.Name(id=recv_name))`），且右值 AST 子樹內不含 `ast.Name(id=recv_name)`（此為靜態字面 AST 檢查，不追蹤 `vars()`／`locals()` 等執行期反射）。
   4. **getter（`Return`）維持不變**：僅接受裸 `self.<attr>`，確保 computed getter（如 `return self._a + 1`）仍被拒絕。
 - **語法逐項判定表（延伸 §2.2 的控制流列舉）**：
@@ -420,6 +421,16 @@ $$\text{raw\_score}_m = 0.40 \cdot m_{\text{cohesion}} + 0.20 \cdot m_{\text{cyc
   - `tests/test_cohesion.py`、`tests/test_arch_score.py`：維持既有測試（修正後應全部通過），並可補單一 ULP／排序不變測試確認與 `aggregate_repo_cohesion` 一致。
 
 ---
+
+### 裁決 4：運算式層級分支、`super`、`__class__` 與非同步推導式（#118）
+
+- **不禁止**：`IfExp`、`BoolOp`、同步的 list／set／dict／generator 推導式、`NamedExpr`。右值已禁止引用接收者與呼叫本類別方法，這些運算式不引入方法間共用狀態。同步推導式與 `:=` 無控制流；複雜度只計 `IfExp`（R9）與 `BoolOp`（R11），推導式不計分。
+- **禁止 `super`**：存取器 body 內任何 `ast.Name(id="super")`（含 `super().<m>()`、`super().<attr>` 與別名 `(s := super)()`）。`super()` 隱含傳入接收者。
+- **禁止 `__class__`**：存取器 body 內任何 `ast.Name(id="__class__")`，與 `<ClassName>.<m>()` 一致處理。
+- **禁止非同步推導式**：任一 `ast.comprehension.is_async` 為真；理由同 `await`（暫停協程）。
+- 以上只影響存取器判定：不新增 LCOM4 邊，純工廠規則不變。
+- **已知界線**（靜態字面檢查，以下仍可取得豁免）：以類別名引用方法但不直接呼叫（如 `list(map(C.norm, v))`）；以父類名呼叫（如 `Base.norm(v)`）；`builtins.super()`；`vars()`／`locals()`／`getattr` 反射。語句層級的 `if` 使方法失去存取器資格，三元運算式不會。名為 `super` 的參數被引用時同樣被拒（字面檢查）。
+- 本裁決使公式版本升為 `arch-score-v2`（§3.4）。
 
 ## 10. PR-3 週報彙總（`mcq-report arch-weekly`）介面設計
 
@@ -523,7 +534,7 @@ mcq-report arch-weekly \
       "provenance": {
         "qmetrics_ref": "1111111111111111111111111111111111111111",
         "python_version": "3.12",
-        "formula_version": "arch-score-v1",
+        "formula_version": "arch-score-v2",
         "rev": "abcdef1234567890abcdef1234567890abcdef12",
         "committed_at": "2026-12-01T02:10:00Z",
         "artifact_name": "mcq-code--acme.widgets--repo--20261201--abcdef1"

@@ -1,4 +1,4 @@
-"""Deterministic architecture health score (arch-score-v1) and worst_modules."""
+"""Deterministic architecture health score (arch-score-v2) and worst_modules."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 from qmetrics import cohesion
 from qmetrics.cohesion import ModuleCohesion, round_half_up
 
-SCORE_FORMULA_VERSION = "arch-score-v1"
+SCORE_FORMULA_VERSION = "arch-score-v2"
 FAN_OUT_OK = 4
 FAN_OUT_CAP = 12
 LOW_COHESION_THRESHOLD = 0.7
@@ -143,7 +143,7 @@ def compute_arch_score(
     total_complex_functions: int,
     top_n: int = 5,
 ) -> dict[str, Any]:
-    """Compute arch-score-v1 composite score, components, weights, and worst_modules."""
+    """Compute arch-score-v2 composite score, components, weights, and worst_modules."""
     if not applicable or src_failures or arch["modules"] == 0:
         return null_result()
 

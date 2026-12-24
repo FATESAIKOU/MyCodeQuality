@@ -16,7 +16,7 @@ import pytest
 from mcqweekly.cli import main
 from mcqweekly.collect_arch_delta import _fmt, _newest_by_target
 from mcqweekly.shared import snapshot_name
-from qmetrics.code_quality import LEGACY_RATIO_KEYS
+from qmetrics.code_quality import ARCH_VERSION, LEGACY_RATIO_KEYS
 
 REPO = "acme/alpha"
 TICKET = "acme/alpha#10"
@@ -40,13 +40,13 @@ def _commit(s: str, parents: list[str], name: str = "dev", date: str = AUTHOR_DA
     return {"sha": s, "parents": [{"sha": p} for p in parents], "commit": {"author": {"name": name, "date": date}, "message": msg}}
 
 
-def _zip(rev: str, legacy_num: int, arch: float) -> bytes:
+def _zip(rev: str, legacy_num: int, arch: float, formula: str = ARCH_VERSION, tool: str = "0.1.0") -> bytes:
     """A code artifact: index.json plus qmetrics-repo.json with six ratios (num/10 each) and an arch score."""
     payload = {
         "kind": "qmetrics-repo", "schema_version": 1, "repo": REPO, "rev": rev, "target": "src",
-        "applicable": True, "tool_version": "0.1.0", "counts": {"files": 1},
+        "applicable": True, "tool_version": tool, "counts": {"files": 1},
         "ratios": {key: {"num": legacy_num, "den": 10} for key in LEGACY_RATIO_KEYS},
-        "arch_score": {"status": "ok", "formula_version": "1", "score": arch},
+        "arch_score": {"status": "ok", "formula_version": formula, "score": arch},
     }
     qm = json.dumps(payload, sort_keys=True, indent=2).encode("utf-8")
     index = {
@@ -129,7 +129,7 @@ def _work(tmp_path: Path, *, prs: list[dict], points: dict[str, tuple[int, float
 def _work_arts(tmp_path: Path, *, prs: list[dict], arts: list, commits=(), pr_commits=None, **fake_kw):
     """Like _work, but each artifact names its own target and creation time.
 
-    arts: (target, rev, legacy numerator out of 10, arch score, created_at); artifact ids are 100, 101, … in order."""
+    arts: (target, rev, legacy numerator out of 10, arch score, created_at[, formula, tool_version]); artifact ids are 100, 101, … in order."""
     work = tmp_path / "work"
     run = work / "runs" / "001"
     (run / "reports").mkdir(parents=True)
@@ -140,11 +140,11 @@ def _work_arts(tmp_path: Path, *, prs: list[dict], arts: list, commits=(), pr_co
     snap = {"kind": "taskquality-snapshot", "schema_version": 1, "ticket": TICKET, "prs": prs}
     (work / "snapshots" / f"{snapshot_name(TICKET)}.json").write_text(json.dumps(snap), encoding="utf-8")
     artifacts, zips = [], {}
-    for i, (target, rev, legacy_num, arch, created) in enumerate(arts):
+    for i, (target, rev, legacy_num, arch, created, *extra) in enumerate(arts):
         aid = 100 + i
         artifacts.append({"id": aid, "name": f"mcq-code--acme.alpha--{target}--20261118--{rev[:7]}",
                           "created_at": created, "expired": False})
-        zips[aid] = _zip(rev, legacy_num, arch)
+        zips[aid] = _zip(rev, legacy_num, arch, *extra)
     fake = FakeGh(commits=commits, pr_commits=pr_commits, artifacts={REPO: artifacts}, zips=zips, **fake_kw)
     return work, fake
 
@@ -417,7 +417,7 @@ def test_c7_top_level_keys_and_formula_block(tmp_path):
     assert out["kind"] == "mcq-task-arch-delta" and out["schema_version"] == 1
     assert out["window"] == WINDOW
     assert out["formula"] == {
-        "code_quality": "code-quality-v1", "legacy": "legacy-quality-v1", "arch": "arch-score-v1",
+        "code_quality": "code-quality-v1", "legacy": "legacy-quality-v1", "arch": "arch-score-v2",
         "weights": {"legacy": 0.5, "arch": 0.5}, "scales": {"legacy": 0.3, "arch": 0.8},
         "scale_floors": {"legacy": 0.05, "arch": 0.1}, "k": 1.0,
     }
@@ -641,3 +641,72 @@ def test_c130_listing_cache_keeps_only_items_and_error(tmp_path):
     assert set(doc) == {"items", "error"}
     assert doc["error"] is None
     assert "list_errors" not in json.loads((work / "runs" / "001" / "run.json").read_text(encoding="utf-8"))
+
+
+# ---- C-13 (#118) formula_mismatch: a point scored by another arch formula than the collector's ----------------------
+
+def _pair_work(tmp_path, before: tuple, after: tuple):
+    """The single-PR case with each point's (formula_version, tool_version) given."""
+    arts = [
+        ("src", BASE, 2, 80.0, "2026-11-18T10:05:00Z", *before),
+        ("src", MERGE, 1, 84.0, "2026-11-18T10:05:00Z", *after),
+    ]
+    return _work_arts(
+        tmp_path,
+        prs=[_pr(11, MERGE)],
+        arts=arts,
+        commits=[_commit(MERGE, [BASE], msg="one"), _commit(BASE, [sha("older")])],
+        pr_commits={(REPO, 11): [_commit(sha("c1"), [BASE], msg="one")]},
+    )
+
+
+@pytest.mark.parametrize("formula", ["arch-score-v1", "arch-score-v3"])
+def test_c13_both_points_on_a_foreign_formula_are_formula_mismatch(tmp_path, formula):
+    work, fake = _pair_work(tmp_path, (formula, "0.1.0"), (formula, "0.1.0"))
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    out = _out(work)
+    assert out["formula"]["arch"] == ARCH_VERSION == "arch-score-v2"
+    ticket = out["tickets"][0]
+    assert ticket["status"] == "not_comparable"
+    assert ticket["code_quality"] is None
+    pr = ticket["prs"][0]
+    assert pr["status"] == "not_comparable"
+    assert pr["note"] == "formula_mismatch"
+    assert pr["tool_version"] is None
+    assert pr["legacy_delta"] is None and pr["arch_delta"] is None
+
+
+def test_c13_one_point_on_a_foreign_formula_is_formula_mismatch(tmp_path):
+    work, fake = _pair_work(tmp_path, ("arch-score-v1", "0.1.0"), (ARCH_VERSION, "0.1.0"))
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    pr = _out(work)["tickets"][0]["prs"][0]
+    assert pr["status"] == "not_comparable" and pr["note"] == "formula_mismatch"
+
+
+def test_c13_tool_version_only_difference_has_no_formula_note(tmp_path):
+    work, fake = _pair_work(tmp_path, (ARCH_VERSION, "0.1.0"), (ARCH_VERSION, "0.2.0"))
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    pr = _out(work)["tickets"][0]["prs"][0]
+    assert pr["status"] == "not_comparable"
+    assert "note" not in pr
+
+
+def test_c13_current_formula_on_both_points_is_still_ok(tmp_path):
+    work, fake = _pair_work(tmp_path, (ARCH_VERSION, "0.1.0"), (ARCH_VERSION, "0.1.0"))
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    pr = _out(work)["tickets"][0]["prs"][0]
+    assert pr["status"] == "ok" and "note" not in pr
+
+
+# ---- C-9 (#118) frozen versions: the formula bump does not touch the schema or the code-quality constants ----------
+
+def test_c9_frozen_versions_after_the_formula_bump():
+    from qmetrics import REPO_SCHEMA_VERSION
+    from qmetrics.arch_score import SCORE_FORMULA_VERSION
+    from qmetrics.code_quality import FORMULA_VERSION
+    from mcqweekly.collect_arch_delta import DELTA_SCHEMA_VERSION
+
+    assert SCORE_FORMULA_VERSION == ARCH_VERSION == "arch-score-v2"
+    assert REPO_SCHEMA_VERSION == 1
+    assert FORMULA_VERSION == "code-quality-v1"
+    assert DELTA_SCHEMA_VERSION == 1

@@ -63,9 +63,14 @@ def legacy_quality(report: dict[str, Any]) -> float | None:
 
 
 def arch_quality(report: dict[str, Any]) -> float | None:
-    """arch-score-v1 score for one repo report, or None when it is null (C-2)."""
+    """arch-score-v2 score for one repo report, or None when it is null (C-2)."""
     score = (report.get("arch_score") or {}).get("score")
     return None if score is None else float(score)
+
+
+def foreign_formula(report: dict[str, Any]) -> bool:
+    """True when the report names an arch formula version other than ARCH_VERSION."""
+    return (report.get("arch_score") or {}).get("formula_version") not in (None, ARCH_VERSION)
 
 
 def pr_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
@@ -80,6 +85,7 @@ def pr_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
         before.get("tool_version") == after.get("tool_version")
         and before.get("schema_version") == after.get("schema_version")
         and before_formula == after_formula
+        and not foreign_formula(before)
     )
     if not comparable:
         return {

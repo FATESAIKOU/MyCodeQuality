@@ -36,7 +36,7 @@ def _coh(module_cohesion: float | None, lcom4_max: int | None = None, weight: in
 
 def test_s3_1_and_s5_2_hand_calculated_composite_and_module_score():
     """§3.1, §4.1, §5.2: exact hand-calculated top-level and module scores."""
-    assert arch_score.SCORE_FORMULA_VERSION == "arch-score-v1"
+    assert arch_score.SCORE_FORMULA_VERSION == "arch-score-v2"
 
     # Module 1: god_module -> cohesion=40.0, in_cycle=True, fan_out=9, cog_units=10, complex=2 => 39.50
     # We also add a second module so overall components match §5.2's 78.50:
@@ -60,7 +60,7 @@ def test_s3_1_and_s5_2_hand_calculated_composite_and_module_score():
         total_complex_functions=2,
         top_n=5,
     )
-    assert res["formula_version"] == "arch-score-v1"
+    assert res["formula_version"] == "arch-score-v2"
     assert res["components"] == {
         "cohesion": 70.0,
         "cycle": 50.0,
@@ -195,7 +195,7 @@ def test_s5_cli_repo_json_and_summary_and_tests_failure_nonblocking(make_repo):
     assert res_json.returncode == 0, res_json.stderr
     data = json.loads(res_json.stdout)
     assert data["schema_version"] == REPO_SCHEMA_VERSION == 1
-    assert data["arch_score"]["formula_version"] == "arch-score-v1"
+    assert data["arch_score"]["formula_version"] == "arch-score-v2"
     assert data["arch_score"]["score"] is not None
     assert len(data["arch_score"]["worst_modules"]) == 1
 
