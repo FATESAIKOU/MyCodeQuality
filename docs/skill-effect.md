@@ -169,6 +169,13 @@ mcq-report skill-effect \
 
 自 #211 起，`collect-arch-delta` 只算本票 report 的已合併 PR，用同一批 report 時通常為 0。例外：PR 所在的 repo 與票不同時，arch-delta 只留整數 `pr`、接合時用票的 `owner/repo` 組鍵，該列接不上。
 
+**跨 repo 的 PR（已知限制，#217 裁定不修）**
+
+- 何時發生：report 列了和票不同 repo 的已合併 PR。`task-quality-report.yml` 以 `--search-repo "$GITHUB_REPOSITORY"` 抓取，所以 `collect` 讀到的 report 不含這種 PR。`mcq-weekly run`（`search_repos` 是母體整個 repo 清單），或自行以 `taskquality fetch`（不帶 `--search-repo`，或帶 `--pr`）產生的 report 才可能含。
+- 結果：該 PR 仍在母體，審查一次過、CI 首綠、diff 行數照算。與 PR 不同 repo 的票，其 arch 列計入 `unjoined_prs`。勝出票（多張票列同一 PR 時，票鍵小寫後字典序最小者）與 PR 不同 repo 時，該 PR 的 `arch_delta`、`legacy_delta` 為 `null`（`no_arch_row`）；此時即使另有與 PR 同 repo 的票也列了它，那張票的有效列仍被忽略，且不計入 `unjoined_prs`。同一張票另有同號的本 repo PR 時 exit 2 `duplicate_pr`。週表的 `code_quality` 不受影響。
+- 前提：`--arch-delta` 與 `--reports` 必須出自同一批（同一個 `runs/<n>/` 的 `arch-delta.json` 與 `reports/`）。讀取端只核對 window，不檢查是否同批；不同批時，跨 repo 的 arch 列可能接到同號的本 repo PR，`unjoined_prs` 也看不出來。
+- 何時重開：report 實際出現這種 PR 而需要它的 `arch_delta`，或 `collect` 開始收跨 repo 的 PR。
+
 **用詞**：母體是各票 report 中 `state == merged` 的 PR；同一 PR 出現在多張票時，勝出票是其中小寫票鍵字典序最小者。
 
 #### #211 之前產出的 arch-delta
@@ -204,7 +211,7 @@ mcq-report skill-effect \
 - 時間、模型、任務與審查者可能改變；組間比較只能描述，不能歸因給技能（Markdown 結尾同樣有這句限制）。
 - 共用 repo 無法歸到單一 worker；`shared` 只計數。
 - 跨 repo 的 `with`／`without` 含各 repo 的設定差異（CI 設定不同），只作參考；要看技能前後請讀 `workers.<w>` 的同 repo 比較。窗內設定改過的 worker 沒有前後指標（`config_changed: true`）。
-- arch-delta 只留整數 `pr`；同一票內跨 repo 的同號 PR 會 exit 2 `duplicate_pr`（C-17）；跨 repo 的 PR 列接不上（與號碼無關），計入 `unjoined_prs`。
+- arch-delta 只留整數 `pr`；同一票內跨 repo 的同號 PR 會 exit 2 `duplicate_pr`（C-17）；跨 repo 的 PR 列接不上（與號碼無關），計入 `unjoined_prs`（條件與影響見 §4.5，#217）。
 
 roster、pr-meta 與輸出皆為 v2，與 v1 不相容；消費者應檢查 schema_version 並升級解析器。母體取窗口內票的 merged PR，不再按合併時間過濾；歸組仍按各 PR 的合併時間。
 
