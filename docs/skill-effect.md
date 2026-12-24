@@ -45,7 +45,7 @@
 - `additions`、`deletions` 是**非負整數或 `null`**（設計 §2.2、§4.2 的「整數或 `null`」）。字串、布林、小數、負數 → exit 2 `pr_meta_bad_shape`，訊息固定 `pr-meta additions and deletions must be non-negative integers or null`：不含值與 repo 名（C-14）。這是 `collect-pr-meta` 寫得出的完整集合（`int >= 0` 或 `null`），合法的產出不會被拒。`base_sha` 是字串或 `null`，讀取端不使用，不檢查。
 - `prs` 的鍵集合必須等於母體（window 內票的 merged PR）：不等 → exit 2 `population_mismatch`（C-17）。
 
-第一次讀數的 pr-meta 由 PM 以一次性 `gh` 產生；`collect-pr-meta` 之後才會有指令（PR-3'）。格式相同，來源不影響讀取。
+第一次讀數的 pr-meta 由 PM 以一次性 `gh` 產生；自 v0.14.0 起可用 `mcq-weekly collect-pr-meta` 產生。格式相同，來源不影響讀取。
 
 ### 2.2 roster 與 cutover
 
@@ -218,4 +218,4 @@ provided together and match the run window. `--offline` makes no network calls;
 a partial file if any PR could not be collected; the reader rejects a partial
 population. Exit 2 indicates an input, privacy, or write error.
 
-跨票共用的 merged PR 只計一次，取小寫票鍵字典序最小的票的 report 與 arch-delta 列；其他出現次數列於永遠輸出的 `summary.duplicate_prs`。去重前出現次數等於 `merged_prs + duplicate_prs`。此格式尚未對外發佈，此新增欄位為 schema_version 2 的同版修正。
+跨票共用的 merged PR 只計一次，取小寫票鍵字典序最小的票的 report 與 arch-delta 列；其他出現次數列於永遠輸出的 `summary.duplicate_prs`。去重前出現次數等於 `merged_prs + duplicate_prs`。此格式自 v0.14.0 起對外發佈，`schema_version` 為 2。

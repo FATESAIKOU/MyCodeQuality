@@ -45,12 +45,13 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 | `collect-code` | `gh api --paginate repos/{repo}/actions/artifacts?per_page=100`（列）；`gh api repos/{repo}/actions/artifacts/{id}/zip`（下載）；`gh api repos/{repo}/commits/{rev}`（解 commit 日期，快取未命中時） | actions:read、contents:read |
 | `collect-arch-delta`（#156） | `gh api --paginate repos/{repo}/actions/artifacts?per_page=100`（列）；`gh api repos/{repo}/actions/artifacts/{id}/zip`（下載）；`gh api repos/{repo}/pulls/{n}/commits?per_page=51`（rebase 判定）；`gh api repos/{repo}/commits/{sha}`（合併 commit 與其第一親的鏈，逐步）。`--offline` 零呼叫 | actions:read、contents:read、pull-requests:read |
 | `collect-callers` | `gh api repos/{repo}/contents/.github/workflows`（列目錄；404 時再以 `gh api repos/{repo} --jq .full_name` 確認）；`gh api -H "Accept: application/vnd.github.raw+json" repos/{repo}/contents/{path}`（取檔）；MCQ 公開 repo 的 `gh api repos/{mcq}/commits/{ref}`（解析 `--latest-ref`，非 SHA 時）、範本三檔、`gh api repos/{mcq}/compare/{pin}...{latest}`（每個不同 pin 一次） | 各專案 repo：contents:read；MCQ 公開 repo：唯讀 |
+| `collect-pr-meta`（#194） | `gh api repos/{repo}/pulls/{number}`（每張 merged PR 一次；讀已發佈 run 的 report，不列 artifact；`--offline` 零呼叫） | pull-requests:read |
 | `select` | `gh issue list -R {repo} --state closed --search … --json …`（只有這一種呼叫，不列 artifact） | issues:read |
 | `run`（備援） | `gh api graphql`（issue 的 labeled／unlabeled 事件與 connected／cross-referenced 時間線）；`gh api /repos/{r}/pulls/{n}`、`…/pulls/{n}/reviews`、`…/pulls/{n}/commits`、`…/issues/{n}/comments`；`gh api --paginate /repos/{r}/actions/runs?event=pull_request`、`…/actions/runs/{id}/attempts/{k}`、`…/attempts/{k}/jobs` | issues:read、pull-requests:read、actions:read |
 
 - `gh api rate_limit` 是額度查詢（`pacing.py`），各子命令都會用到，不需要任何額外權限。
 - `run` 的 `fetch` 沒有直接呼叫 `contents` 端點，所以表中沒有 contents:read；`collect-code` 才需要（`commits/{rev}`）。
-- `collect-callers` 只需要各專案 repo 的 `contents: read`（不需要 `actions`、`issues`、`pull-requests`、`workflows` 寫入權限）。目前彙總身分（`collect`、`collect-code` 用）只有 `actions: read`／`issues: read`（`collect-code` 另有 `contents: read`），要跑 `collect-callers` 需營運面另外授權。`collect-arch-delta` 另需 `pull-requests: read`（`pulls/{n}/commits`）與 `contents: read`；這兩個讀取權限是新增的彙總身分需求，**要營運面另外確認**，本文件不代為決定。
+- `collect-callers` 只需要各專案 repo 的 `contents: read`（不需要 `actions`、`issues`、`pull-requests`、`workflows` 寫入權限）。目前彙總身分（`collect`、`collect-code` 用）只有 `actions: read`／`issues: read`（`collect-code` 另有 `contents: read`），沒有 `pull-requests: read`，要跑 `collect-callers` 需營運面另外授權。`collect-arch-delta` 另需 `pull-requests: read`（`pulls/{n}/commits`）與 `contents: read`；`collect-pr-meta` 另需 `pull-requests: read`。這些讀取權限是新增的彙總身分需求，**要營運面另外確認**，本文件不代為決定。
 - 以上皆只讀，MCQ 不寫入或觸發任何東西。跨 repo 讀取身分（GitHub App 或 PAT）由營運面決定；token 只應出現在需要它的步驟的環境變數裡，不寫進檔案或 log。
 
 ### 額度與預算
