@@ -676,8 +676,12 @@ def test_c13_both_points_on_a_foreign_formula_are_formula_mismatch(tmp_path, for
     assert pr["legacy_delta"] is None and pr["arch_delta"] is None
 
 
-def test_c13_one_point_on_a_foreign_formula_is_formula_mismatch(tmp_path):
-    work, fake = _pair_work(tmp_path, ("arch-score-v1", "0.1.0"), (ARCH_VERSION, "0.1.0"))
+@pytest.mark.parametrize("points", [
+    (("arch-score-v1", "0.1.0"), (ARCH_VERSION, "0.1.0")),  # before foreign, after current
+    ((ARCH_VERSION, "0.1.0"), ("arch-score-v1", "0.1.0")),  # before current, after foreign
+], ids=["before-foreign", "after-foreign"])
+def test_c13_one_point_on_a_foreign_formula_is_formula_mismatch(tmp_path, points):
+    work, fake = _pair_work(tmp_path, *points)
     assert _run(work, fake, _formula(tmp_path)) == 0
     pr = _out(work)["tickets"][0]["prs"][0]
     assert pr["status"] == "not_comparable" and pr["note"] == "formula_mismatch"

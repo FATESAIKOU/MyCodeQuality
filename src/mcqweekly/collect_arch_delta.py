@@ -254,9 +254,9 @@ class _Engine:
         before_point = self._point(repo, before[target], base)
         after_point = self._point(repo, after[target], merge_sha)
         if foreign_formula(before_point) or foreign_formula(after_point):
-            # an artifact built by an older pinned qmetrics: the collector's formula is not the one it scored with (#118)
-            return _row("not_comparable", number, base, merge_sha, [f"artifact:{target}", f"artifact:{target}"],
-                        legacy_reason="not_comparable", arch_reason="not_comparable", note="formula_mismatch")
+            # an artifact built by a differently pinned qmetrics: the collector's formula is not the one it scored with (#118)
+            return _unavailable("not_comparable", number, base, merge_sha, [f"artifact:{target}", f"artifact:{target}"],
+                                note="formula_mismatch")
         delta = pr_delta(before_point, after_point)
         status = delta["status"]
         if status == "ok" and status_hint is not None:
