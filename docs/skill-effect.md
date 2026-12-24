@@ -163,6 +163,33 @@ mcq-report skill-effect \
 
 先列「主要比較（同 repo 切點前後）」：每個有切點且 `config_changed: false` 的 worker 一組兩列（切點前、切點後）；`config_changed: true` 的 worker 只寫一句說明。再列「參考（跨 repo 合計）」，段下固定寫「跨 repo 合計含設定差異，僅供參考。」，列為 `with`、`without`。每格寫 `num/den`（比率）或 `中位數 (n=…)`（數值）；不足的格子標「樣本不足」。限制段含一句「各 repo 的 CI／評分設定可能不同（見 config_digest_count），組間差異含設定差異。」最後一句固定是「本表只報數與 n，不做顯著性判斷。」
 
+### 4.5 `unjoined_prs` 的意義
+
+`unjoined_prs` 是 arch-delta 的列**接不上母體**的數量。這是接合契約（C-17 第 3 點）的預期結果，不是程式錯誤：非勝出票或母體外的列不併入母體。
+
+原因來自兩個來源的票內 PR 範圍不同：
+
+- arch-delta 的票內 PR 是 snapshot 中已合併的 PR；snapshot 的候選取自議題時間軸的連結與交叉引用（可能經 `search_repos` 過濾，另含明列的 PR）。report 讀同一份 snapshot，但多一道票號過濾。
+- taskquality-report 的票歸屬要求標題或內文有「關鍵字 + 票號」（`ticket_ref_keywords`）；沒有的列在 `excluded_prs`，原因固定是 `no_ticket_ref`。
+
+所以 arch-delta 有列、report 沒有的 PR 會變成 unjoined。它分兩類：
+
+| 類別 | 判準 | 意義 |
+|---|---|---|
+| A | 該票 report 把此 PR 列為 `no_ticket_ref`，且此 PR 歸屬另一張票（母體內） | 非勝出票的列，依 C-17 第 3 點不接合 |
+| B | 該票 report 把此 PR 列為 `no_ticket_ref`，且沒有任何票把它歸為 merged（母體外） | 母體外的 arch 列 |
+
+**用詞**：母體是各票 report 中 `state == merged` 的 PR；同一 PR 出現在多張票時，勝出票是其中小寫票鍵字典序最小者。
+
+**可重跑的分類**（用 report、arch-delta，並以 skill-effect 輸出的 `summary.unjoined_prs` 核對；都在 repo 外）：
+
+1. 對 arch-delta 每票的每一列，用 `owner/repo`（取自票）加整數 `pr` 組成 PR 鍵。票鍵、arch 的鍵、report 的 `prs[].pr` 與 `excluded_prs[].pr` 一律正規化為小寫。
+2. 若鍵在母體中、且列來自勝出票，或該票 report 已列此 merged PR，則這列不是 unjoined，略過。
+3. 其餘列是 unjoined。若該票 report 的 `excluded_prs` 含此鍵且原因為 `no_ticket_ref`：鍵在母體中記 A，不在母體中記 B。
+4. 其他情況記「其他」。A + B + 其他 必須等於 `summary.unjoined_prs`；「其他」應為 0，不為 0 時表示規則有漏，要回頭查。
+
+第一次讀數（累積窗 2026-12-12～12-20，`merged_prs` 367）的 192 筆：A 154、B 38、其他 0。
+
 ## 5. 第一次讀數流程
 
 1. 母體：從同一份 taskquality-report 目錄取出所有 `prs[]` 中 `state == merged` 的 `pr`，排序，PM 以一次性 `gh` 逐一取 `additions`、`deletions`、`base.sha`，寫成 4.1 格式的 pr-meta 檔，放 repo 外。（這一步是真機網路操作，須 PM 判斷是否需要本人單次授權。）
