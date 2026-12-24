@@ -165,21 +165,20 @@ mcq-report skill-effect \
 
 ### 4.5 `unjoined_prs` 的意義
 
-`unjoined_prs` 是 arch-delta 的列**接不上母體**的數量。這是接合契約（C-17 第 3 點）的預期結果，不是程式錯誤：非勝出票或母體外的列不併入母體。
+`unjoined_prs` 是 arch-delta 的列**接不上母體**的數量。接不上的列不併入母體（C-17 第 3 點），不是程式錯誤。
 
-原因來自兩個來源的票內 PR 範圍不同：
+自 #211 起，`collect-arch-delta` 只算本票 report 的已合併 PR，用同一批 report 時通常為 0。例外：PR 所在的 repo 與票不同時，arch-delta 只留整數 `pr`、接合時用票的 `owner/repo` 組鍵，該列接不上。
 
-- arch-delta 的票內 PR 是 snapshot 中已合併的 PR；snapshot 的候選取自議題時間軸的連結與交叉引用（可能經 `search_repos` 過濾，另含明列的 PR）。report 讀同一份 snapshot，但多一道票號過濾。
-- taskquality-report 的票歸屬要求標題或內文有「關鍵字 + 票號」（`ticket_ref_keywords`）；沒有的列在 `excluded_prs`，原因固定是 `no_ticket_ref`。
+**用詞**：母體是各票 report 中 `state == merged` 的 PR；同一 PR 出現在多張票時，勝出票是其中小寫票鍵字典序最小者。
 
-所以 arch-delta 有列、report 沒有的 PR 會變成 unjoined。它分兩類：
+#### #211 之前產出的 arch-delta
+
+以下只適用舊版產出的檔。舊版的票內 PR 是 snapshot 中已合併的 PR，含 report 以 `no_ticket_ref` 排除的，所以這些列會 unjoined。分兩類：
 
 | 類別 | 判準 | 意義 |
 |---|---|---|
 | A | 該票 report 把此 PR 列為 `no_ticket_ref`，且此 PR 歸屬另一張票（母體內） | 非勝出票的列，依 C-17 第 3 點不接合 |
 | B | 該票 report 把此 PR 列為 `no_ticket_ref`，且沒有任何票把它歸為 merged（母體外） | 母體外的 arch 列 |
-
-**用詞**：母體是各票 report 中 `state == merged` 的 PR；同一 PR 出現在多張票時，勝出票是其中小寫票鍵字典序最小者。
 
 **可重跑的分類**（用 report、arch-delta，並以 skill-effect 輸出的 `summary.unjoined_prs` 核對；都在 repo 外）：
 
@@ -205,7 +204,7 @@ mcq-report skill-effect \
 - 時間、模型、任務與審查者可能改變；組間比較只能描述，不能歸因給技能（Markdown 結尾同樣有這句限制）。
 - 共用 repo 無法歸到單一 worker；`shared` 只計數。
 - 跨 repo 的 `with`／`without` 含各 repo 的設定差異（CI 設定不同），只作參考；要看技能前後請讀 `workers.<w>` 的同 repo 比較。窗內設定改過的 worker 沒有前後指標（`config_changed: true`）。
-- arch-delta 只留整數 `pr`；同一票內跨 repo 的同號 PR 會 exit 2 `duplicate_pr`（C-17）。
+- arch-delta 只留整數 `pr`；同一票內跨 repo 的同號 PR 會 exit 2 `duplicate_pr`（C-17）；跨 repo 的 PR 列接不上（與號碼無關），計入 `unjoined_prs`。
 
 roster、pr-meta 與輸出皆為 v2，與 v1 不相容；消費者應檢查 schema_version 並升級解析器。母體取窗口內票的 merged PR，不再按合併時間過濾；歸組仍按各 PR 的合併時間。
 

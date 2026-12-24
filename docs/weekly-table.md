@@ -57,7 +57,7 @@ mcq-report table --reports <目錄> --from <UTC> --to <UTC> [--population <popul
 - `ci_runner_seconds`、`ci_billable_minutes`、`ci_jobs_incomplete`（#101）：取自報告 metrics 的三個非負整數或 `null`；`ci_runner_seconds` 是整數秒、`ci_billable_minutes` 是每個 job 進位到分鐘再加總、`ci_jobs_incomplete` 的 0 代表納入的 run 與 job 都算得出來（未完成／未知 event 的 run 本身也計 1）。舊報告沒有這三鍵 → 三欄 `null`，**不補 0**。三欄只要**任何一欄**是非 `null` 但不合法（布林、字串、浮點、**負整數**）→ 該列**三欄一律 `null`**（完成狀態未知，不能只把壞的那一欄改成 `null` 而讓另兩欄看起來完整）；三欄都合法則保留原值。缺鍵與單欄 `null` 不算「不合法」，照該欄 `null`。舊快照的三欄 `null` 與 `ci_jobs_missing` 是 score 的責任，見 `docs/taskquality.md`。
 - `usage`：報告的 `usage.by_role_model` 原樣；報告的 `usage` 為 `null` → `null`。
 - `closed_at`：見 §1a。
-- `code_quality`（#156 PR-3，只在給了 `--arch-delta` 時有）：取自 arch-delta 票層的 `code_quality` 物件 `{delta, legacy_delta, arch_delta, arch_status}`；該票不在檔內，或票的 `code_quality` 為 `null`（`partial`、結構性 `not_comparable` 等）→ `null`。`arch_status` 不是 `ok` 時 `arch_delta` 為 `null`，架構項貢獻 0（見 `docs/design-notes/156-task-score-arch.md` §4.4）。票有 `flags` 時該物件多一個 `flags` 陣列（例如 `rebase_unchecked`）。`delta` 是程式碼品質的 Δ（數字越大越好）；本欄是 MCQ 提供的括號那一項，不是任務分數。
+- `code_quality`（#156 PR-3，只在給了 `--arch-delta` 時有）：取自 arch-delta 票層的 `code_quality` 物件 `{delta, legacy_delta, arch_delta, arch_status}`；該票不在檔內，或票的 `code_quality` 為 `null`（`partial`、結構性 `not_comparable` 等）→ `null`。`arch_status` 不是 `ok` 時 `arch_delta` 為 `null`，架構項貢獻 0（見 `docs/design-notes/156-task-score-arch.md` §4.4）。票有 `flags` 時該物件多一個 `flags` 陣列（例如 `rebase_unchecked`）。`delta` 是程式碼品質的 Δ（數字越大越好）；本欄是 MCQ 提供的括號那一項，不是任務分數。只含本票 report 的已合併 PR（#211）。
 
 缺鍵（例如舊版報告沒有 Q-8 欄位）→ 該欄 `null`，**不補 0**。
 
