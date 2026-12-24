@@ -665,3 +665,119 @@ class NonDto:
 """
         mod = analyze_module_cohesion(src)
         assert mod.units[0].cohesion is not None, f"Expected non-DTO for:\n{setter}"
+
+
+# #118 accessor contract (C-1 … C-8, C-10): W(RHS) is the setter-right-hand-side fixture from the design (§5).
+# Accessor = class unit lcom4 None; non-accessor = lcom4 2, cohesion 0.67.
+
+
+def _w_src(set_rhs: str, *, ann: bool = False, is_async: bool = False, get_ret: str = "self._a") -> str:
+    target = "self._a: object" if ann else "self._a"
+    set_kw = "async def" if is_async else "def"
+    return f"""
+class C(Base):
+    {set_kw} set_a(self, v):
+        {target} = {set_rhs}
+    def get_a(self):
+        return {get_ret}
+    def set_b(self, v):
+        self._b = v
+    def get_b(self):
+        return self._b
+"""
+
+
+def _instance_unit(src: str):
+    import ast
+    from qmetrics.cohesion import analyze_class
+
+    return analyze_class(ast.parse(src).body[0], set())[0]
+
+
+def _assert_accessor(src: str) -> None:
+    unit = _instance_unit(src)
+    assert unit.lcom4 is None
+    assert unit.cohesion is None
+
+
+def _assert_non_accessor(src: str) -> None:
+    unit = _instance_unit(src)
+    assert unit.lcom4 == 2
+    assert round_half_up(unit.cohesion or 0.0, 2) == 0.67
+
+
+def test_c1_ifexp_in_setter_stays_accessor() -> None:
+    _assert_accessor(_w_src("v if v else None"))
+    _assert_accessor(_w_src("v if v else None", ann=True))
+
+
+def test_c2_boolop_in_setter_stays_accessor() -> None:
+    _assert_accessor(_w_src("v or 0"))
+
+
+def test_c3_sync_comprehensions_stay_accessor() -> None:
+    _assert_accessor(_w_src("[x for x in v]"))
+    _assert_accessor(_w_src("{x for x in v}"))
+    _assert_accessor(_w_src("{x: 1 for x in v}"))
+    _assert_accessor(_w_src("sum(x for x in v)"))
+
+
+def test_c4_walrus_in_setter_stays_accessor() -> None:
+    _assert_accessor(_w_src("(t := v.strip())"))
+
+
+def test_c5_super_in_setter_is_non_accessor() -> None:
+    _assert_non_accessor(_w_src("super().norm(v)"))
+    _assert_non_accessor(_w_src("super().norm(v)", ann=True))
+    _assert_non_accessor(_w_src("int(super().norm(v))"))
+    _assert_non_accessor(_w_src("super().default"))
+    _assert_non_accessor(_w_src("super(Base, v).norm(v)"))
+    # alias: `super` is matched as a Name, not only as Call.func
+    _assert_non_accessor(_w_src("(s := super)().norm(v)"))
+
+
+def test_c6_async_comprehensions_in_async_setter_are_non_accessor() -> None:
+    _assert_non_accessor(_w_src("[x async for x in v]", is_async=True))
+    _assert_non_accessor(_w_src("{x async for x in v}", is_async=True))
+    _assert_non_accessor(_w_src("{x: 1 async for x in v}", is_async=True))
+    _assert_non_accessor(_w_src("(x async for x in v)", is_async=True))
+
+
+def test_c7_getter_with_expression_return_is_non_accessor() -> None:
+    _assert_non_accessor(_w_src("v", get_ret="self._a or 0"))
+    _assert_non_accessor(_w_src("v", get_ret="self._a if self._a else 0"))
+
+
+def test_c8_pure_factory_with_comprehension_or_super_still_exempted() -> None:
+    comp = """
+class C:
+    def get_a(self):
+        return self._a
+
+    def get_b(self):
+        return self._b
+
+    @classmethod
+    def make(cls, d):
+        return cls(**{k: v for k, v in d.items()})
+"""
+    sup = """
+class C(Base):
+    def get_a(self):
+        return self._a
+
+    def get_b(self):
+        return self._b
+
+    @classmethod
+    def make(cls, d):
+        return cls(**super().defaults())
+"""
+    _assert_accessor(comp)
+    _assert_accessor(sup)
+
+
+def test_c10_dunder_class_in_setter_is_non_accessor() -> None:
+    _assert_non_accessor(_w_src("__class__.norm(v)"))
+    _assert_non_accessor(_w_src("(c := __class__).norm(v)"))
+    _assert_accessor(_w_src("v.__class__"))

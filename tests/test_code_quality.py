@@ -22,7 +22,7 @@ CONSTANTS = {
 }
 
 
-def _report(ratios=None, score=80.0, tool="0.13.0", schema=1, formula="arch-score-v1", applicable=True,
+def _report(ratios=None, score=80.0, tool="0.13.0", schema=1, formula=cq.ARCH_VERSION, applicable=True,
             counts=True):
     """A synthetic qmetrics-repo report. Default ratios are all 1/10, so legacy = 90."""
     if ratios is None:
@@ -100,12 +100,47 @@ def test_c2_null_score_is_none_not_zero():
     assert arch_quality(_report(score=None)) is None
 
 
+# ---- C-11, C-12 (#118) formula guard: both points must carry the collector's arch formula ----
+
+@pytest.mark.parametrize("formula", ["arch-score-v1", "arch-score-v3"])
+def test_c11_both_points_on_a_foreign_formula_are_not_comparable(formula):
+    out = pr_delta(_report(formula=formula), _report(formula=formula))
+    assert out["status"] == "not_comparable"
+    assert out["legacy_delta"] is None and out["arch_delta"] is None
+    assert out["legacy_reason"] == "not_comparable" and out["arch_reason"] == "not_comparable"
+    assert out["tool_version"] is None
+
+
+def test_c12_both_points_on_the_current_formula_are_ok():
+    out = pr_delta(_report(score=70.0), _report(score=75.0))
+    assert out["status"] == "ok"
+    assert out["arch_delta"] == pytest.approx(5.0)
+
+
+def test_c12_both_points_without_arch_score_behave_as_before():
+    before, after = _report(), _report()
+    del before["arch_score"], after["arch_score"]
+    out = pr_delta(before, after)
+    assert out["status"] == "no_modules"  # the same reason as before #118: arch is missing, not a formula mismatch
+    assert out["arch_delta"] is None and out["arch_reason"] == "no_modules"
+    assert out["tool_version"] == "0.13.0"
+
+
+def test_foreign_formula_judges_only_named_versions():
+    assert cq.foreign_formula(_report(formula="arch-score-v1")) is True
+    assert cq.foreign_formula(_report(formula=cq.ARCH_VERSION)) is False
+    no_formula = _report()
+    no_formula["arch_score"] = {"score": 80.0}
+    assert cq.foreign_formula(no_formula) is False
+    assert cq.foreign_formula({}) is False
+
+
 # ---- C-3 pr_delta ----
 
 @pytest.mark.parametrize("field, other", [
     ("tool", {"tool": "0.12.0"}),
     ("schema", {"schema": 2}),
-    ("formula", {"formula": "arch-score-v2"}),
+    ("formula", {"formula": "arch-score-v1"}),
 ])
 def test_c3_version_mismatch_is_not_comparable(field, other):
     before = _report()

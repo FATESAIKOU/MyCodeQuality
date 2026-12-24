@@ -188,7 +188,14 @@ def _is_recv_attr(node: ast.AST, recv_name: str) -> bool:
 
 
 def _has_disallowed_accessor_node(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    return any(isinstance(node, _DISALLOWED_ACCESSOR_NODES) for node in _iter_method_body(func))
+    # `super` and `__class__` name the receiver's class implicitly (#118): matched by Name, so aliases such as
+    # `(s := super)()` are caught too. An async comprehension suspends like `await`, but has no ast.Await node.
+    return any(
+        isinstance(node, _DISALLOWED_ACCESSOR_NODES)
+        or (isinstance(node, ast.Name) and node.id in ("super", "__class__"))
+        or (isinstance(node, ast.comprehension) and node.is_async)
+        for node in _iter_method_body(func)
+    )
 
 
 def _has_class_method_call(func: ast.FunctionDef | ast.AsyncFunctionDef, class_name: str) -> bool:
