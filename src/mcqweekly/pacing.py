@@ -99,6 +99,7 @@ class Pacer:
         time_func: Callable[[], float],
         sleeper: Callable[[float], None],
         stop_on_rate_limit: bool = False,
+        stop_on_stderr_rate_limit: bool = False,
     ):
         self.text_runner = text_runner
         self.bytes_runner = bytes_runner
@@ -107,6 +108,7 @@ class Pacer:
         self.time_func = time_func
         self.sleeper = sleeper
         self.stop_on_rate_limit = stop_on_rate_limit
+        self.stop_on_stderr_rate_limit = stop_on_stderr_rate_limit
         self.last_call_at: float | None = None
         self.interval_sleeps = 0  # pacing waits; not rate_limit_waits
         self.quota_checks = 0
@@ -122,6 +124,10 @@ class Pacer:
             out, err, code = normalize_runner_result(res)
             if is_rate_limited(out, err, code):
                 raise RateLimitStop()
+            if self.stop_on_stderr_rate_limit and code != 0:
+                err_text = err.decode("utf-8", "replace") if isinstance(err, bytes) else str(err)
+                if "rate limit" in err_text.lower():
+                    raise RateLimitStop()
         return res
 
     def run_bytes(self, argv: list[str]) -> tuple[bytes, bytes, int]:

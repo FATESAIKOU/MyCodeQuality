@@ -148,13 +148,13 @@ def parse_owner_approvals(data: Any) -> dict[str, dict[str, str]]:
     if not isinstance(data, dict):
         raise ToolError("invalid_owner_approvals", "owner approvals must be a JSON object")
     out: dict[str, dict[str, str]] = {}
-    for key, val in data.items():
+    for idx, (key, val) in enumerate(data.items()):
         if not isinstance(key, str) or not isinstance(val, dict):
-            raise ToolError("invalid_owner_approvals", f"invalid owner approval entry: {key!r}")
+            raise ToolError("invalid_owner_approvals", f"invalid owner approval entry #{idx}")
         approval_id = val.get("approval_id")
         head = val.get("head")
         if not isinstance(approval_id, str) or not isinstance(head, str):
-            raise ToolError("invalid_owner_approvals", f"entry {key!r} must have approval_id and head strings")
+            raise ToolError("invalid_owner_approvals", f"entry #{idx} must have approval_id and head strings")
         out[key.lower()] = {"approval_id": approval_id, "head": head}
     return out
 

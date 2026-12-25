@@ -31,6 +31,10 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### Unreleased
+
+- New `mcq-weekly merge-compliance` (#222): read-only weekly merge compliance report that reuses an external rules repo's official evaluator and historical `pmo/models.json` with pre-merge CI cutoff/attempt handling, per-repo bisection on the 1000-result search cap, snapshot replay (`--offline`), and atomic publishing to an independent `--work` directory. See [docs/weekly-driver.md](docs/weekly-driver.md) (`merge-compliance`).
+
 #### 0.14.0
 
 - Architecture score formula `arch-score-v2` (#118): `qmetrics-repo.json` `arch_score.formula_version` is `arch-score-v2` (was `arch-score-v1`). A method that uses `super`, `__class__` or an async comprehension no longer counts as an accessor, so a class with such a method is not exempt as an accessor-only class and its cohesion can change. See [docs/periodic.md](docs/periodic.md) §10 and [docs/design-notes/109-architecture-score.md](docs/design-notes/109-architecture-score.md).
