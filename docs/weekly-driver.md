@@ -333,6 +333,12 @@ mcq-weekly collect-callers \
 - 作者寫錯時規則不會命中、也不會報錯，那些 PR 會進母數；第一次設定後請核對報告的 `excluded` 筆數。
 - 每週固定執行時，建議週界為週六 00:00 JST 起整 7 天（`--from`／`--to` 為週五 `15:00:00Z`）。
 
+#### 本人同意紀錄漏登
+
+- 紀錄檔由規則 repo 的維護者維護在該 repo 的 `pmo/owner_approvals.json`（格式見上面 `--owner-approvals`）；執行時把 `--owner-approvals` 指到本機 clone 裡的這個檔。
+- 漏登，或登記的 `head` 與合併的 head 不同：該筆不會免審，照一般規則判定，報告通常會多出一筆不合規；不會報錯。
+- 補法：請維護者在上述檔案補登（`head` 用 40 碼完整 SHA），更新 clone 後重跑。要重算已跑過的區間可加 `--offline`，用同一個 `--work` 與相同的 `--from`／`--to`／`--repos`。
+
 #### 指令（給排程方照做）
 
 ```bash
