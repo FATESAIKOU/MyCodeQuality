@@ -311,6 +311,28 @@ mcq-weekly collect-callers \
 4. **`--owner-approvals`（選填）**：本人同意紀錄 JSON（鍵為 `<repo>#<pr>`，比對時不分大小寫並正規化為小寫，值為 `{"approval_id": "...", "head": "<40 碼 SHA>"}`）。
 5. **獨立 `--work` 目錄**：必須位於任何 git worktree 之外，且不可與 `mcq-weekly collect` 共用。
 
+#### 排除設定範例
+
+下例是合成資料，可直接複製後換成自己的 repo、分支與作者。每條規則的 `author` 只能寫一個值；同一類 PR 有多個作者時，每個作者各寫一條。
+
+```json
+{
+  "kind": "mcq-merge-compliance-config",
+  "schema_version": 1,
+  "excluded": [
+    {"repo": "acme/data-repo", "base_ref": "data/costs", "author": "app/example-uploader",
+     "path_prefixes": ["costs/v1/"], "reason": "自動資料 PR"},
+    {"repo": "acme/data-repo", "base_ref": "data/costs", "author": "example-owner",
+     "path_prefixes": ["costs/v1/"], "reason": "自動資料 PR"},
+    {"repo": "acme/service", "base_ref": "drill/base", "reason": "演練分支"}
+  ]
+}
+```
+
+- 自動上傳的資料 PR，作者可能是部署用的 GitHub App（`app/<名稱>`）與擁有者帳號，不一定是 `app/github-actions`。先用 `gh pr view <號碼> -R <repo> --json author` 查實際值。
+- 作者寫錯時規則不會命中、也不會報錯，那些 PR 會進母數；第一次設定後請核對報告的 `excluded` 筆數。
+- 每週固定執行時，建議週界為週六 00:00 JST 起整 7 天（`--from`／`--to` 為週五 `15:00:00Z`）。
+
 #### 指令（給排程方照做）
 
 ```bash
