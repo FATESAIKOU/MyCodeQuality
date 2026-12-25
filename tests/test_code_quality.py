@@ -106,9 +106,10 @@ def test_c2_null_score_is_none_not_zero():
 def test_c11_both_points_on_a_foreign_formula_are_not_comparable(formula):
     out = pr_delta(_report(formula=formula), _report(formula=formula))
     assert out["status"] == "not_comparable"
-    assert out["legacy_delta"] is None and out["arch_delta"] is None
-    assert out["legacy_reason"] == "not_comparable" and out["arch_reason"] == "not_comparable"
-    assert out["tool_version"] is None
+    assert out["legacy_delta"] == pytest.approx(0.0)
+    assert out["arch_delta"] is None
+    assert out["legacy_reason"] is None and out["arch_reason"] == "not_comparable"
+    assert out["tool_version"] == "0.15.0"
 
 
 def test_c12_both_points_on_the_current_formula_are_ok():
@@ -140,7 +141,6 @@ def test_foreign_formula_judges_only_named_versions():
 @pytest.mark.parametrize("field, other", [
     ("tool", {"tool": "0.13.0"}),
     ("schema", {"schema": 2}),
-    ("formula", {"formula": "arch-score-v1"}),
 ])
 def test_c3_version_mismatch_is_not_comparable(field, other):
     before = _report()
@@ -149,6 +149,15 @@ def test_c3_version_mismatch_is_not_comparable(field, other):
     assert out["status"] == "not_comparable"
     assert out["legacy_delta"] is None and out["arch_delta"] is None
     assert out["tool_version"] is None
+
+
+def test_c3_formula_only_mismatch_keeps_legacy_delta():
+    out = pr_delta(_report(), _report(formula="arch-score-v1"))
+    assert out["status"] == "not_comparable"
+    assert out["legacy_delta"] == pytest.approx(0.0)
+    assert out["arch_delta"] is None
+    assert out["legacy_reason"] is None and out["arch_reason"] == "not_comparable"
+    assert out["tool_version"] == "0.15.0"
 
 
 def test_c3_comparable_pair_gives_after_minus_before():

@@ -27,7 +27,7 @@ from mcqweekly.run import EXIT_INCOMPLETE, EXIT_OK, load_valid_snapshot
 from mcqweekly.safety import private_location
 from mcqweekly.shared import DEFAULT_MIN_INTERVAL, DEFAULT_MIN_REMAINING, Counting, snapshot_name, ticket_key
 from qmetrics.code_quality import (
-    ARCH_VERSION, FORMULA_VERSION, LEGACY_VERSION, combine, effective_scales, foreign_formula, pr_delta,
+    ARCH_VERSION, FORMULA_VERSION, LEGACY_VERSION, combine, effective_scales, pr_delta,
 )
 from qmetrics.cohesion import round_half_up
 from taskquality.fetch import default_runner, invoke_runner
@@ -261,17 +261,14 @@ class _Engine:
         target = shared[0]
         before_point = self._point(repo, before[target], base)
         after_point = self._point(repo, after[target], merge_sha)
-        if foreign_formula(before_point) or foreign_formula(after_point):
-            # an artifact built by a differently pinned qmetrics: the collector's formula is not the one it scored with (#118)
-            return _unavailable("not_comparable", number, base, merge_sha, [f"artifact:{target}", f"artifact:{target}"],
-                                note="formula_mismatch")
         delta = pr_delta(before_point, after_point)
+        note = "formula_mismatch" if delta["arch_reason"] == "not_comparable" and delta["tool_version"] is not None else None
         status = delta["status"]
-        if status == "ok" and status_hint is not None:
+        if status_hint is not None and (status == "ok" or (note == "formula_mismatch" and delta["legacy_delta"] is not None)):
             status = status_hint
         return _row(status, number, base, merge_sha, [f"artifact:{target}", f"artifact:{target}"], tool_version=delta["tool_version"],
                     legacy_delta=delta["legacy_delta"], arch_delta=delta["arch_delta"],
-                    legacy_reason=delta["legacy_reason"], arch_reason=delta["arch_reason"])
+                    legacy_reason=delta["legacy_reason"], arch_reason=delta["arch_reason"], note=note)
 
     def pr_guarded(self, repo: str, number: int, merge_sha) -> dict:
         """One PR's failure stays on that PR (C-10 isolation); a rate-limit or quota stop ends the run for every later PR."""

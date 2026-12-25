@@ -79,13 +79,9 @@ def pr_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
     Returns legacy_delta, arch_delta (each None when not computable), the per-dimension reasons
     (legacy_reason, arch_reason), status, and tool_version (None when not comparable).
     """
-    before_formula = (before.get("arch_score") or {}).get("formula_version")
-    after_formula = (after.get("arch_score") or {}).get("formula_version")
     comparable = (
         before.get("tool_version") == after.get("tool_version")
         and before.get("schema_version") == after.get("schema_version")
-        and before_formula == after_formula
-        and not foreign_formula(before)
     )
     if not comparable:
         return {
@@ -98,11 +94,18 @@ def pr_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
         }
 
     legacy_before, legacy_after = legacy_quality(before), legacy_quality(after)
-    arch_before, arch_after = arch_quality(before), arch_quality(after)
     legacy_delta = None if legacy_before is None or legacy_after is None else legacy_after - legacy_before
-    arch_delta = None if arch_before is None or arch_after is None else arch_after - arch_before
     legacy_reason = None if legacy_delta is not None else _reason_of_missing(before, after, "legacy")
-    arch_reason = None if arch_delta is not None else _reason_of_missing(before, after, "arch")
+
+    before_formula = (before.get("arch_score") or {}).get("formula_version")
+    after_formula = (after.get("arch_score") or {}).get("formula_version")
+    if before_formula != after_formula or foreign_formula(before):
+        arch_delta = None
+        arch_reason = "not_comparable"
+    else:
+        arch_before, arch_after = arch_quality(before), arch_quality(after)
+        arch_delta = None if arch_before is None or arch_after is None else arch_after - arch_before
+        arch_reason = None if arch_delta is not None else _reason_of_missing(before, after, "arch")
     status = "ok"
     if legacy_delta is None:
         status = legacy_reason
