@@ -673,14 +673,17 @@ def test_c13_both_points_on_a_foreign_formula_are_formula_mismatch(tmp_path, for
     assert _run(work, fake, _formula(tmp_path)) == 0
     out = _out(work)
     assert out["formula"]["arch"] == ARCH_VERSION == "arch-score-v2"
+    assert out["summary"]["arch_unavailable_by_reason"] == {"not_comparable": 1}
     ticket = out["tickets"][0]
-    assert ticket["status"] == "not_comparable"
-    assert ticket["code_quality"] is None
+    assert ticket["status"] == "ok"
+    assert ticket["code_quality"]["arch_delta"] is None
+    assert ticket["code_quality"]["arch_status"] == "not_comparable"
+    assert ticket["code_quality"]["legacy_delta"] is not None
     pr = ticket["prs"][0]
     assert pr["status"] == "not_comparable"
     assert pr["note"] == "formula_mismatch"
-    assert pr["tool_version"] is None
-    assert pr["legacy_delta"] is None and pr["arch_delta"] is None
+    assert pr["tool_version"] == "0.1.0"
+    assert pr["legacy_delta"] is not None and pr["arch_delta"] is None
 
 
 @pytest.mark.parametrize("points", [
@@ -692,6 +695,61 @@ def test_c13_one_point_on_a_foreign_formula_is_formula_mismatch(tmp_path, points
     assert _run(work, fake, _formula(tmp_path)) == 0
     pr = _out(work)["tickets"][0]["prs"][0]
     assert pr["status"] == "not_comparable" and pr["note"] == "formula_mismatch"
+    assert pr["tool_version"] == "0.1.0"
+    assert pr["legacy_delta"] is not None and pr["arch_delta"] is None
+
+
+def test_c13_mixed_ticket_one_comparable_one_formula_mismatch_is_partial(tmp_path):
+    merge2 = sha("m2")
+    arts = [
+        ("src", BASE, 2, 80.0, "2026-11-18T10:05:00Z", ARCH_VERSION, "0.1.0"),
+        ("src", MERGE, 1, 84.0, "2026-11-18T10:05:00Z", ARCH_VERSION, "0.1.0"),
+        ("src", merge2, 1, 86.0, "2026-11-18T10:05:00Z", "arch-score-v1", "0.1.0"),
+    ]
+    work, fake = _work_arts(
+        tmp_path,
+        prs=[_pr(11, MERGE), _pr(12, merge2)],
+        arts=arts,
+        commits=[_commit(MERGE, [BASE], msg="one"), _commit(merge2, [MERGE], msg="two"), _commit(BASE, [sha("older")])],
+        pr_commits={(REPO, 11): [_commit(sha("c1"), [BASE], msg="one")],
+                    (REPO, 12): [_commit(sha("c2"), [MERGE], msg="two")]},
+    )
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    ticket = _out(work)["tickets"][0]
+    assert ticket["status"] == "partial"
+    assert ticket["code_quality"] is None
+    assert ticket["partial_sum"]["arch_delta"] == 4.0
+    assert ticket["prs"][0]["status"] == "ok"
+    assert ticket["prs"][1]["status"] == "not_comparable"
+    assert ticket["prs"][1]["note"] == "formula_mismatch"
+    assert ticket["prs"][1]["legacy_delta"] is not None and ticket["prs"][1]["arch_delta"] is None
+
+
+def test_c13_n_over_max_with_formula_mismatch_preserves_both(tmp_path):
+    arts = [
+        ("src", BASE, 2, 80.0, "2026-11-18T10:05:00Z", "arch-score-v1", "0.1.0"),
+        ("src", MERGE, 1, 84.0, "2026-11-18T10:05:00Z", "arch-score-v1", "0.1.0"),
+    ]
+    work, fake = _work_arts(
+        tmp_path,
+        prs=[_pr(11, MERGE)],
+        arts=arts,
+        commits=[_commit(MERGE, [BASE], msg="squash"), _commit(BASE, [sha("older")])],
+        pr_commits={(REPO, 11): [_commit(sha(f"c{i}"), [BASE], msg=f"m{i}") for i in range(51)]},
+    )
+    assert _run(work, fake, _formula(tmp_path)) == 0
+    out = _out(work)
+    assert out["summary"]["rebase_unchecked_prs"] == 1
+    ticket = out["tickets"][0]
+    assert ticket["flags"] == ["rebase_unchecked"]
+    assert ticket["status"] == "ok"
+    assert ticket["code_quality"]["arch_delta"] is None
+    assert ticket["code_quality"]["arch_status"] == "not_comparable"
+    pr = ticket["prs"][0]
+    assert pr["status"] == "rebase_unchecked"
+    assert pr["note"] == "formula_mismatch"
+    assert pr["tool_version"] == "0.1.0"
+    assert pr["legacy_delta"] is not None and pr["arch_delta"] is None
 
 
 def test_c13_tool_version_only_difference_has_no_formula_note(tmp_path):

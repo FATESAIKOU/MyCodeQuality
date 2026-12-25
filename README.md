@@ -31,6 +31,10 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### Unreleased
+
+- `mcq-weekly collect-arch-delta` (#229): when two points share `tool_version` and `schema_version` but their `arch_score.formula_version` differs or does not match the collector's, only `arch_delta` is `null` (`note: "formula_mismatch"`); `legacy_delta` is still computed and ticket-level `code_quality` counts the arch term as 0 when all PRs are structurally unavailable.
+
 #### 0.15.0
 
 - New `mcq-weekly merge-compliance` (#222): read-only weekly merge compliance report that reuses an external rules repo's official evaluator and historical `pmo/models.json` with pre-merge CI cutoff/attempt handling, per-repo bisection on the 1000-result search cap, snapshot replay (`--offline`), and atomic publishing to an independent `--work` directory. See [docs/weekly-driver.md](docs/weekly-driver.md) (`merge-compliance`).
