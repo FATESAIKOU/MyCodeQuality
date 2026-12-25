@@ -337,7 +337,7 @@ mcq-weekly collect-callers \
 
 - 紀錄檔由規則 repo 的維護者維護在該 repo 的 `pmo/owner_approvals.json`（格式見上面 `--owner-approvals`）；執行時把 `--owner-approvals` 指到本機 clone 裡的這個檔。
 - 漏登，或登記的 `head` 與合併的 head 不同：該筆不會免審，照一般規則判定，報告通常會多出一筆不合規；不會報錯。
-- 補法：請維護者在上述檔案補登（`head` 用 40 碼完整 SHA），更新 clone 後重跑。要重算已跑過的區間可加 `--offline`，用同一個 `--work` 與相同的 `--from`／`--to`／`--repos`。
+- 補法：請維護者在上述檔案補登（`head` 用 40 碼完整 SHA），更新 clone 後重跑。若只要重算最近一次的結果，可加 `--offline`，用同一個 `--work` 與相同的 `--from`／`--to`／`--repos`（只能重放 `out.json` 指向的那一次）。
 
 #### 指令（給排程方照做）
 
