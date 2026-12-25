@@ -31,9 +31,10 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
-#### Unreleased
+#### 0.15.0
 
 - New `mcq-weekly merge-compliance` (#222): read-only weekly merge compliance report that reuses an external rules repo's official evaluator and historical `pmo/models.json` with pre-merge CI cutoff/attempt handling, per-repo bisection on the 1000-result search cap, snapshot replay (`--offline`), and atomic publishing to an independent `--work` directory. See [docs/weekly-driver.md](docs/weekly-driver.md) (`merge-compliance`).
+- `tool_version` is `0.15.0`. Downstream: pin to the `v0.15.0` tag, not a commit.
 
 #### 0.14.0
 
