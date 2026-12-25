@@ -296,3 +296,55 @@ mcq-weekly collect-callers \
 ### 額度估計
 
 設 $R$ 為 repo 數、$F$ 為每 repo 取到的 workflow 檔數、$P$ 為不同 pin 數：總呼叫數約為 $R$（列目錄）＋ 404 時的確認（至多 $R$）＋ $\sum F$（取檔）＋ 4（解析 ref 與範本三檔）＋ $P$（compare，上限 30）。典型 $R=10$ 約 50–80 次 REST；`--max-files-per-repo` 預設 20 時最壞約 254 次，在 `--min-interval 3` 下約 13 分鐘。
+
+## `merge-compliance`（每週合併合規統計，#222）
+
+唯讀、可重現的子命令：直接重用「規則 repo」的官方判定函式與規則表（含合併當時的歷史 `pmo/models.json` 與合併前 CI 截點），統計時間窗內已合併 PR 的合規情形。設計見 `docs/design-notes/222-merge-compliance.md`。
+
+### 怎麼跑
+
+#### 需要準備的檔與 clone
+
+1. **規則 repo 本機唯讀 clone**：必須為**非 shallow**、且 `pmo/` 目錄下無未提交變更（`git status --porcelain -- pmo/` 為空）；每次排程執行前請先更新至最新 `HEAD`。
+2. **`--repos`（必填）**：`kind: "mcq-weekly-repos"`、`schema_version: 1` 的 JSON 清單（不可為空、不可有大小寫重複）。
+3. **`--config`（選填）**：非主線分支等排除規則（`kind: "mcq-merge-compliance-config"`、`schema_version: 1`，未知鍵會 exit 2）。
+4. **`--owner-approvals`（選填）**：本人同意紀錄 JSON（鍵為 `<repo>#<pr>`，比對時不分大小寫並正規化為小寫，值為 `{"approval_id": "...", "head": "<40 碼 SHA>"}`）。
+5. **獨立 `--work` 目錄**：必須位於任何 git worktree 之外，且不可與 `mcq-weekly collect` 共用。
+
+#### 指令（給排程方照做）
+
+```bash
+mcq-weekly merge-compliance \
+  --repos /path/to/private/repos.json \
+  --rules-repo /path/to/rules-repo-clone \
+  --from 2030-01-01T00:00:00Z \
+  --to 2030-01-08T00:00:00Z \
+  --work /path/to/private/merge-compliance-work \
+  [--config /path/to/private/config.json] \
+  [--owner-approvals /path/to/private/owner-approvals.json] \
+  [--offline] \
+  [--min-interval 3] \
+  [--min-remaining 2500]
+```
+
+- `--from`（含）與 `--to`（不含）須為 UTC ISO8601（`YYYY-MM-DDTHH:MM:SSZ`）且 `from < to`。
+- `--offline`：零 `gh` 呼叫，重放 `<work>/out.json` 指向的那份 `input.json`（`window` 與 `repos` 不符會 exit 2）。
+
+#### 輸出位置
+
+```text
+<work>/
+  runs/<NNN>/
+    input.json        # 列舉結果、PR 資料、CI、檔清單、repo_errors、truncated（0600）
+    compliance.json   # 結構化報告，kind: "mcq-merge-compliance"（0600）
+    compliance.md     # 人類可讀摘要（0600）
+  out.json            # 指向最新發佈的 run（原子替換，0600）
+```
+
+stderr 摘要行只輸出計數，錯誤訊息亦不回印 repo 名、PR 編號、標題或原始值。
+
+#### Exit Code
+
+- `0`：讀取完整且無 `unverified`。
+- `2`：參數／時間窗／設定／`--repos`／`--offline` 快照不符、規則 repo shallow 或 dirty、介面簽名不符、規則表異常、`--work` 位於 git worktree 內（`private_in_repo`）或被其他命令佔用（`work_in_use`）。
+- `3`：有 `unverified` 項目、`truncated`、`notes.repo_errors` 非空（仍寫檔），或遇 rate limit／quota 中止（不切換 `out.json`）。

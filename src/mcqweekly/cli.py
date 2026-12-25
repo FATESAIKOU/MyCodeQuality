@@ -22,6 +22,7 @@ from mcqweekly.collect_code import (
     MAX_TARGETS_PER_REPO_CAP,
     run_collect_code,
 )
+from mcqweekly.collect_compliance import run_merge_compliance
 from mcqweekly.errors import TOOL_ERRORS
 from mcqweekly.fsio import render, replace_atomically
 from mcqweekly.pacing import Pacer
@@ -148,6 +149,17 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--refetch", action="store_true", help="re-fetch snapshots instead of reusing them")
     mode.add_argument("--offline", action="store_true", help="never call gh; missing snapshots become failed tickets")
     add_pacing(run)
+
+    mc = sub.add_parser("merge-compliance", help="collect and report weekly merge compliance using an external rules repo (#222)")
+    mc.add_argument("--repos", required=True, help="repos JSON (kind mcq-weekly-repos)")
+    mc.add_argument("--rules-repo", dest="rules_repo", required=True, help="local non-shallow read-only clone of the rules repo")
+    mc.add_argument("--from", dest="window_from", required=True, help="window start, UTC YYYY-MM-DDTHH:MM:SSZ (included)")
+    mc.add_argument("--to", dest="window_to", required=True, help="window end, UTC YYYY-MM-DDTHH:MM:SSZ (excluded)")
+    mc.add_argument("--work", required=True, help="private work directory (must be outside git worktrees)")
+    mc.add_argument("--config", default=None, help="caller exclusion config JSON (optional)")
+    mc.add_argument("--owner-approvals", dest="owner_approvals", default=None, help="owner approvals JSON (optional)")
+    mc.add_argument("--offline", action="store_true", help="no gh call at all: replay the saved input snapshot")
+    add_pacing(mc)
     return p
 
 
@@ -259,6 +271,36 @@ def cmd_run(args, deps) -> int:
     return code
 
 
+def cmd_merge_compliance(args, deps) -> int:
+    code, report = run_merge_compliance(
+        args.repos,
+        args.rules_repo,
+        args.window_from,
+        args.window_to,
+        args.work,
+        config_path=args.config,
+        owner_approvals_path=args.owner_approvals,
+        offline=args.offline,
+        min_interval=args.min_interval,
+        min_remaining=args.min_remaining,
+        runner=deps.runner,
+        sleeper=deps.sleeper,
+        time_func=deps.time_func,
+    )
+    if report is None:
+        sys.stderr.write(f"mcq-weekly: merge-compliance rate_limited exit={code}\n")
+    else:
+        s = report["summary"]
+        sys.stderr.write(
+            f"mcq-weekly: merge-compliance total={s['total_merged']} "
+            f"population={s['population']} non_compliant={s['non_compliant']} "
+            f"exempt={s['exempt_total']} excluded={s['excluded_total']} "
+            f"unverified={s['unverified_total']} complete={str(report['complete']).lower()} "
+            f"exit={code}\n"
+        )
+    return code
+
+
 def main(argv=None, *, runner=None, sleeper=None, time_func=None, table_api=None, bytes_runner=None) -> int:
     """Injection points (tests and callers): gh runner (and its run_bytes), sleeper, clock, table API."""
     deps = SimpleNamespace(runner=runner, sleeper=sleeper, time_func=time_func, table_api=table_api, bytes_runner=bytes_runner)
@@ -277,6 +319,8 @@ def main(argv=None, *, runner=None, sleeper=None, time_func=None, table_api=None
             return cmd_collect_callers(args, deps)
         if args.cmd == "select":
             return cmd_select(args, deps)
+        if args.cmd == "merge-compliance":
+            return cmd_merge_compliance(args, deps)
         return cmd_run(args, deps)
     except TOOL_ERRORS as e:
         sys.stderr.write(f"mcq-weekly: error {e.code}: {_one_line(e.message)}\n")
