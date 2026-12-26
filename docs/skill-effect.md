@@ -90,9 +90,9 @@
 - `roster_conflict`：見 §2.2；訊息只寫涉及的 worker 編號與重複個數。
 - `bad_cutover`：切點檔的 `schema` 不是 `mcq-skill-cutover-v1`、`workers` 不是物件，或 worker 編號不符 `w[0-9]+`。
 - `cutover_missing`：歸屬到某 worker 而切點檔沒有它（C-3），訊息只寫 worker 編號。
-- `bad_shape`：清單或物件形狀不對（例如 report 的 `prs`、arch-delta 的 `tickets`、pr-meta 的 `prs` 不是陣列），或欄位缺、型別不對（report 的 PR 缺 `state`／`pr`／`merged_at`、arch-delta 的 `pr` 不是整數、切點檔的 worker 不是物件或缺 `skill_from`）。
+- `bad_shape`：清單或物件形狀不對（例如 report 的 `prs`、arch-delta 的 `tickets`、pr-meta 的 `prs` 不是陣列），或欄位缺、型別不對（report 的 PR 缺 `state`／`pr`／`merged_at`、arch-delta 的 `pr` 不是整數、切點檔的 worker 不是物件或缺 `skill_from`）。arch-delta 列若有 `id`，必須是合法 `owner/repo#N` 且編號等於整數 `pr`，否則固定訊息 `arch-delta row id must be owner/repo#n matching pr`。
 - `bad_pr`：PR 字串不符 `owner/repo#N` → `pr must look like owner/repo#N`。
-- `duplicate_pr`：arch-delta 同一票內同一個 PR 出現兩次（C-17）。
+- `duplicate_pr`：arch-delta 同一票內正規化後的 PR 鍵出現兩次（含有、無 `id` 的混合列；大小寫不分）。
 - `population_mismatch`：pr-meta 的 PR 集合不等於母體，或有重複列（C-17）。
 - `no_reports`：`--reports` 目錄裡沒有任何 report → `no taskquality report in the window`。
 - `config_mismatch`：有 report 的 `config_digest` 缺、空或不是字串（C-7）。
@@ -167,14 +167,11 @@ mcq-report skill-effect \
 
 `unjoined_prs` 是 arch-delta 的列**接不上母體**的數量。接不上的列不併入母體（C-17 第 3 點），不是程式錯誤。
 
-自 #211 起，`collect-arch-delta` 只算本票 report 的已合併 PR，用同一批 report 時通常為 0。例外：PR 所在的 repo 與票不同時，arch-delta 只留整數 `pr`、接合時用票的 `owner/repo` 組鍵，該列接不上。
+自 #211 起，`collect-arch-delta` 只算本票 report 的已合併 PR，用同一批 report 時通常為 0。每列有合法 `id` 時以完整 PR 身分接合，包含跨 repo PR；沒有 `id` 的舊列仍以票的 `owner/repo` 和整數 `pr` 組鍵。可混用新舊列，大小寫不影響鍵。
 
-**跨 repo 的 PR（已知限制，#217 裁定不修）**
+沒有 `id` 的跨 repo 列仍可能接不上、撞上同票同號的本 repo PR（`duplicate_pr`），或接到同號的其他 PR。勝出票的列才接合；非勝出票的列依其 report 是否列出該 PR 忽略或計入 `unjoined_prs`。
 
-- 何時發生：report 列了和票不同 repo 的已合併 PR。`task-quality-report.yml` 以 `--search-repo "$GITHUB_REPOSITORY"` 抓取，所以 `collect` 讀到的 report 不含這種 PR。`mcq-weekly run`（`search_repos` 是母體整個 repo 清單），或自行以 `taskquality fetch`（不帶 `--search-repo`，或帶 `--pr`）產生的 report 才可能含。
-- 結果：該 PR 仍在母體，審查一次過、CI 首綠、diff 行數照算。與 PR 不同 repo 的票，其 arch 列計入 `unjoined_prs`。勝出票（多張票列同一 PR 時，票鍵小寫後字典序最小者）與 PR 不同 repo 時，該 PR 的 `arch_delta`、`legacy_delta` 為 `null`（`no_arch_row`）；此時即使另有與 PR 同 repo 的票也列了它，那張票的有效列仍被忽略，且不計入 `unjoined_prs`。同一張票另有同號的本 repo PR 時 exit 2 `duplicate_pr`。週表的 `code_quality` 不受影響。
-- 前提：`--arch-delta` 與 `--reports` 必須出自同一批（同一個 `runs/<n>/` 的 `arch-delta.json` 與 `reports/`）。讀取端只核對 window，不檢查是否同批；不同批時，跨 repo 的 arch 列可能接到同號的本 repo PR，`unjoined_prs` 也看不出來。
-- 何時重開：report 實際出現這種 PR 而需要它的 `arch_delta`，或 `collect` 開始收跨 repo 的 PR。
+`--arch-delta` 與 `--reports` 應出自同一批（同一個 `runs/<n>/` 的檔案）；讀取端只核對 window，不檢查是否同批。尤其沒有 `id` 的列，不同批可能靜默接到同號的本 repo PR。
 
 **用詞**：母體是各票 report 中 `state == merged` 的 PR；同一 PR 出現在多張票時，勝出票是其中小寫票鍵字典序最小者。
 
@@ -189,7 +186,7 @@ mcq-report skill-effect \
 
 **可重跑的分類**（用 report、arch-delta，並以 skill-effect 輸出的 `summary.unjoined_prs` 核對；都在 repo 外）：
 
-1. 對 arch-delta 每票的每一列，用 `owner/repo`（取自票）加整數 `pr` 組成 PR 鍵。票鍵、arch 的鍵、report 的 `prs[].pr` 與 `excluded_prs[].pr` 一律正規化為小寫。
+1. 對 arch-delta 每票的每一列，有 `id` 時先驗證格式與編號等於 `pr`，以 `id` 組鍵；沒有 `id` 時用 `owner/repo`（取自票）加整數 `pr` 組鍵。票鍵、arch 的鍵、report 的 `prs[].pr` 與 `excluded_prs[].pr` 一律正規化為小寫。
 2. 若鍵在母體中、且列來自勝出票，或該票 report 已列此 merged PR，則這列不是 unjoined，略過。
 3. 其餘列是 unjoined。若該票 report 的 `excluded_prs` 含此鍵且原因為 `no_ticket_ref`：鍵在母體中記 A，不在母體中記 B。
 4. 其他情況記「其他」。A + B + 其他 必須等於 `summary.unjoined_prs`；「其他」應為 0，不為 0 時表示規則有漏，要回頭查。
@@ -211,7 +208,7 @@ mcq-report skill-effect \
 - 時間、模型、任務與審查者可能改變；組間比較只能描述，不能歸因給技能（Markdown 結尾同樣有這句限制）。
 - 共用 repo 無法歸到單一 worker；`shared` 只計數。
 - 跨 repo 的 `with`／`without` 含各 repo 的設定差異（CI 設定不同），只作參考；要看技能前後請讀 `workers.<w>` 的同 repo 比較。窗內設定改過的 worker 沒有前後指標（`config_changed: true`）。
-- arch-delta 只留整數 `pr`；同一票內跨 repo 的同號 PR 會 exit 2 `duplicate_pr`（C-17）；跨 repo 的 PR 列接不上（與號碼無關），計入 `unjoined_prs`（條件與影響見 §4.5，#217）。
+- 沒有 `id` 的舊 arch-delta 列仍以票的 repo 組鍵，跨 repo 列可能接不上、撞鍵或接錯（見 §4.5）；舊快照中不合格的識別也不帶 `id`。
 
 roster、pr-meta 與輸出皆為 v2，與 v1 不相容；消費者應檢查 schema_version 並升級解析器。母體取窗口內票的 merged PR，不再按合併時間過濾；歸組仍按各 PR 的合併時間。
 

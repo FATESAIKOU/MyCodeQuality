@@ -601,3 +601,52 @@ def test_duplicate_ticket_case_insensitive_in_both_orders(tmp_path, capsys, reve
     rc, err = _run(_argv(work, reports=str(reports)), capsys)
     assert rc == 2 and "duplicate_ticket" in err
     assert "acme/widgets" not in err.lower()
+
+# #235 CLI contracts
+
+def test_i235_C1_example_with_ids_is_byte_identical(tmp_path, capsys):
+    work = _work(tmp_path)
+    assert _run(_argv(work), capsys)[0] == 0
+    before = [(work / name).read_bytes() for name in ("skill-effect.json", "skill-effect.md")]
+    arch = tmp_path / "arch.json"
+    def add_ids(data):
+        for ticket in data["tickets"]:
+            for row in ticket["prs"]:
+                row["id"] = f"{ticket['ticket'].split('#')[0]}#{row['pr']}"
+    _rewrite_to(EX / "arch-delta.json", arch, add_ids)
+    assert _run(_argv(work, **{"arch-delta": str(arch)}), capsys)[0] == 0
+    assert before == [(work / name).read_bytes() for name in ("skill-effect.json", "skill-effect.md")]
+
+
+def test_i235_C2_cli_cross_repo_same_number(tmp_path, capsys):
+    work = _work(tmp_path)
+    reports = _reports_copy(tmp_path, "acme-widgets-201.json", lambda d: None)
+    # Replace the example population with the same two-PR scenario as the unit test.
+    for path in reports.iterdir():
+        path.unlink()
+    sample = read_json_file(str(EX / "reports" / "acme-widgets-201.json"), "report")
+    sample["ticket"] = "acme/widgets#1"
+    sample["prs"] = [{"pr": f"{repo}#7", "state": "merged", "merged_at": "2026-11-21T00:00:00Z", "first_review_pass": True, "ci_first_green": True, "verdicts": 1} for repo in ("acme/widgets", "acme/gadgets")]
+    sample["metrics"] = {}
+    (reports / "synthetic.json").write_text(json.dumps(sample), encoding="utf-8")
+    _set_pr_meta(work, lambda d: d.update(prs=[{"pr": f"{repo}#7", "additions": 1, "deletions": 1, "base_sha": None} for repo in ("acme/widgets", "acme/gadgets")]))
+    arch = tmp_path / "arch.json"
+    def change(d):
+        d["tickets"] = [{"ticket": "acme/widgets#1", "prs": [{"pr": 7, "id": f"{repo}#7", "arch_delta": a, "legacy_delta": a + 1, "status": "ok"} for repo, a in (("acme/widgets", 1), ("acme/gadgets", 3))]}]
+    _rewrite_to(EX / "arch-delta.json", arch, change)
+    rc, err = _run(_argv(work, reports=str(reports), **{"arch-delta": str(arch)}), capsys)
+    assert rc == 0, err
+    assert _out(work)["summary"]["unjoined_prs"] == 0
+
+
+@pytest.mark.parametrize("value", ["acme/leak-probe#007", "acme/widgets#8"])
+def test_i235_C8_C9_cli_rejects_without_writing(value, tmp_path, capsys):
+    work = _work(tmp_path)
+    arch = tmp_path / "arch.json"
+    def change(d):
+        d["tickets"][0]["prs"][0].update(pr=7, id=value)
+    _rewrite_to(EX / "arch-delta.json", arch, change)
+    rc, err = _run(_argv(work, **{"arch-delta": str(arch)}), capsys)
+    assert rc == 2
+    assert err == "mcq-report: error bad_shape: arch-delta row id must be owner/repo#n matching pr\n"
+    assert not (work / "skill-effect.json").exists() and not (work / "skill-effect.md").exists()
