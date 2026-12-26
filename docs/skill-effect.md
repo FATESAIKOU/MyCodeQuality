@@ -191,8 +191,6 @@ mcq-report skill-effect \
 3. 其餘列是 unjoined。若該票 report 的 `excluded_prs` 含此鍵且原因為 `no_ticket_ref`：鍵在母體中記 A，不在母體中記 B。
 4. 其他情況記「其他」。A + B + 其他 必須等於 `summary.unjoined_prs`；「其他」應為 0，不為 0 時表示規則有漏，要回頭查。
 
-第一次讀數（累積窗 2026-12-12～12-20，`merged_prs` 367）的 192 筆：A 154、B 38、其他 0。
-
 ## 5. 第一次讀數流程
 
 1. 母體：從同一份 taskquality-report 目錄取出所有 `prs[]` 中 `state == merged` 的 `pr`，排序，PM 以一次性 `gh` 逐一取 `additions`、`deletions`、`base.sha`，寫成 4.1 格式的 pr-meta 檔，放 repo 外。（這一步是真機網路操作，須 PM 判斷是否需要本人單次授權。）
