@@ -1,6 +1,6 @@
 # #234 週表與架構明細帶「已合併 PR 完整身分」欄位
 
-狀態：架構師作者稿，依非作者審查修訂（第 2 版），待再審。基線 `origin/main` `2d9c24f`。
+狀態：架構師作者稿，依非作者審查與複審修訂（第 3 版），待再審。基線 `origin/main` `2d9c24f`。
 
 ## 0. 結論
 
@@ -14,13 +14,13 @@ PM 已採用：
 - P-1 不升版（§3）。
 - P-2 識別相異以不分大小寫判定（GitHub 的 owner／repo 不分大小寫）。
 - P-3 週表不拿 arch-delta 的 `id` 去核對 `merged_prs`，也不因此拒收（§6）。
-- P-4 兩端用同一個合法域，不合格就不寫該識別；不新增拒收、不改結束碼；`state` 未知就省略清單。
+- P-4 兩端用同一個合法域，不合格就不寫該識別；不新增拒收、不改結束碼；`state` 未知就省略清單。舊快照不合格識別的驗收例外見 issue #234「例外」一節：「每筆加 `id`」「都在 `merged_prs` 裡」只對合格識別適用。
 
 ## 1. 欄位語意
 
 **完整識別**（兩端同一個合法域）：整串符合 `mcqreport.names.TICKET_RE` 的 `owner/repo#n`（編號 1～9 位、無前導零；repo 名無空白）。寫出時與任務報告 `prs[].pr` 逐位元組相同（不改大小寫、不重排版、不修正）。
 
-快照的格式檢查比這個寬（`taskquality/formats.py` 的 `PR_ID_RE`：`#007`、`#0`、10 位編號、含空白的名稱都通過）。這類舊快照**現行不會被拒收**，本單也不拒收：只是不寫該識別。
+快照的格式檢查比這個寬（`taskquality/formats.py` 的 `PR_ID_RE`：`#007`、`#0`、10 位編號、含空白的名稱都通過）。這類舊快照**現行不會被拒收**，本單也不拒收：只是不寫該識別（issue #234「例外」）。
 
 ### 1.1 `mcq-weekly-table` `rows[].merged_prs`
 
@@ -46,7 +46,7 @@ PM 已採用：
 - 型別：字串。快照 `id` 在合法域內的每一筆都有，不論 `status`（含 `fetch_failed`、`rebase_merged`、`no_artifact` 等）。
 - 值取自任務快照的 PR `id`；該筆能進 `prs[]` 的條件是它與報告的已合併 `prs[].pr` 完全相同（`collect_arch_delta.py` 的 `build_arch_delta`），所以兩邊逐位元組一致。
 - 整數 `pr` 保留不動；不同 repo 的同號 PR 以 `id` 分辨。
-- **不在合法域**：該筆照現行輸出（列、數值、`status`、結束碼都不變），只是沒有 `id`。
+- **不在合法域**（issue #234「例外」）：該筆照現行輸出（列、數值、`status`、結束碼都不變），只是沒有 `id`；該列也沒有 `merged_prs`。
 - 現行就會失敗的情況不變：快照無效，或報告列了快照沒有的已合併 PR → exit 2 `no_snapshot`；repo 名本身不合法而在取數時失敗的，照現行。
 - **重複**：兩份輸出的來源不同。週表的清單來自**報告**；arch-delta 的列來自**目前的快照**（以報告的已合併識別過濾）。快照在工作目錄、報告發布後仍可能變動：
   - 報告本身有重複 → 週表省略 `merged_prs`；arch-delta 依快照的筆數輸出。
@@ -80,11 +80,25 @@ arch-delta 與週表出自**同一批報告**（同一個 `runs/<n>/`），且�
 
 本 repo 之外：`docs/design-notes/156-task-score-arch.md` §1.1 記錄過一個週表下游讀取端「不拒未知鍵、只收版本 1 與 2」。那是當時的觀察，本單沒有重查。
 
-**回補舊週不是本單保證**，下一次正常收集自然帶新欄位。要回補：
+**回補舊週不是本單保證**，下一次正常收集自然帶新欄位。要回補時：
 
-1. 同一個 `--work`、同參數跑 `mcq-weekly collect --offline`（發佈新的 `runs/<n>/`，舊的一輪保留），再對它跑 `collect-arch-delta --offline`。
-2. 前提：快照有效、收集快取齊全、先前成功的 arch 收集留下的 API 回應與 artifact 快取齊全。缺了會出現 `fetch_failed`／`no_artifact` 而數值不同、exit 3（仍寫檔），或 exit 2。
-3. 使用前檢查結束碼，並把新輸出拿掉 `merged_prs`／`id` 後與原輸出比對；不同就不要當成同一份資料。
+前提：快照有效、收集快取齊全、先前成功的 arch 收集留下的 API 回應與 artifact 快取齊全。
+
+注意：`collect` 發佈新的 `runs/<m>/` 並把 `out.json` **切到這一輪**（舊輪目錄保留）；之後的 `collect-arch-delta`、`collect-pr-meta` 讀的都是它。不想動到現用的目前輪次，先把整個 `--work` 複製到另一個私有目錄，在複本上做。
+
+1. `mcq-weekly collect --offline`，其餘參數同原來那次。
+2. `mcq-weekly collect-arch-delta --offline`（同一個 `--work`，同一份 `--formula`），寫出 `runs/<m>/arch-delta.json`。缺快取時該 PR 記 `fetch_failed`、exit 3（仍寫檔）；exit 2 就停，不用殘留檔。
+3. 這時 `runs/<m>/table.json` 有 `merged_prs`，但**沒有** `code_quality`（`collect` 建表不讀 arch-delta）。要帶架構欄位得再合成一次，寫到新的私有路徑（不覆蓋任何 `runs/` 內的檔與原表）：
+
+   ```
+   mcq-report table --reports <work>/runs/<m>/reports --from <UTC> --to <UTC> \
+     --arch-delta <work>/runs/<m>/arch-delta.json [--population <原表用的那份>] \
+     --out <回補目錄>/table.json --md <回補目錄>/table.md
+   ```
+
+4. 檢查各步結束碼，並比對：新表拿掉 `merged_prs`、頂層 `tool_version` 後，與原本帶架構欄位的表相同；新 arch-delta 拿掉 `id` 後與原檔相同。不同就不要當成同一份資料。
+
+**單獨合成的表與 `collect` 的表不等價**：沒有 `failed_tickets`、`provisional_tickets`、`notes`；`incomplete` 為 `false`、`incomplete_reasons` 為空，即使該輪其實不完整；md 沒有不完整附註；沒給 `--population` 時 `closed_at` 全是 `null`。完整性要看同一輪的 `runs/<m>/table.json`，兩份一起保存。本單不改這點（現行 `--arch-delta` 本來就只能這樣合成）。
 
 ## 4. SOLID 與精簡
 
@@ -125,7 +139,7 @@ arch-delta 與週表出自**同一批報告**（同一個 `runs/<n>/`），且�
 | C-1 | 合併項 A、B，另有 `open` 項 C 與 `closed_unmerged` 項 D，`prs_merged=2` → `merged_prs == [A, B]`（照報告順序、原字串） |
 | C-2 | `prs` 為空陣列（或只有未合併項）、`prs_merged=0` → `merged_prs == []` |
 | C-3 | 合併項 `acme/widgets#7` 與 `acme/gadgets#7`、`prs_merged=2` → 兩個都在清單 |
-| C-4 | §1.1 省略表的每一種情況（含 `state` 缺／`null`／`"Merged"` 搭配 `prs_merged=0`、只差大小寫的重複、`prs_merged` 為布林 `true` 且一個合併項）→ 該列沒有 `merged_prs` 鍵，其餘鍵值與 summary 不受影響 |
+| C-4 | §1.1 省略表的每一種情況（含 `state` 缺／`null`／`"Merged"` 搭配 `prs_merged=0`、含空白的 repo 名、只差大小寫的重複、`prs_merged` 為布林 `true` 且一個合併項）→ 該列沒有 `merged_prs` 鍵，其餘鍵值與 summary 不受影響 |
 | C-5 | 任一既有範例輸入 → 輸出拿掉 `merged_prs` 後與改動前相同；md 位元組不變；週表 `schema_version` 仍是 2 |
 | C-6 | `collect-arch-delta`，快照識別在合法域 → `prs[]` 筆數不變、每筆 `id` 等於報告合併項的 `pr` 字串、`pr` 等於 `id` 的編號；`rebase_merged` 與 `fetch_failed` 的筆也一樣 |
 | C-7 | 同一票合併 `acme/widgets#7` 與 `acme/gadgets#7` → 剛好兩筆，`pr == 7`，`id` 分別是這兩個字串 |
@@ -136,12 +150,13 @@ arch-delta 與週表出自**同一批報告**（同一個 `runs/<n>/`），且�
 | C-12 | 快照合併 PR 的識別為 `acme/widgets#007`、`#0`、10 位編號（各一例，另一例 9 位編號為合法）→ 不合格者該筆在 `prs[]` 但沒有 `id`、週表該列沒有 `merged_prs`；9 位者兩邊都有；結束碼與其他欄位同改動前 |
 | C-13 | 報告發布後快照多加一筆相同的已合併 PR → arch-delta 兩筆 `id` 相同、週表清單一筆、結束碼同改動前 |
 | C-14 | 刪掉 arch API 快取後 `collect-arch-delta --offline` → 該筆 `status == "fetch_failed"`、仍有 `id`、exit 3 |
+| C-15 | 線上跑過 `collect` → `collect-arch-delta` → `table --arch-delta` 的 `--work`，依 §3 回補步驟重跑 → gh 零呼叫；新表同時有 `merged_prs` 與 `code_quality`；拿掉 `merged_prs`、`tool_version` 後與原本帶架構欄位的表相同；舊輪的檔位元組不變，`out.json` 指向新輪 |
 
 ## 8. 測試策略
 
 - C-1～C-4：`build_table` 單元測試，手寫最小報告。每個省略案例先確認改動前的 `build_table` 能處理它；改動前就失敗的輸入另外斷言行為不變，不算省略案例。
 - C-5、C-8：改動前（基線 commit）的週表範例、一次固定假 gh 收集的 arch-delta 輸出與 gh argv 序列，存成 `tests/` 下的固定檔；測試自動剝掉新欄位後比對（週表另忽略頂層 `tool_version`）。`docs/examples/weekly-table/` 的三份週表 JSON 重產後由既有位元組測試釘住。
-- C-6、C-7、C-12～C-14：沿用 `tests/test_collect_arch_delta.py` 的假 gh 與工作目錄輔助函式。先斷言 `prs[]` 的精確筆數，再逐筆比字串，不寫只有全稱量詞的斷言。
+- C-6、C-7、C-12～C-15：沿用 `tests/test_collect_arch_delta.py` 的假 gh 與工作目錄輔助函式。先斷言 `prs[]` 的精確筆數，再逐筆比字串，不寫只有全稱量詞的斷言。
 - C-9：先斷言測資裡有「有鍵、非空、跨 repo 同號」的列與對應的 arch 票，另有一個空清單的列，再比集合。
 - C-10、C-11：同一份合成輸入加與不加新鍵，比對讀取端輸出。`docs/examples/weekly-compare/` 與 `docs/examples/skill-effect/arch-delta.json` 維持沒有新欄位，作為舊檔案例。
 - 全部合成資料（`acme/...`）；不需要真機。
@@ -151,9 +166,9 @@ arch-delta 與週表出自**同一批報告**（同一個 `runs/<n>/`），且�
 **一個 PR**。兩個欄位的關係（C-9）要兩邊都在才能驗。
 
 - `src/mcqreport/table.py`、`src/mcqweekly/collect_arch_delta.py`
-- 測試（C-1～C-14）與舊輸出固定檔
+- 測試（C-1～C-15）與舊輸出固定檔
 - 範例：上列三份週表 JSON，以及 `docs/examples/weekly-table/arch/arch-delta.json`（各筆補 `id`）
-- 文件：`docs/weekly-table.md` §1.2（`merged_prs` 與省略條件）、`docs/weekly-driver.md` 的 `collect-arch-delta` 一節（`prs[].id`、同批前提、回補限制）；版本與 README 變更紀錄照專案發版慣例，由 PM 定
+- 文件：`docs/weekly-table.md` §1.2（`merged_prs` 與省略條件）、`docs/weekly-driver.md` 的 `collect-arch-delta` 一節（`prs[].id`、同批前提、§3 的回補步驟與限制）；版本與 README 變更紀錄照專案發版慣例，由 PM 定
 
 ## 10. 審查清單（給非作者審查者）
 
