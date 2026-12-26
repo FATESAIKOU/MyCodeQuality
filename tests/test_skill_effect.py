@@ -396,3 +396,78 @@ def test_C15_invalid_cutover_worker_is_not_echoed():
     with pytest.raises(ToolError) as exc:
         se.load_cutover({"schema": se.CUTOVER_KIND, "workers": {"acme/repo-a": {"skill_from": None}}})
     assert "acme/repo-a" not in exc.value.message
+
+# #235: arch-delta full PR identities
+
+def _i235_data():
+    reports = [report([pr_entry(7), pr_entry(7, repo="acme/gadgets")])]
+    arch = [arch_ticket([{**arch_row(7, 1, 2), "id": "acme/widgets#7"},
+                         {**arch_row(7, 3, 4), "id": "acme/gadgets#7"}])]
+    meta = {"prs": [meta_row(7), meta_row(7, repo="acme/gadgets")]}
+    return reports, arch, meta
+
+
+def test_i235_C2_cross_repo_same_number_joins_own_values():
+    rows, unjoined = se.join_population(*_i235_data())
+    assert {r["pr"]: (r["arch_delta"], r["legacy_delta"]) for r in rows} == {
+        "acme/widgets#7": (1, 2), "acme/gadgets#7": (3, 4)}
+    assert unjoined == 0
+
+
+def test_i235_C3_cross_repo_does_not_attach_to_other_ticket_same_number():
+    reports = [report([pr_entry(7, repo="acme/gadgets")]), report([pr_entry(7)], ticket="acme/widgets#2")]
+    arch = [arch_ticket([{**arch_row(7), "id": "acme/gadgets#7"}])]
+    rows, unjoined = se.join_population(reports, arch, {"prs": [meta_row(7), meta_row(7, repo="acme/gadgets")]})
+    values = {r["pr"]: r["arch_delta"] for r in rows}
+    assert values == {"acme/gadgets#7": 1.5, "acme/widgets#7": None} and unjoined == 0
+
+
+def test_i235_C4_legacy_cross_repo_is_unjoined():
+    reports = [report([pr_entry(7, repo="acme/gadgets")])]
+    rows, unjoined = se.join_population(reports, [arch_ticket([arch_row(7)])], {"prs": [meta_row(7, repo="acme/gadgets")]})
+    assert rows[0]["arch_delta"] is None and unjoined == 1
+
+
+def test_i235_C5_mixed_rows_join_independently():
+    reports, arch, meta = _i235_data()
+    del arch[0]["prs"][0]["id"]
+    rows, unjoined = se.join_population(reports, arch, meta)
+    assert {r["pr"]: r["arch_delta"] for r in rows} == {"acme/widgets#7": 1, "acme/gadgets#7": 3}
+    assert unjoined == 0
+
+
+def test_i235_C6_mixed_duplicate_and_error_order():
+    reports, arch, meta = _i235_data()
+    arch[0]["prs"] = [arch[0]["prs"][0], arch_row(7), {**arch_row(8), "id": None}]
+    with pytest.raises(ToolError) as exc:
+        se.join_population(reports, arch, meta)
+    assert exc.value.code == "duplicate_pr"
+
+
+def test_i235_C7_case_insensitive_join_and_duplicate():
+    reports, arch, meta = _i235_data()
+    arch[0]["prs"][0]["id"] = "ACME/Widgets#7"
+    rows, _ = se.join_population(reports, arch, meta)
+    assert next(r for r in rows if r["pr"] == "acme/widgets#7")["arch_delta"] == 1
+    arch[0]["prs"][1]["id"] = "acme/widgets#7"
+    with pytest.raises(ToolError) as exc:
+        se.join_population(reports, arch, meta)
+    assert exc.value.code == "duplicate_pr"
+
+
+@pytest.mark.parametrize("value", [None, 7, "", "#7", "widgets#7", "acme/widgets#007", "acme/widgets#0", "acme/widgets#1234567890", "acme /widgets#7"])
+def test_i235_C8_invalid_id(value):
+    reports, arch, meta = _i235_data()
+    arch[0]["prs"][0]["id"] = value
+    with pytest.raises(ToolError) as exc:
+        se.join_population(reports, arch, meta)
+    assert (exc.value.code, exc.value.message) == ("bad_shape", "arch-delta row id must be owner/repo#n matching pr")
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_i235_C9_mismatched_id_even_outside_population(outside):
+    reports, arch, meta = _i235_data()
+    arch[0]["prs"][0]["id"] = "acme/other#8" if outside else "acme/widgets#8"
+    with pytest.raises(ToolError) as exc:
+        se.join_population(reports, arch, meta)
+    assert (exc.value.code, exc.value.message) == ("bad_shape", "arch-delta row id must be owner/repo#n matching pr")

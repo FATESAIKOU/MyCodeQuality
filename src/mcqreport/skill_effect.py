@@ -19,6 +19,7 @@ import math
 import re
 
 from mcqreport.common import ToolError, parse_utc
+from mcqreport.names import TICKET_RE
 
 # 刻意共用 table 的 nearest-rank 與樣本門檻（C-6）；test_C6_dist_has_table_shape 鎖住同形。
 from mcqreport.table import SAMPLE_MIN, _nearest_rank
@@ -108,10 +109,17 @@ def normalize_pr(pr) -> str:
     return f"{owner.lower()}/{repo.lower()}#{int(number)}"
 
 
-def _arch_key(ticket, pr) -> str:
-    """arch-delta PR key: the ticket's owner/repo with the integer pr (design §1.3)."""
+def _arch_key(ticket, row) -> str:
+    """Use a validated full identity when present, otherwise the legacy ticket repo."""
+    pr = _req(row, "pr", "arch-delta row")
     if not isinstance(ticket, str) or isinstance(pr, bool) or not isinstance(pr, int):
         raise ToolError("bad_shape", "arch-delta ticket must be a string and pr an integer")
+    if "id" in row:
+        value = row["id"]
+        match = TICKET_RE.fullmatch(value) if isinstance(value, str) else None
+        if match is None or int(match.group(3)) != pr:
+            raise ToolError("bad_shape", "arch-delta row id must be owner/repo#n matching pr")
+        return normalize_pr(value)
     return normalize_pr(f"{ticket.split('#')[0]}#{pr}")
 
 
@@ -138,7 +146,7 @@ def _arch_rows(arch_tickets, population, report_prs) -> tuple[dict, int]:
     for ticket in arch_tickets:
         name = _req(ticket, "ticket", "arch-delta ticket")
         for row in _req(ticket, "prs", "arch-delta ticket"):
-            key = _arch_key(name, _req(row, "pr", "arch-delta row"))
+            key = _arch_key(name, row)
             identity = (name.lower(), key)
             if identity in seen:
                 raise ToolError("duplicate_pr", "the same PR appears twice in arch-delta ticket")

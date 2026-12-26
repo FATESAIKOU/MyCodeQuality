@@ -33,6 +33,8 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 #### Unreleased
 
+- `mcq-report skill-effect` joins arch-delta rows by their validated full `id` when present, including cross-repository PRs; legacy rows retain the ticket-repo key. See [skill-effect](docs/skill-effect.md).
+
 - Weekly tables optionally include ordered `merged_prs` identities; arch-delta PR entries include valid full `id` values. See [weekly table](docs/weekly-table.md) and [weekly driver](docs/weekly-driver.md).
 
 - `mcq-weekly collect-arch-delta` (#229): when two points share `tool_version` and `schema_version` but their `arch_score.formula_version` differs or does not match the collector's, only `arch_delta` is `null` (`note: "formula_mismatch"`); `legacy_delta` is still computed and ticket-level `code_quality` counts the arch term as 0 when all PRs are structurally unavailable.
