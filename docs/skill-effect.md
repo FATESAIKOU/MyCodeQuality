@@ -209,6 +209,7 @@ mcq-report skill-effect \
 - 共用 repo 無法歸到單一 worker；`shared` 只計數。
 - 跨 repo 的 `with`／`without` 含各 repo 的設定差異（CI 設定不同），只作參考；要看技能前後請讀 `workers.<w>` 的同 repo 比較。窗內設定改過的 worker 沒有前後指標（`config_changed: true`）。
 - 沒有 `id` 的舊 arch-delta 列仍以票的 repo 組鍵，跨 repo 列可能接不上、撞鍵或接錯（見 §4.5）；舊快照中不合格的識別也不帶 `id`。
+- 目前這次量測的無技能側永遠沒有 `arch_delta`：裝技能早於 qmetrics 升版，無技能側 PR 的產物由舊評分公式產生、與收集器不可比（`formula_mismatch` 或無產物），舊窗不回填，也不另留無技能的 worker。`arch_delta` 只讀 `with` 側的描述值；有／無技能的比較看 `legacy_delta`、diff 行數、審查一次過率與 CI 首綠。
 
 roster、pr-meta 與輸出皆為 v2，與 v1 不相容；消費者應檢查 schema_version 並升級解析器。母體取窗口內票的 merged PR，不再按合併時間過濾；歸組仍按各 PR 的合併時間。
 
