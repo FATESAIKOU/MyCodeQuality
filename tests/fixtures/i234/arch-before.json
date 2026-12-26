@@ -1,0 +1,98 @@
+{
+  "arch": {
+    "formula": {
+      "arch": "arch-score-v2",
+      "code_quality": "code-quality-v1",
+      "k": 1,
+      "legacy": "legacy-quality-v1",
+      "scale_floors": {
+        "arch": 0.1,
+        "legacy": 0.05
+      },
+      "scales": {
+        "arch": 0.8,
+        "legacy": 0.3
+      },
+      "weights": {
+        "arch": 0.5,
+        "legacy": 0.5
+      }
+    },
+    "kind": "mcq-task-arch-delta",
+    "qmetrics": {
+      "tool_versions": [
+        "0.1.0"
+      ]
+    },
+    "schema_version": 1,
+    "summary": {
+      "arch_unavailable_by_reason": {},
+      "rebase_unchecked_prs": 0
+    },
+    "tickets": [
+      {
+        "code_quality": {
+          "arch_delta": 4.0,
+          "arch_status": "ok",
+          "delta": 19.17,
+          "legacy_delta": 10.0
+        },
+        "prs": [
+          {
+            "arch_delta": 4.0,
+            "base": "82d9a1bc2769219049193b86bd8e781220d00bcc",
+            "head": "8b4f50408d6c13c02e2383ec8d4cf422f9d45d0a",
+            "legacy_delta": 10.0,
+            "pr": 11,
+            "source": [
+              "artifact:src",
+              "artifact:src"
+            ],
+            "status": "ok",
+            "tool_version": "0.1.0"
+          }
+        ],
+        "status": "ok",
+        "ticket": "acme/alpha#10"
+      }
+    ],
+    "window": {
+      "from": "2026-11-16T00:00:00Z",
+      "to": "2026-11-23T00:00:00Z"
+    }
+  },
+  "calls": [
+    [
+      "gh",
+      "api",
+      "rate_limit"
+    ],
+    [
+      "gh",
+      "api",
+      "repos/acme/alpha/pulls/11/commits?per_page=51"
+    ],
+    [
+      "gh",
+      "api",
+      "repos/acme/alpha/commits/8b4f50408d6c13c02e2383ec8d4cf422f9d45d0a"
+    ],
+    [
+      "gh",
+      "api",
+      "--paginate",
+      "repos/acme/alpha/actions/artifacts?per_page=100"
+    ],
+    [
+      "gh",
+      "api",
+      "repos/acme/alpha/actions/artifacts/100/zip"
+    ],
+    [
+      "gh",
+      "api",
+      "repos/acme/alpha/actions/artifacts/101/zip"
+    ]
+  ],
+  "exit": 0
+}

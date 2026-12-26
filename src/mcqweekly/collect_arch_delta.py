@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from mcqreport.common import ToolError, parse_utc, read_json_bytes, read_json_file
-from mcqreport.names import code_artifact_pattern, repo_slug
+from mcqreport.names import TICKET_RE, code_artifact_pattern, repo_slug
 from mcqweekly._artifacts import ArtifactFail, list_artifacts
 from mcqweekly.collect_code import CodeCollector, read_regular_json
 from mcqweekly.errors import TOOL_ERRORS
@@ -328,6 +328,8 @@ def _pr_out(row: dict) -> dict:
     }
     if row["note"] is not None:
         out["note"] = row["note"]
+    if "id" in row:
+        out["id"] = row["id"]
     return out
 
 
@@ -356,7 +358,10 @@ def build_arch_delta(engine: _Engine, work_dir: Path, tickets: list[tuple[str, f
         for pr in sorted((p for p in snap["prs"] if p["id"] in report_ids),
                          key=lambda p: parse_pr_id(p["id"], "snapshot_bad_shape")[1]):
             owner_repo, number = parse_pr_id(pr["id"], "snapshot_bad_shape")
-            rows.append(engine.pr_guarded(owner_repo, number, pr.get("merge_commit_sha")))
+            row = engine.pr_guarded(owner_repo, number, pr.get("merge_commit_sha"))
+            if TICKET_RE.fullmatch(pr["id"]):
+                row["id"] = pr["id"]
+            rows.append(row)
         out_tickets.append(_ticket_out(ticket, rows, constants))
 
     unavailable: dict[str, int] = {}
