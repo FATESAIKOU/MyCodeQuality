@@ -47,6 +47,9 @@
       "first_review_head_stale_prs": 0,
       "fix_prs_within_7d": 0,
       "fix_rounds": 0,
+      "merged_prs": [
+        "acme/widgets#311"
+      ],
       "post_merge_verdicts": 0,
       "prs_merged": 1,
       "prs_without_ci": 0,
@@ -76,6 +79,9 @@
       "first_review_head_stale_prs": 0,
       "fix_prs_within_7d": 0,
       "fix_rounds": 0,
+      "merged_prs": [
+        "acme/widgets#321"
+      ],
       "post_merge_verdicts": 0,
       "prs_merged": 1,
       "prs_without_ci": 0,
@@ -100,6 +106,10 @@
       "first_review_head_stale_prs": 0,
       "fix_prs_within_7d": 0,
       "fix_rounds": 0,
+      "merged_prs": [
+        "acme/widgets#331",
+        "acme/widgets#332"
+      ],
       "post_merge_verdicts": 0,
       "prs_merged": 2,
       "prs_without_ci": 0,
@@ -124,6 +134,9 @@
       "first_review_head_stale_prs": 0,
       "fix_prs_within_7d": 0,
       "fix_rounds": 0,
+      "merged_prs": [
+        "acme/widgets#341"
+      ],
       "post_merge_verdicts": 0,
       "prs_merged": 1,
       "prs_without_ci": 0,

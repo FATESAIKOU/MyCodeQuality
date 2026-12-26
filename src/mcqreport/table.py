@@ -13,6 +13,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from mcqreport import __version__ as TOOL_VERSION
 from mcqreport.common import ToolError, parse_utc
+from mcqreport.names import TICKET_RE
 
 KIND = "mcq-weekly-table"
 SCHEMA_VERSION = 2
@@ -123,6 +124,24 @@ def _review_rounds(prs):
     return None if any(c is None for c in counts) else sum(counts)
 
 
+def _merged_prs(prs, count):
+    if not isinstance(prs, list) or type(count) is not int:
+        return None
+    ids = []
+    for pr in prs:
+        state = pr.get("state")
+        if state not in ("merged", "open", "closed_unmerged"):
+            return None
+        if state == "merged":
+            identity = pr.get("pr")
+            if not isinstance(identity, str) or not TICKET_RE.fullmatch(identity):
+                return None
+            ids.append(identity)
+    if len(ids) != count or len({identity.lower() for identity in ids}) != len(ids):
+        return None
+    return ids
+
+
 def _row(report, closed_at):
     metrics = report.get("metrics") or {}
     prs = report.get("prs")
@@ -153,6 +172,9 @@ def _row(report, closed_at):
     row["review_first_pass"] = _ratio_or_none(metrics.get("review_first_pass"))
     row["ci_first_green"] = _ratio_or_none(metrics.get("ci_first_green"))
     row["usage"] = usage.get("by_role_model") if isinstance(usage, dict) else None
+    merged_prs = _merged_prs(prs, metrics.get("prs_merged"))
+    if merged_prs is not None:
+        row["merged_prs"] = merged_prs
     return row
 
 

@@ -51,6 +51,7 @@ mcq-report table --reports <目錄> --from <UTC> --to <UTC> [--population <popul
 
 - `ticket`、`status`、`tool_version`、`config_digest`：取自該張報告。
 - `prs_merged`、`fix_rounds`、`review_first_pass`（`{num, den}`）、`ci_first_green`（`{num, den}`）、`unreviewed_merged_prs`、`prs_without_ci`、`unparsed_verdict_lines`、`post_merge_verdicts`、`first_review_head_stale_prs`、`cycle_seconds`：取自報告的 metrics。
+- `merged_prs`（#234，選填）：報告中已合併 PR 的完整 `owner/repo#n` 識別，依報告順序保留原字串；沒有已合併 PR 且 `prs_merged` 為 0 時為空陣列。缺少 `prs`、任何 PR 的狀態未知、已合併識別缺失或格式不合法（編號須為 1～9 位且無前導零）、識別不分大小寫重複，或 `prs_merged` 非整數／與清單長度不同時省略整個鍵；未合併項的識別不影響清單。缺鍵表示未知。
 - `review_rounds`：已合併 PR 的 `verdicts` 之和。任一已合併 PR 的 `verdicts` 為 `null` → 該列 `null`；沒有已合併 PR → `null`。
 - `fix_prs_within_7d`（Q-9）：已合併 PR 中，`merged_at` 在「最早合併的 PR 的 `merged_at`」之後、且不超過 7×86400 秒（含）的 PR 數。與最早合併同一秒的 PR 不算（「之後」）。沒有已合併 PR → `null`。
 - `cycle_seconds`：取自 metrics。

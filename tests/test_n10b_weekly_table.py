@@ -196,7 +196,10 @@ def test_golden_json_and_md_match_bytes(tmp_path, capsys):
     out, md = tmp_path / "table.json", tmp_path / "table.md"
     rc, _, err = _cli(capsys, *_table_args(reports_dir, out, md, pop))
     assert rc == 0, err
-    assert out.read_bytes() == (DATA_DIR / "n10b_weekly_table.json").read_bytes()
+    table = json.loads(out.read_bytes())
+    for row in table["rows"]:
+        row.pop("merged_prs", None)
+    assert render_json(table).encode() == (DATA_DIR / "n10b_weekly_table.json").read_bytes()
     assert md.read_bytes() == (DATA_DIR / "n10b_weekly_table.md").read_bytes()
 
 
@@ -613,7 +616,7 @@ def test_i101_table_rows():
         "ticket", "status", "tool_version", "config_digest", "closed_at", "prs_merged", "fix_rounds",
         "review_first_pass", "ci_first_green", "unreviewed_merged_prs", "prs_without_ci",
         "unparsed_verdict_lines", "post_merge_verdicts", "first_review_head_stale_prs", "cycle_seconds",
-        "review_rounds", "fix_prs_within_7d", "usage",
+        "review_rounds", "fix_prs_within_7d", "usage", "merged_prs",
     } | CI_KEYS
 
 
@@ -762,6 +765,7 @@ def _without_table_additions(table):
     """Remove exactly the enumerated additions: row keys, summary keys and null-row counters."""
     out = json.loads(json.dumps(table))
     for row in out["rows"]:
+        row.pop("merged_prs", None)
         for key in CI_KEYS:
             row.pop(key, None)
     for key in CI_KEYS:

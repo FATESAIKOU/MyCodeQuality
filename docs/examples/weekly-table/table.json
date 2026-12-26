@@ -57,6 +57,9 @@
       "first_review_head_stale_prs": 0,
       "fix_prs_within_7d": 0,
       "fix_rounds": 0,
+      "merged_prs": [
+        "acme/widgets#1001"
+      ],
       "post_merge_verdicts": 0,
       "prs_merged": 1,
       "prs_without_ci": 0,
@@ -111,6 +114,9 @@
       "first_review_head_stale_prs": 0,
       "fix_prs_within_7d": 0,
       "fix_rounds": 1,
+      "merged_prs": [
+        "acme/widgets#1002"
+      ],
       "post_merge_verdicts": 0,
       "prs_merged": 1,
       "prs_without_ci": 0,
@@ -140,6 +146,9 @@
       "first_review_head_stale_prs": null,
       "fix_prs_within_7d": 0,
       "fix_rounds": null,
+      "merged_prs": [
+        "acme/widgets#1003"
+      ],
       "post_merge_verdicts": 0,
       "prs_merged": 1,
       "prs_without_ci": 0,
