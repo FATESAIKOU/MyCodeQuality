@@ -191,8 +191,6 @@ mcq-report skill-effect \
 3. 其餘列是 unjoined。若該票 report 的 `excluded_prs` 含此鍵且原因為 `no_ticket_ref`：鍵在母體中記 A，不在母體中記 B。
 4. 其他情況記「其他」。A + B + 其他 必須等於 `summary.unjoined_prs`；「其他」應為 0，不為 0 時表示規則有漏，要回頭查。
 
-第一次讀數（累積窗 2026-12-12～12-20，`merged_prs` 367）的 192 筆：A 154、B 38、其他 0。
-
 ## 5. 第一次讀數流程
 
 1. 母體：從同一份 taskquality-report 目錄取出所有 `prs[]` 中 `state == merged` 的 `pr`，排序，PM 以一次性 `gh` 逐一取 `additions`、`deletions`、`base.sha`，寫成 4.1 格式的 pr-meta 檔，放 repo 外。（這一步是真機網路操作，須 PM 判斷是否需要本人單次授權。）
@@ -209,6 +207,7 @@ mcq-report skill-effect \
 - 共用 repo 無法歸到單一 worker；`shared` 只計數。
 - 跨 repo 的 `with`／`without` 含各 repo 的設定差異（CI 設定不同），只作參考；要看技能前後請讀 `workers.<w>` 的同 repo 比較。窗內設定改過的 worker 沒有前後指標（`config_changed: true`）。
 - 沒有 `id` 的舊 arch-delta 列仍以票的 repo 組鍵，跨 repo 列可能接不上、撞鍵或接錯（見 §4.5）；舊快照中不合格的識別也不帶 `id`。
+- 目前這次量測的無技能側永遠沒有 `arch_delta`：裝技能早於 qmetrics 升版，無技能側 PR 的產物由舊評分公式產生、與收集器不可比（`formula_mismatch` 或無產物），舊窗不回填，也不另留無技能的 worker。`arch_delta` 只讀 `with` 側的描述值；有／無技能的比較看 `legacy_delta`、diff 行數、審查一次過率與 CI 首綠。
 
 roster、pr-meta 與輸出皆為 v2，與 v1 不相容；消費者應檢查 schema_version 並升級解析器。母體取窗口內票的 merged PR，不再按合併時間過濾；歸組仍按各 PR 的合併時間。
 
