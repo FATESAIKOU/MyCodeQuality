@@ -90,7 +90,12 @@
 
 **單張能不能算**，分兩步，不能用筆數推定：
 
-1. **先擋矛盾，整份拒收**：`merged_prs` 或 `id` 鍵存在但值不合格式（含 `null`、空字串）；`merged_prs` 有重複或個數不是 `prs_merged`；同單 `id` 重複；`id` 不在該單的 `merged_prs` 裡；明細筆數多於 `prs_merged`。比對時 repo 名不分大小寫。
+1. **先擋矛盾，整份拒收**。要比對的東西都在才比；缺一邊不是矛盾，留給第 2 步判未知。比對時 repo 名不分大小寫。
+   - 明細有 `id` 鍵：值不合格式（含 `null`、空字串），或同單兩筆相同。
+   - 週表列有 `merged_prs` 鍵：值不合格式、有重複，或個數不是 `prs_merged`。
+   - 週表列有 `merged_prs` 鍵**且**明細有 `id` 鍵：`id` 不在清單裡。
+   - 週表有該單的列：明細筆數多於 `prs_merged`。
+   - 被 `incomplete_reasons` 點名的列欄位不採用（C-6），上面用到該列欄位的三項都不做。
 2. **再判已知**：週表列有 `merged_prs` 鍵、`arch-delta` 有該單、該單每一筆明細都有 `id` 鍵、`merged_prs` 每一個都有對應明細且該 Δ 不是 `null`。
 
 第 2 步全部成立才是**已知**；否則整張**未知**（是缺資料，不拒收；缺的那個 PR 可能讓總和變很多，不用部分和代替）。
@@ -300,8 +305,8 @@ mcq-report score <table.json> [--arch-delta <file>] [--closed-from T --closed-to
 
 輸入與錯誤（錯誤沿用 `mcq-report`：exit 2 與單行訊息）：
 
-- C-1：下列任一 → `bad_table`：不是 `mcq-weekly-table` schema 2；用到的欄位缺漏或型別不對（`merged_prs`、`tool_version`、`config_digest` 可以沒有）；計數為負；`num > den`；`den > prs_merged`（審查）；`den + prs_without_ci > prs_merged`（CI，`null` 當 0）；`unreviewed_merged_prs > prs_merged`；`review_first_pass` 與 `unreviewed_merged_prs` 都有值而 `den + unreviewed_merged_prs ≠ prs_merged`；有 `merged_prs` 鍵但值不是 `prs_merged` 個相異（不分大小寫）的 `owner/repo#n`（含 `null`）；`incomplete: true` 卻沒有原因；原因既無 `repo` 也無 `ticket`。
-- C-2：下列任一 → `bad_arch_delta`：kind／schema 不對；`prs[]` 缺 Δ 鍵（必填），或 Δ 值不是 `null` 也不是有限數；`id` 鍵存在但不是合格式的 `owner/repo#n`（含 `null`、空字串）；某單 PR 筆數 `> prs_merged`；同單兩筆 `id` 相同（repo 名不分大小寫）；週表列有 `merged_prs` 而某個 `id` 不在其中。
+- C-1：下列任一 → `bad_table`：不是 `mcq-weekly-table` schema 2；用到的欄位缺漏或型別不對（`merged_prs`、`tool_version`、`config_digest` 可以沒有）；計數為負；`num > den`；`den > prs_merged`（審查）；`den + prs_without_ci > prs_merged`（CI，`null` 當 0）；`unreviewed_merged_prs > prs_merged`；`review_first_pass` 與 `unreviewed_merged_prs` 都有值而 `den + unreviewed_merged_prs ≠ prs_merged`；有 `merged_prs` 鍵但值不是 `prs_merged` 個相異（不分大小寫）的 `owner/repo#n`（含 `null`）；`incomplete: true` 卻沒有原因；原因既無 `repo` 也無 `ticket`。被 `incomplete_reasons` 點名的列不做列內的欄位與計數檢查（C-6）。
+- C-2：下列任一 → `bad_arch_delta`：kind／schema 不對；`prs[]` 缺 Δ 鍵（必填），或 Δ 值不是 `null` 也不是有限數；`id` 鍵存在但不是合格式的 `owner/repo#n`（含 `null`、空字串）；某單 PR 筆數 `> prs_merged`；同單兩筆 `id` 相同（repo 名不分大小寫）；週表列有 `merged_prs` 而某個 `id` 不在其中。與週表比對的兩項（筆數、不在其中）只在週表有該單的列、且該列未被 `incomplete_reasons` 點名時做。
 - C-3：週表列或 `arch-delta` 的票重複 → `duplicate_ticket`。
 - C-4：`arch-delta` 窗口與同期週表不同 → `window_mismatch`。
 - C-5：切片只給一端、`from ≥ to`、切片與窗口沒有交集、兩期有效區間重疊 → `bad_slice`。切片時，`prs_merged ≥ 1` 且未被 `incomplete_reasons` 點名的列 `closed_at` 為 `null` → `bad_table`；其他列不要求。切片依時間點比較、左含右不含。
