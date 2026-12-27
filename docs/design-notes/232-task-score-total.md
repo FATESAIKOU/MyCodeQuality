@@ -48,7 +48,7 @@
 | `merged_prs` | `mcq-weekly-table` 每列 | 已合併 PR 的完整識別 `owner/repo#n`，筆數＝`prs_merged` | 該單 `Q`、`A` 未知 |
 | `id` | `mcq-task-arch-delta` 的 `prs[]` 每筆 | 同一格式 | 同上 |
 
-兩個欄位已由 #234 加入。之前產出的檔、或識別不合格式的單仍然沒有，照未知處理；過程三項不需要它們。
+兩個欄位已由 #234 加入。之前產出的檔、或來源識別不合格式而產出端省略欄位的單，沒有 `merged_prs` 或 `id`，`Q`、`A` 照未知處理；過程三項不需要它們。檔裡**有**這個鍵、值卻不合格式或互相矛盾，整份拒收（§2.4）。
 
 ## 2. 算法
 
@@ -88,13 +88,12 @@
 
 **PR 的 Δ**：直接讀 `arch-delta` 的 `prs[].legacy_delta`。它是「合併 commit 的分數 − 合併 commit 第一個父 commit 的分數」，即合併後 − 合併前。
 
-**單張能不能算**，要先逐一對帳，不能用筆數推定：
+**單張能不能算**，分兩步，不能用筆數推定：
 
-1. 有值的 `id` 重複、或不在 `merged_prs` 裡 → 整份拒收（比對時 repo 名不分大小寫）；
-2. 週表列有 `merged_prs`、`arch-delta` 有該單、該單每一筆明細都有 `id`；
-3. `merged_prs` 每一個都有對應明細，且該 Δ 不是 `null`。
+1. **先擋矛盾，整份拒收**：`merged_prs` 或 `id` 鍵存在但值不合格式（含 `null`、空字串）；`merged_prs` 有重複或個數不是 `prs_merged`；同單 `id` 重複；`id` 不在該單的 `merged_prs` 裡；明細筆數多於 `prs_merged`。比對時 repo 名不分大小寫。
+2. **再判已知**：週表列有 `merged_prs` 鍵、`arch-delta` 有該單、該單每一筆明細都有 `id` 鍵、`merged_prs` 每一個都有對應明細且該 Δ 不是 `null`。
 
-2、3 都成立才是**已知**；否則整張**未知**（缺的那個 PR 可能讓總和變很多，不用部分和代替）。
+第 2 步全部成立才是**已知**；否則整張**未知**（是缺資料，不拒收；缺的那個 PR 可能讓總和變很多，不用部分和代替）。
 
 **單張值**：`q = clip(Σ Δ, −C_Q, +C_Q)`。先加總、再截，所以同單內一好一壞會相抵（看的是淨變化）。
 
@@ -115,7 +114,7 @@
 | 變差任務數 | 已知單中 `ΣΔ ≤ −0.001` 的張數；同列印 `u + m`（實際張數在 `[變差數, 變差數 + u + m]`） |
 | 對帳用 | `n`、`m`、`u`、已知單 `ΣΔ` 的總和（**不截**） |
 
-對帳用那三個數是為了看「平均變了，是做的事變了還是分母變了」（§4.3）。
+對帳用那幾個數是「平均變了，是做的事變了還是分母變了」的**線索**，不能單憑它們斷定原因（§4.3）。
 母體與缺票規則同 §2.1；非 `ok` 時只給計數與變差清單。
 
 週表 `summary` 已有 `legacy_delta_sum`、`arch_delta_sum`，但它只加得到的列、不設上限、不平均；本算法多的是平均、上下限、變差任務數、缺資料與兩期比較的讀法。
@@ -152,7 +151,7 @@
 - **過程權重 5：4：3**：就是原本的 25：20：15，拿掉程式碼 40 之後**等比例放大**，三項之間的輕重不變，沒有新資料支持改比例。
   要知道的副作用：沒審就合的 PR 同時算在 `review` 與 `reviewed`（否則跳過審查比被退回划算），合計 8/12，比原本的 40/100 重。
 - **缺資料給範圍、不重分配權重**：重分配會讓分數隨「哪些資料剛好缺了」跳動。
-- **對不上就當未知、確認不了就不比**：錯把未知當好結果、或把量測方式改變當改善，比「下不了結論」糟。
+- **缺資料當未知、矛盾就拒收、確認不了就不比**：錯把未知當好結果、或把量測方式改變當改善，比「下不了結論」糟。
 - `Q` 用 `legacy_delta` 而不是 `code_quality.delta`：後者已含架構那一半，會和 `A` 算兩次。
 
 ## 4. 防灌分與缺資料
@@ -196,7 +195,8 @@
 
 | 情況 | 處理 |
 |---|---|
-| 某單缺任一 PR 的 Δ、缺識別、對不上 | 該單 `Q`（或 `A`）未知，按 `[−C, +C]` 進範圍 |
+| 某單任一 PR 的 Δ 為 `null` 或缺明細、缺 `merged_prs`／`id` 鍵 | 該單 `Q`（或 `A`）未知，按 `[−C, +C]` 進範圍 |
+| 識別有值但不合格式、重複、不在清單，或明細筆數過多 | 整份拒收 |
 | 過程欄位缺 | 照 §2.2 的 `(lo, hi)` 進範圍 |
 | 缺整張單 | 進 `M`，過程按 0～K 次、差值按 `[−C, +C]` |
 | 缺整個 repo | 沒有範圍，`incomplete_repo` |
@@ -250,7 +250,7 @@
 | 過程每單上限 `K` | 5；過程失手的計數形狀；沒審的 PR 同時算兩項 |
 | 差值單張上限 | `C_Q = 0.1`（依歷史資料）、`C_A = 0.1`（暫定） |
 | 母體下限 | `n ≥ 20` |
-| 缺資料 | 缺票按範圍計；任一 PR 缺就整張未知 |
+| 缺資料 | 缺票按範圍計；任一 PR 缺就整張未知；識別矛盾整份拒收 |
 | 變差任務門檻 | `0.001`；另列對帳用的未截總和 |
 | 兩期可比條件 | §2.5 的五項；只在一期出現的 repo 也算不同 |
 | 旗標門檻 | 20% |
@@ -300,15 +300,15 @@ mcq-report score <table.json> [--arch-delta <file>] [--closed-from T --closed-to
 
 輸入與錯誤（錯誤沿用 `mcq-report`：exit 2 與單行訊息）：
 
-- C-1：下列任一 → `bad_table`：不是 `mcq-weekly-table` schema 2；用到的欄位缺漏或型別不對（`merged_prs`、`tool_version`、`config_digest` 可以沒有）；計數為負；`num > den`；`den > prs_merged`（審查）；`den + prs_without_ci > prs_merged`（CI，`null` 當 0）；`unreviewed_merged_prs > prs_merged`；`review_first_pass` 與 `unreviewed_merged_prs` 都有值而 `den + unreviewed_merged_prs ≠ prs_merged`；有 `merged_prs` 但不是 `prs_merged` 個相異（不分大小寫）的 `owner/repo#n`；`incomplete: true` 卻沒有原因；原因既無 `repo` 也無 `ticket`。
-- C-2：下列任一 → `bad_arch_delta`：kind／schema 不對；`prs[]` 的 Δ 不是 `null` 或有限數；`id` 有值但格式不對；某單 PR 筆數 `> prs_merged`；同單兩筆 `id` 相同；週表列有 `merged_prs` 而某筆有值的 `id` 不在其中。
+- C-1：下列任一 → `bad_table`：不是 `mcq-weekly-table` schema 2；用到的欄位缺漏或型別不對（`merged_prs`、`tool_version`、`config_digest` 可以沒有）；計數為負；`num > den`；`den > prs_merged`（審查）；`den + prs_without_ci > prs_merged`（CI，`null` 當 0）；`unreviewed_merged_prs > prs_merged`；`review_first_pass` 與 `unreviewed_merged_prs` 都有值而 `den + unreviewed_merged_prs ≠ prs_merged`；有 `merged_prs` 鍵但值不是 `prs_merged` 個相異（不分大小寫）的 `owner/repo#n`（含 `null`）；`incomplete: true` 卻沒有原因；原因既無 `repo` 也無 `ticket`。
+- C-2：下列任一 → `bad_arch_delta`：kind／schema 不對；`prs[]` 缺 Δ 鍵（必填），或 Δ 值不是 `null` 也不是有限數；`id` 鍵存在但不是合格式的 `owner/repo#n`（含 `null`、空字串）；某單 PR 筆數 `> prs_merged`；同單兩筆 `id` 相同（repo 名不分大小寫）；週表列有 `merged_prs` 而某個 `id` 不在其中。
 - C-3：週表列或 `arch-delta` 的票重複 → `duplicate_ticket`。
 - C-4：`arch-delta` 窗口與同期週表不同 → `window_mismatch`。
 - C-5：切片只給一端、`from ≥ to`、切片與窗口沒有交集、兩期有效區間重疊 → `bad_slice`。切片時，`prs_merged ≥ 1` 且未被 `incomplete_reasons` 點名的列 `closed_at` 為 `null` → `bad_table`；其他列不要求。切片依時間點比較、左含右不含。
 
 母體與過程總分：
 
-- C-6：`prs_merged = 0` 的列與 `incomplete_reasons` 點名的列不影響任何數字；後者的相異票數＝`missing_tickets`，每個切片都計。
+- C-6：未被點名且 `prs_merged = 0` 的列不影響任何數字。`incomplete_reasons` 點名的列本身的欄位不採用，但其相異票數＝`missing_tickets`（`m`），照 §2.3、§2.4 進分母與範圍，每個切片都計。
 - C-7：有 repo 級原因 → `incomplete_repo`；否則 `n < 20` → `insufficient_sample`；否則 `ok`。非 `ok` 時所有分數、平均、範圍、貢獻是 `null`，計數與清單照給。
 - C-8：`review` 的 `(lo, hi)` 照 §2.2；沒審的 PR 算一次失手；`null` 不當 0 失手。
 - C-9：`ci` 照 §2.2；沒有 CI 的 PR 不算失手也不算未知。
@@ -319,7 +319,7 @@ mcq-report score <table.json> [--arch-delta <file>] [--closed-from T --closed-to
 
 差值：
 
-- C-14：單張已知的條件照 §2.4 三項；任一不成立（含沒有 `arch-delta` 檔或沒有該單、`id` 缺、任一 Δ 為 `null`、少任一 PR）→ 未知，不用部分和。`quality`、`arch` 各自判定。
+- C-14：先照 C-1、C-2 拒收；沒被拒收時，單張已知的條件照 §2.4 第 2 步，任一不成立（含沒有 `arch-delta` 檔或沒有該單、缺 `merged_prs` 或 `id` 鍵、任一 Δ 為 `null`、少任一 PR）→ 未知，不用部分和。`quality`、`arch` 各自判定。
 - C-15：已知單的值＝`clip(ΣΔ, −C, +C)`（先加總再截），`C = 0.1`，輸出的 `cap` 是用的值；範圍照 §2.4；`u + m > 0` 時 `mean` 是 `null`。
 - C-16：`worsened` 是已知單中 `ΣΔ ≤ −0.001` 的張數；`worsened_tickets` 列出它們與未截的和，由小到大、再依票號；`known_total` 是已知單 `ΣΔ` 的未截總和。
 - C-17：正負號：合併後分數較高時 Δ、`mean` 為正。
