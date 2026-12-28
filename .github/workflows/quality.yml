@@ -118,6 +118,7 @@ jobs:
             qmetrics.json
             qmetrics-repo.json
           if-no-files-found: ignore
+          retention-days: 7
 
       - name: Gate (Q1)
         if: ${{ inputs.fail-on == 'q1' && github.event_name == 'pull_request' }}

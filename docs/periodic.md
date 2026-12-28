@@ -431,3 +431,7 @@ mcq-report arch-weekly \
 - 失敗訊息只報 `commit 前 7 碼 + 檔案 + 行號`（訊息則報 `message`），不輸出命中的詞或該行內容；路徑命中時報 `path#N`（第 N 個路徑），不回顯路徑本身。
 - **誤報**：二進位檔的隨機位元組可能對短簡稱誤報，守門目前沒有例外清單，只能改 commit 的內容來消除。
 
+
+### Artifact retention and recovery
+
+The `qmetrics` artifact from `quality.yml` is retained for 7 days for run inspection; the weekly collectors use the separate `mcq-code` and `mcq-task` artifacts. Both reusable report workflows default to 90 days, and callers may override `retention-days`. This preserves the previous default: architecture deltas may need code points from long-lived PRs, and task collection can request historical windows. No finite retention guarantees recovery for arbitrarily old windows or PRs. Preserve collector work directories and their manifests and caches for offline replay; otherwise collect before expiration and monitor incomplete results. Retention starts at upload, not at the commit or issue date. Existing SHA-pinned callers keep the old workflow until upgraded.

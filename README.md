@@ -33,6 +33,8 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 #### Unreleased
 
+- Workflow artifacts have explicit retention: qmetrics 7 days; code and task reports default to 90 days.
+
 - `mcq-report skill-effect` joins arch-delta rows by their validated full `id` when present, including cross-repository PRs; legacy rows retain the ticket-repo key. See [skill-effect](docs/skill-effect.md).
 
 - Weekly tables optionally include ordered `merged_prs` identities; arch-delta PR entries include valid full `id` values. See [weekly table](docs/weekly-table.md) and [weekly driver](docs/weekly-driver.md).
