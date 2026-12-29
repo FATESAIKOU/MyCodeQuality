@@ -466,6 +466,8 @@
    - REST API：`GET /repos/{owner}/{repo}/pulls/{number}/commits`（以 `--paginate` 分頁），記錄該 PR 所屬的所有 commit SHA。
 6. **Actions 執行記錄（Workflow Runs）**：
    - REST API：`GET /repos/{owner}/{repo}/actions/runs?event=pull_request&branch={head_ref}`（以 `--paginate` 分頁）。過濾條件為：`pull_requests[].number == number` 或 run 的 `head_sha` 屬於 PR 的 commit SHA（此機制使 fork PR 亦能正確對應 CI run）。
+   - **補漏規則（rebase 後的空關聯 run，#247）**：上述兩條皆未命中且 PR `head.ref` 非空時，若 run 的 `pull_requests` 明確為空陣列 `[]`、`event == "pull_request"`、`head_branch` 與 PR `head.ref` 逐字相同（區分大小寫）、`head_repository.id` 與 PR `head.repo.id` 為相同正整數（不含布林），且 `created_at` 落在目標 PR 的含端點區間 `[created_at, merged_at 或 closed_at]`（open PR 無結束時間視為 `[created_at, +∞)`；`merged_at` 非空但無效時不 fallback 到 `closed_at`），則延遲查詢同一 base repo 的競爭 PR（`GET /repos/{owner}/{repo}/pulls?head=<owner>:<ref>&state=all&per_page=100`，`--paginate`，單次 fetch 內依 `(base_repo, head_owner, head_ref)` 快取）。若該 run 時間同時落在任何同來源、同分支之其他 PR 的含端點區間，視為歧義不補入。
+   - **診斷與限制**：無法判定歸屬的可能候選（`missing_data` 或 `ambiguous_pr`）會於 stderr 輸出一行 `ci_match_skipped: <PR id> run <run id>: <reason>`（依 `(PR id, run id 排序鍵, reason)` 排序去重，`unknown` 排最後），不寫入快照也不改 exit code。一般 PR 無補漏候選時不會發出競爭 PR 查詢。已知限制：重開 PR 僅取最初建立至最終合併／關閉之整段區間、同秒邊界重疊不猜、不處理分支改名、不跨 base repo 查競爭 PR，且受 GitHub workflow runs 篩選查詢 1,000 筆上限限制。
 7. **重跑 Attempt 補齊**：
    - REST API：若 workflow run 之 `run_attempt > 1`，呼叫 `GET /repos/{owner}/{repo}/actions/runs/{id}/attempts/{k}`（$k = 1 \dots \text{run\_attempt}-1$）補齊先前的 attempt 記錄。
 8. **Job 時間（Jobs）**：

@@ -11,6 +11,14 @@ import time
 from typing import Any, Callable
 import urllib.parse
 
+from taskquality.ci_match import (
+    Diagnostics,
+    emit_ci_match_diagnostics,
+    evaluate_rule3_candidates,
+    missing_data_diagnostics,
+    positive_int,
+    resolve_rule3_with_competing,
+)
 from taskquality.formats import (
     ToolError,
     parse_pr_id,
@@ -623,6 +631,8 @@ def fetch_snapshot(
 
     prs: list[dict[str, Any]] = []
     jobs_cache: dict[tuple[str, int, int], tuple[list[dict], int | None]] = {}
+    competing_prs_cache: dict[tuple[str, str, str], list[Any]] = {}
+    ci_match_diagnostics: Diagnostics = set()
     jobs_calls = 0
     for pr_id in sorted_candidate_prs:
         pr_repo, pr_num = parse_pr_id(pr_id)
@@ -720,16 +730,61 @@ def fetch_snapshot(
         raw_runs = parse_paginated_json(run_out)
 
         matching_runs = []
+        unmatched_runs = []
         for r in raw_runs:
             if not isinstance(r, dict):
                 continue
-            in_prs = any(
-                isinstance(p, dict) and p.get("number") == pr_num
-                for p in r.get("pull_requests", [])
-            )
+            raw_prs = r.get("pull_requests", [])
+            if isinstance(raw_prs, list):
+                in_prs = any(
+                    isinstance(p, dict) and p.get("number") == pr_num
+                    for p in raw_prs
+                )
+            else:
+                in_prs = False
             in_commits = r.get("head_sha") in pr_commit_shas
             if in_prs or in_commits:
                 matching_runs.append(r)
+            else:
+                unmatched_runs.append(r)
+
+        if head_ref and unmatched_runs:
+            pr_head_repo = head_obj.get("repo") if isinstance(head_obj.get("repo"), dict) else {}
+            pr_head_repo_id = positive_int(pr_head_repo.get("id"))
+            rule3_candidates, rule3_diags = evaluate_rule3_candidates(
+                unmatched_runs, pr_data, head_ref, pr_head_repo_id, output_pr_id
+            )
+            ci_match_diagnostics.update(rule3_diags)
+            if rule3_candidates and pr_head_repo_id is not None:
+                owner_obj = pr_head_repo.get("owner") if isinstance(pr_head_repo.get("owner"), dict) else {}
+                head_owner = owner_obj.get("login")
+                if not isinstance(head_owner, str) or not head_owner:
+                    ci_match_diagnostics.update(missing_data_diagnostics(rule3_candidates, output_pr_id))
+                else:
+                    comp_key = (pr_repo.lower(), head_owner, head_ref)
+                    if comp_key not in competing_prs_cache:
+                        head_param = urllib.parse.quote(f"{head_owner}:{head_ref}", safe="")
+                        comp_endpoint = f"/repos/{pr_repo}/pulls?head={head_param}&state=all&per_page=100"
+                        comp_argv = ["gh", "api", "--paginate", comp_endpoint]
+                        comp_out, comp_err, comp_code = execute_with_retry(
+                            comp_argv, actual_runner, actual_sleeper, actual_time
+                        )
+                        if comp_code != 0:
+                            raise ToolError(
+                                "incomplete_pagination",
+                                f"pagination failed for competing PRs of {pr_id}: {comp_err.strip()}",
+                            )
+                        competing_prs_cache[comp_key] = parse_paginated_json(comp_out)
+                    accepted_runs, comp_diags = resolve_rule3_with_competing(
+                        rule3_candidates,
+                        competing_prs_cache[comp_key],
+                        pr_num,
+                        head_ref,
+                        pr_head_repo_id,
+                        output_pr_id,
+                    )
+                    matching_runs.extend(accepted_runs)
+                    ci_match_diagnostics.update(comp_diags)
 
         ci_runs_dict = {}
         for r in matching_runs:
@@ -848,5 +903,6 @@ def fetch_snapshot(
     except OSError as e:
         raise ToolError("out_unwritable", f"cannot write to {out}: {e}") from e
 
+    emit_ci_match_diagnostics(ci_match_diagnostics)
     sys.stderr.write(f"jobs calls: {jobs_calls}\n")
     return snapshot
