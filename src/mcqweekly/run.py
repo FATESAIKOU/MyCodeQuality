@@ -9,7 +9,7 @@ from typing import Any
 from mcqreport.common import ToolError, parse_utc, read_json_file
 from taskquality.conventions import DEFAULT_CONFIG
 from taskquality.fetch import default_runner, fetch_snapshot
-from taskquality.formats import parse_pr_id, read_json_file as tq_read_json_file, validate_snapshot
+from taskquality.formats import parse_pr_id, read_json_file as tq_read_json_file, validate_config, validate_snapshot
 from taskquality.score import score_ticket
 from mcqweekly import __version__ as TOOL_VERSION
 from mcqweekly.errors import TOOL_ERRORS
@@ -100,6 +100,37 @@ def load_valid_snapshot(path: Path, ticket: str) -> dict | None:
     return snap
 
 
+RUN_CONFIGS_KEYS = frozenset({"kind", "schema_version", "configs"})
+
+
+def load_run_configs(path: str, population: dict) -> dict[str, dict]:
+    """Load and validate a --configs JSON file; return {owner/repo (lower): validated config}."""
+    data = read_json_file(path, "configs")
+    if not isinstance(data, dict):
+        raise ToolError("bad_configs", "configs file must be a JSON object")
+    extra = set(data) - RUN_CONFIGS_KEYS
+    if extra:
+        raise ToolError("bad_configs", "configs file has unknown top-level keys")
+    if data.get("kind") != "mcq-weekly-run-configs" or not is_v1(data.get("schema_version")):
+        raise ToolError("bad_configs", "configs must have kind='mcq-weekly-run-configs' and schema_version=1")
+    raw_configs = data.get("configs")
+    if not isinstance(raw_configs, dict):
+        raise ToolError("bad_configs", "configs field must be a JSON object")
+
+    pop_repos = {row["repo"].lower() for row in population["repos"]}
+    result: dict[str, dict] = {}
+    for repo, cfg in raw_configs.items():
+        check_repo(repo, "bad_configs")
+        key = repo.lower()
+        if key in result:
+            raise ToolError("bad_configs", "configs repos repeat (case-insensitive)")
+        if key not in pop_repos:
+            raise ToolError("unknown_config_repo", "config repo is not in population repos")
+        validate_config(cfg)
+        result[key] = cfg
+    return result
+
+
 def run_weekly(
     population_path: str,
     work: str,
@@ -112,11 +143,13 @@ def run_weekly(
     time_func: Callable[[], float] | None = None,
     min_interval: float = DEFAULT_MIN_INTERVAL,
     min_remaining: int = DEFAULT_MIN_REMAINING,
+    configs_path: str | None = None,
 ) -> int:
     """Run the weekly table. Returns 0 (complete) or 3 (failed tickets or incomplete population). Raises ToolError for exit 2."""
     if refetch and offline:
         raise ToolError("bad_arguments", "--offline and --refetch are mutually exclusive")
     population = load_population(population_path)
+    run_configs = load_run_configs(configs_path, population) if configs_path is not None else {}
     work_dir = private_location(work, "--work")
     costs_dir = private_location(costs, "--costs") if costs is not None else None
     if costs_dir is not None and not costs_dir.is_dir():
@@ -176,8 +209,9 @@ def run_weekly(
                 failed.append(failed_record(ticket, "cost_input", e.code))
                 continue
 
+        repo_config = run_configs.get(ticket_key(ticket)[0], DEFAULT_CONFIG)
         try:
-            report = score_ticket(snapshot, input_data, DEFAULT_CONFIG)
+            report = score_ticket(snapshot, input_data, repo_config)
         except TOOL_ERRORS as e:
             failed.append(failed_record(ticket, "score", e.code))
             continue

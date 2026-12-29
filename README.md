@@ -33,6 +33,8 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 #### Unreleased
 
+- `mcq-weekly run --configs` (#241): optional per-repo `taskquality-config` JSON (`kind: "mcq-weekly-run-configs"`, `schema_version: 1`) so fallback runs can match `collect` scoring; omitted repos keep `DEFAULT_CONFIG`, and invalid files/repos/configs exit 2 before any `gh` call. See [weekly driver](docs/weekly-driver.md).
+
 - Workflow artifacts have explicit retention: qmetrics 7 days; code and task reports default to 90 days.
 
 - `mcq-report skill-effect` joins arch-delta rows by their validated full `id` when present, including cross-repository PRs; legacy rows retain the ticket-repo key. See [skill-effect](docs/skill-effect.md).

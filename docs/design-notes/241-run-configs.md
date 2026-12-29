@@ -63,7 +63,7 @@
 
 | 錯誤情境 | 錯誤碼 | exit |
 |---|---|---|
-| 檔案讀不到 / 非 UTF-8 / 非合法 JSON | 沿用 `read_json_file`（`file_unreadable` / `file_not_json`） | 2 |
+| 檔案讀不到 / 非 UTF-8 / 非合法 JSON | 沿用 `read_json_file`（`unreadable` / `bad_json`） | 2 |
 | 頂層非 object、`kind`/`schema_version` 錯、缺或非 object `configs`、多餘頂層鍵、`OWNER/REPO` 不合法、大小寫重複鍵 | `bad_configs` | 2 |
 | `configs` 內 repo 不在 `population["repos"]` | `unknown_config_repo` | 2 |
 | 任一 repo 的 config 值未通過 `validate_config` | 原樣傳遞（`config_bad_shape` / `bad_pattern`） | 2 |
