@@ -33,7 +33,7 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 #### Unreleased
 
-- Workflow artifacts have explicit retention: qmetrics 7 days; code and task reports default to 90 days.
+- Workflow artifacts have explicit retention: qmetrics, code reports, and task reports all default to 7 days. Weekly collectors must read within 7 days (backfills of older windows can miss data), daily `backfill-days` must not exceed `retention-days`, and expired artifacts are reported as unavailable (not `0`).
 
 - `mcq-report skill-effect` joins arch-delta rows by their validated full `id` when present, including cross-repository PRs; legacy rows retain the ticket-repo key. See [skill-effect](docs/skill-effect.md).
 
