@@ -461,3 +461,144 @@ def test_c7_graphql_rate_limit_raises():
 def test_c7_extract_check_suite_run_ids_bad_shape():
     with pytest.raises(_BadShapeError):
         extract_check_suite_run_ids({"repository": {"pullRequest": {}}})
+
+
+@pytest.mark.parametrize("bad_cursor", [None, "", 123])
+def test_c7_has_next_page_without_valid_cursor_degrades(
+    bad_cursor: object,
+    capsys: pytest.CaptureFixture[str],
+):
+    list_body = json.dumps({"total_count": 1, "workflow_runs": [_run_obj(1)]})
+    gql_body = json.dumps(_gql_payload([(1, "pull_request")], has_next_commits=True, end_cursor=bad_cursor))  # type: ignore[arg-type]
+
+    def runner(argv: list[str]) -> tuple[str, str, int]:
+        if "graphql" in argv:
+            return gql_body, "", 0
+        return list_body, "", 0
+
+    runs = _call_verify(runner)
+    assert [r["id"] for r in runs] == [1]
+    assert "ci_runs_unverified: acme/widgets#10: bad_shape" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "bad_item",
+    [
+        "not-a-dict",
+        {"event": "pull_request"},
+        {"id": "123"},
+        {"id": True},
+    ],
+)
+def test_parse_workflow_run_pages_invalid_items(bad_item: object):
+    with pytest.raises(ToolError) as exc_info:
+        parse_workflow_run_pages([{"total_count": 1, "workflow_runs": [bad_item]}], "acme/widgets#10")
+    assert exc_info.value.code == "incomplete_pagination"
+
+
+def test_graphql_pagination_follows_cursor_and_backfills(capsys: pytest.CaptureFixture[str]):
+    list_body = json.dumps({"total_count": 1, "workflow_runs": [_run_obj(1)]})
+    page1 = json.dumps(_gql_payload([(1, "pull_request")], has_next_commits=True, end_cursor="c2"))
+    page2 = json.dumps(_gql_payload([(2, "pull_request")], has_next_commits=False, end_cursor=None))
+    gql_calls: list[list[str]] = []
+
+    def runner(argv: list[str]) -> tuple[str, str, int]:
+        if "graphql" in argv:
+            gql_calls.append(argv)
+            return (page1 if len(gql_calls) == 1 else page2), "", 0
+        if argv[-1] == "/repos/acme/widgets/actions/runs/2":
+            return json.dumps(_run_obj(2)), "", 0
+        return list_body, "", 0
+
+    runs = _call_verify(runner)
+    assert [r["id"] for r in runs] == [1, 2]
+    assert len(gql_calls) == 2
+    assert "cursor=c2" in gql_calls[1]
+    assert "ci_runs_backfilled: acme/widgets#10 run 2" in capsys.readouterr().err
+
+
+def test_c7_complete_path_no_new_stderr_and_deterministic(
+    tmp_path: Any,
+    capsys: pytest.CaptureFixture[str],
+):
+    from taskquality.fetch import fetch_snapshot
+
+    pr_detail = {
+        "number": 10,
+        "title": "Test PR",
+        "state": "closed",
+        "created_at": "2026-01-01T00:00:00Z",
+        "closed_at": "2026-01-02T00:00:00Z",
+        "merged_at": "2026-01-02T00:00:00Z",
+        "head": {"ref": "feat", "sha": "abc123", "repo": {"id": 42, "owner": {"login": "acme"}}},
+        "base": {"ref": "main"},
+        "user": {"login": "alice"},
+    }
+    list_body = json.dumps({"total_count": 1, "workflow_runs": [_run_obj(1)]})
+    gql_check = json.dumps(_gql_payload([(1, "pull_request")]))
+    gql_timeline = json.dumps({
+        "data": {
+            "repository": {
+                "issue": {
+                    "timelineItems": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [{
+                            "__typename": "ConnectedEvent",
+                            "subject": {
+                                "__typename": "PullRequest",
+                                "number": 10,
+                                "repository": {"nameWithOwner": "acme/widgets"},
+                            },
+                        }],
+                    }
+                }
+            }
+        }
+    })
+    checksuites_calls = 0
+
+    def runner(argv: list[str]) -> tuple[str, str, int]:
+        nonlocal checksuites_calls
+        if argv[:3] == ["gh", "api", "graphql"]:
+            if any("checkSuites" in a for a in argv):
+                checksuites_calls += 1
+                return gql_check, "", 0
+            return gql_timeline, "", 0
+        cmd = " ".join(argv)
+        if "/actions/runs?" in cmd:
+            return list_body, "", 0
+        if "/pulls/10/commits" in cmd:
+            return json.dumps([{"sha": "abc123"}]), "", 0
+        if "/pulls/10" in cmd and "--paginate" not in argv:
+            return json.dumps(pr_detail), "", 0
+        if "/issues/10/comments" in cmd or "/pulls/10/reviews" in cmd:
+            return "[]", "", 0
+        return "{}", "", 0
+
+    out1 = tmp_path / "snap1.json"
+    out2 = tmp_path / "snap2.json"
+    fetch_snapshot(
+        "acme/widgets#10",
+        out1,
+        runner=runner,
+        sleeper=lambda _: None,
+        time_func=lambda: 0.0,
+    )
+    err1 = capsys.readouterr().err
+    fetch_snapshot(
+        "acme/widgets#10",
+        out2,
+        runner=runner,
+        sleeper=lambda _: None,
+        time_func=lambda: 0.0,
+    )
+    err2 = capsys.readouterr().err
+
+    assert checksuites_calls == 2
+    assert err1 == "" or all(line.startswith("jobs calls:") for line in err1.splitlines() if line)
+    assert err2 == err1
+    assert out1.read_bytes() == out2.read_bytes()
+    snap = json.loads(out1.read_text())
+    assert snap["schema_version"] == 1
+    assert len(snap["prs"]) == 1
+

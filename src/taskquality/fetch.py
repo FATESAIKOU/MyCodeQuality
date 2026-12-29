@@ -758,8 +758,6 @@ def fetch_snapshot(
                 unmatched_runs.append(r)
 
         if head_ref and unmatched_runs:
-            pr_head_repo = head_obj.get("repo") if isinstance(head_obj.get("repo"), dict) else {}
-            pr_head_repo_id = positive_int(pr_head_repo.get("id"))
             rule3_candidates, rule3_diags = evaluate_rule3_candidates(
                 unmatched_runs, pr_data, head_ref, pr_head_repo_id, output_pr_id
             )

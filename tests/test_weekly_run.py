@@ -406,6 +406,19 @@ class CrossRepoRunner:
         if "/repos/acme/gamma/" in cmd:
             raise AssertionError("a PR outside the population repos must not be fetched")
         if "graphql" in argv:
+            if any("checkSuites" in arg for arg in argv):
+                return json.dumps({
+                    "data": {
+                        "repository": {
+                            "pullRequest": {
+                                "commits": {
+                                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                                    "nodes": [],
+                                }
+                            }
+                        }
+                    }
+                }), "", 0
             return self.timeline, "", 0
         if "/repos/acme/beta/pulls/7" in cmd and "--paginate" not in argv:
             return self.pr7, "", 0

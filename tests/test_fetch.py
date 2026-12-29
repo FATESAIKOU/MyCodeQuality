@@ -2008,6 +2008,23 @@ def _make_i247_runner(
 
     def runner(argv):
         if argv[0:3] == ["gh", "api", "graphql"]:
+            if "checkSuites" in argv[4]:
+                return (
+                    json.dumps({
+                        "data": {
+                            "repository": {
+                                "pullRequest": {
+                                    "commits": {
+                                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                                        "nodes": [],
+                                    }
+                                }
+                            }
+                        }
+                    }),
+                    "",
+                    0,
+                )
             if "LABELED_EVENT" in argv[4]:
                 return (
                     json.dumps({
