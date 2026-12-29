@@ -25,6 +25,7 @@ from taskquality.formats import (
     render_json,
     validate_snapshot,
 )
+from taskquality.runs_check import fetch_and_verify_workflow_runs
 
 # Ticket label events (§4.1). Own query so it costs one more paginated request per ticket.
 # Only the label name and time are requested: no actor, so no operator is stored.
@@ -720,14 +721,22 @@ def fetch_snapshot(
             pr_commit_shas.add(head_sha)
 
         # Actions runs
-        runs_endpoint = f"/repos/{pr_repo}/actions/runs?event=pull_request"
-        if head_ref:
-            runs_endpoint += f"&branch={urllib.parse.quote(head_ref, safe='')}"
-        run_argv = ["gh", "api", "--paginate", runs_endpoint]
-        run_out, run_err, run_code = execute_with_retry(run_argv, actual_runner, actual_sleeper, actual_time)
-        if run_code != 0:
-            raise ToolError("incomplete_pagination", f"pagination failed for workflow runs of {pr_id}: {run_err.strip()}")
-        raw_runs = parse_paginated_json(run_out)
+        pr_head_repo = head_obj.get("repo") if isinstance(head_obj.get("repo"), dict) else {}
+        pr_head_repo_id = positive_int(pr_head_repo.get("id"))
+        raw_runs = fetch_and_verify_workflow_runs(
+            pr_repo=pr_repo,
+            pr_num=pr_num,
+            pr_id=pr_id,
+            output_pr_id=output_pr_id,
+            head_ref=head_ref,
+            pr_head_repo_id=pr_head_repo_id,
+            runner=actual_runner,
+            sleeper=actual_sleeper,
+            time_func=actual_time,
+            execute_with_retry=execute_with_retry,
+            parse_single_json=parse_single_json,
+            parse_paginated_pages=parse_paginated_pages,
+        )
 
         matching_runs = []
         unmatched_runs = []
@@ -749,8 +758,6 @@ def fetch_snapshot(
                 unmatched_runs.append(r)
 
         if head_ref and unmatched_runs:
-            pr_head_repo = head_obj.get("repo") if isinstance(head_obj.get("repo"), dict) else {}
-            pr_head_repo_id = positive_int(pr_head_repo.get("id"))
             rule3_candidates, rule3_diags = evaluate_rule3_candidates(
                 unmatched_runs, pr_data, head_ref, pr_head_repo_id, output_pr_id
             )

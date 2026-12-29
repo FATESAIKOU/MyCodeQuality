@@ -158,7 +158,7 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 
 ## 效能紀錄
 
-`run.json` 記 `gh_calls`（run 階段所有 gh 呼叫）、`gh_api_calls`（其中 `gh api` 的呼叫次數；`select` 的 `gh issue list` 不計入）、`api_pages`（一律 `null`）、`rate_limit_waits`（taskquality 的重試等待次數，加上額度暫停次數）、`quota_checks`（額度查詢次數，不計入 gh_calls）、`min_interval`、`min_remaining`、`tickets`、`prs`、`exit_code`。 `api_pages` 記 null 的原因：taskquality 的 fetch 對 comments、reviews、commits、actions runs 使用 `gh api --paginate`，一次呼叫可能發出多頁請求，而 gh 不回報頁數，所以拿不到真實頁數。端到端時間由呼叫端量測。10 分鐘是試跑的量測目標，不是保證。
+`run.json` 記 `gh_calls`（run 階段所有 gh 呼叫）、`gh_api_calls`（其中 `gh api` 的呼叫次數；`select` 的 `gh issue list` 不計入）、`api_pages`（一律 `null`）、`rate_limit_waits`（taskquality 的重試等待次數，包含 workflow run 筆數核對的重試等待，加上額度暫停次數）、`quota_checks`（額度查詢次數，不計入 gh_calls）、`min_interval`、`min_remaining`、`tickets`、`prs`、`exit_code`。 `api_pages` 記 null 的原因：taskquality 的 fetch 對 comments、reviews、commits、actions runs 使用 `gh api --paginate`，一次呼叫可能發出多頁請求，而 gh 不回報頁數，所以拿不到真實頁數。端到端時間由呼叫端量測。10 分鐘是試跑的量測目標，不是保證。
 
 ---
 

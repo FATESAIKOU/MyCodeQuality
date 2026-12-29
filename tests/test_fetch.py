@@ -1331,6 +1331,8 @@ def test_explicit_pr_canonical_casing_from_api(tmp_path: Path):
                     "closed_at": "2026-01-02T00:00:00Z",
                 }
                 return json.dumps(pr_data), "", 0
+            if "actions/runs" in cmd_str:
+                return json.dumps({"total_count": 0, "workflow_runs": []}), "", 0
             return "[]", "", 0
         return make_golden_runner()(argv)
 
@@ -2006,6 +2008,23 @@ def _make_i247_runner(
 
     def runner(argv):
         if argv[0:3] == ["gh", "api", "graphql"]:
+            if "checkSuites" in argv[4]:
+                return (
+                    json.dumps({
+                        "data": {
+                            "repository": {
+                                "pullRequest": {
+                                    "commits": {
+                                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                                        "nodes": [],
+                                    }
+                                }
+                            }
+                        }
+                    }),
+                    "",
+                    0,
+                )
             if "LABELED_EVENT" in argv[4]:
                 return (
                     json.dumps({

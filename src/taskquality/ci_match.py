@@ -18,6 +18,16 @@ def positive_int(value: Any) -> int | None:
     return None
 
 
+def matches_head_identity(run: dict[str, Any], head_ref: str, pr_head_repo_id: int) -> bool:
+    """Return True if run strictly matches pull_request event, head_branch, and head_repository.id."""
+    head_repo = run.get("head_repository") if isinstance(run.get("head_repository"), dict) else {}
+    return (
+        run.get("event") == "pull_request"
+        and run.get("head_branch") == head_ref
+        and positive_int(head_repo.get("id")) == pr_head_repo_id
+    )
+
+
 def _parse_iso_optional(value: Any) -> datetime.datetime | None:
     """Parse an ISO-8601 UTC timestamp via formats.parse_iso_utc, returning None on ToolError."""
     if not isinstance(value, str) or not value:
