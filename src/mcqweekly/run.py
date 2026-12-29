@@ -120,7 +120,10 @@ def load_run_configs(path: str, population: dict) -> dict[str, dict]:
     pop_repos = {row["repo"].lower() for row in population["repos"]}
     result: dict[str, dict] = {}
     for repo, cfg in raw_configs.items():
-        check_repo(repo, "bad_configs")
+        try:
+            check_repo(repo, "bad_configs")
+        except ToolError:  # its message echoes the value; repo names stay out of stderr
+            raise ToolError("bad_configs", "configs keys must be OWNER/REPO") from None
         key = repo.lower()
         if key in result:
             raise ToolError("bad_configs", "configs repos repeat (case-insensitive)")

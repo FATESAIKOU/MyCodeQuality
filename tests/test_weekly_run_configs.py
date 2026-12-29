@@ -6,6 +6,7 @@ import json
 import pytest
 
 from mcqweekly.cli import main
+from mcqweekly.fsio import render
 from taskquality.conventions import DEFAULT_CONFIG
 from taskquality.score import score_ticket
 from weekly_helpers import fake_table_api, no_gh_runner, ticket_row, write_population
@@ -74,7 +75,7 @@ def test_c1_without_configs_matches_default_bytes(tmp_path):
     pop = write_population(tmp_path / "pop.json", [R1], [ticket_row(T1)])
     work_a = tmp_path / "wa"
     work_b = tmp_path / "wb"
-    _seed_snapshot(work_a, T1)
+    snap = _seed_snapshot(work_a, T1)
     _seed_snapshot(work_b, T1)
 
     assert _run_cli(pop, work_a, extra=["--offline"]) == 0
@@ -83,6 +84,14 @@ def test_c1_without_configs_matches_default_bytes(tmp_path):
 
     for rel in ("reports/acme__alpha__1.json", "table.json", "table.md", "run.json"):
         assert (work_a / "runs" / "001" / rel).read_bytes() == (work_b / "runs" / "001" / rel).read_bytes()
+
+    # Anchored to the pre-#241 contract, not only to the new code compared with itself.
+    run_dir = work_a / "runs" / "001"
+    assert (run_dir / "reports" / "acme__alpha__1.json").read_text(encoding="utf-8") == render(score_ticket(snap, None, DEFAULT_CONFIG))
+    assert set(json.loads((run_dir / "run.json").read_text(encoding="utf-8"))) == {
+        "kind", "schema_version", "tool_version", "window", "repos", "tickets", "fetched", "reused", "failed", "prs", "gh_calls",
+        "api_pages", "gh_api_calls", "rate_limit_waits", "quota_checks", "min_interval", "min_remaining", "exit_code",
+    }
 
 
 def test_c2_with_configs_matches_score_ticket_and_differs_from_default(tmp_path):
@@ -191,7 +200,9 @@ def test_c5_invalid_envelope_or_file_exits_2_before_gh(tmp_path, capsys, case, e
 
     code = _run_cli(pop, work, configs=cfgs, runner=spy)
     assert code == 2
-    assert expected_code in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert expected_code in err
+    assert "not-a-repo" not in err
     assert spy.calls == []
     assert not (work / "runs").exists()
     assert not (work / "out.json").exists()
