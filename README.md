@@ -31,7 +31,11 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
-#### Unreleased
+#### 0.16.0
+
+- `tool_version` is `0.16.0`. Downstream: pin to the `v0.16.0` tag, not a commit.
+
+- `mcq-weekly run --configs` (#241): optional per-repo `taskquality-config` JSON (`kind: "mcq-weekly-run-configs"`, `schema_version: 1`) so fallback runs can match `collect` scoring; omitted repos keep `DEFAULT_CONFIG`, and invalid files/repos/configs exit 2 before any `gh` call. See [weekly driver](docs/weekly-driver.md).
 
 - Workflow artifacts have explicit retention: qmetrics, code reports, and task reports all default to 7 days. Weekly collectors must read within 7 days (backfills of older windows can miss data), daily `backfill-days` must not exceed `retention-days`, and expired artifacts are reported as unavailable (not `0`).
 
