@@ -468,6 +468,13 @@
    - REST API：`GET /repos/{owner}/{repo}/actions/runs?event=pull_request&branch={head_ref}`（以 `--paginate` 分頁）。過濾條件為：`pull_requests[].number == number` 或 run 的 `head_sha` 屬於 PR 的 commit SHA（此機制使 fork PR 亦能正確對應 CI run）。
    - **補漏規則（rebase 後的空關聯 run，#247）**：上述兩條皆未命中且 PR `head.ref` 非空時，若 run 的 `pull_requests` 明確為空陣列 `[]`、`event == "pull_request"`、`head_branch` 與 PR `head.ref` 逐字相同（區分大小寫）、`head_repository.id` 與 PR `head.repo.id` 為相同正整數（不含布林），且 `created_at` 落在目標 PR 的含端點區間 `[created_at, merged_at 或 closed_at]`（open PR 無結束時間視為 `[created_at, +∞)`；`merged_at` 非空但無效時不 fallback 到 `closed_at`），則延遲查詢同一 base repo 的競爭 PR（`GET /repos/{owner}/{repo}/pulls?head=<owner>:<ref>&state=all&per_page=100`，`--paginate`，單次 fetch 內依 `(base_repo, head_owner, head_ref)` 快取）。若該 run 時間同時落在任何同來源、同分支之其他 PR 的含端點區間，視為歧義不補入。
    - **診斷與限制**：無法判定歸屬的可能候選（`missing_data` 或 `ambiguous_pr`）會於 stderr 輸出一行 `ci_match_skipped: <PR id> run <run id>: <reason>`（依 `(PR id, run id 排序鍵, reason)` 排序去重，`unknown` 排最後），不寫入快照也不改 exit code。一般 PR 無補漏候選時不會發出競爭 PR 查詢。已知限制：重開 PR 僅取最初建立至最終合併／關閉之整段區間、同秒邊界重疊不猜、不處理分支改名、不跨 base repo 查競爭 PR，且受 GitHub workflow runs 篩選查詢 1,000 筆上限限制。
+   - **清單完整性檢查與第二來源補抓（#248）**：
+     - 抓取 `/repos/{owner}/{repo}/actions/runs?event=pull_request&branch={head_ref}`（`--paginate`）時改以每頁核對 `workflow_runs` 與 `total_count`（若存在須為非負整數，排除布林），並依整數 `id` 去重。形狀錯誤、壞 JSON、空回應或 `gh` 非 0 → `incomplete_pagination`。
+     - `max_total > 1000` 且 `unique >= 1000` 時不重試不失敗，於 stderr 印出 `ci_runs_capped: <output_pr_id> total_count=<max_total> fetched=<unique> (cap=1000)` 並略過第二來源補抓。
+     - `max_total <= 1000` 且 `unique != max_total`，或 `max_total > 1000` 且 `unique < 1000` 時，最多重試 **2 次**（共 3 次，退避 `[2, 5]` 秒），用盡仍不符則拋 `incomplete_pagination` 且不寫／不覆寫快照。
+     - 當 `max_total <= 1000` 或 `None` 且 `head_ref` 非空、`head.repo.id` 為正整數時，會額外以 GraphQL 查詢 `pullRequest.commits → checkSuites(first: 50)` 取得 `event == "pull_request"` 之 run ID 集合；若與主清單有差集，逐筆呼叫 `GET /repos/{pr_repo}/actions/runs/{id}` 補抓。
+     - 補抓時僅當 `event == "pull_request"`、`head_branch == head_ref`（區分大小寫）且 `head_repository.id == pr_head_repo_id` 時加入主清單並於 stderr 印出 `ci_runs_backfilled: <output_pr_id> run <id>`。分支／repo 不同或 404 靜默忽略；其他非 0 或壞 JSON 拋 `gh_failed`。
+     - GraphQL 限流照既有 `rate_limited` 路徑；其他非限流失敗（非 0、`errors`、缺 `pullRequest`、`bad_shape`、`suites_overflow`）不阻擋流程，於 stderr 印出 `ci_runs_unverified: <output_pr_id>: <reason>` 後照主清單繼續。完整且無補抓／降級時輸出位元組與 stderr 不變、schema 不升版。
 7. **重跑 Attempt 補齊**：
    - REST API：若 workflow run 之 `run_attempt > 1`，呼叫 `GET /repos/{owner}/{repo}/actions/runs/{id}/attempts/{k}`（$k = 1 \dots \text{run\_attempt}-1$）補齊先前的 attempt 記錄。
 8. **Job 時間（Jobs）**：

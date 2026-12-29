@@ -31,6 +31,10 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### Unreleased
+
+- #248: `taskquality fetch` now validates paginated workflow run counts against `total_count` (with bounded retries `[2, 5]` seconds) and cross-checks against GraphQL `pullRequest.commits -> checkSuites` to backfill missing `pull_request` runs per ID. Schema version is unchanged; clean complete runs keep byte-identical output and no extra stderr. See [docs/taskquality.md](docs/taskquality.md).
+
 #### 0.16.1
 
 - `tool_version` is `0.16.1`. Downstream: pin to the `v0.16.1` tag, not a commit.
