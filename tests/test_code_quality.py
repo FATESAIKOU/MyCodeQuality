@@ -22,7 +22,7 @@ CONSTANTS = {
 }
 
 
-def _report(ratios=None, score=80.0, tool="0.16.1", schema=1, formula=cq.ARCH_VERSION, applicable=True,
+def _report(ratios=None, score=80.0, tool="0.16.2", schema=1, formula=cq.ARCH_VERSION, applicable=True,
             counts=True):
     """A synthetic qmetrics-repo report. Default ratios are all 1/10, so legacy = 90."""
     if ratios is None:
@@ -109,7 +109,7 @@ def test_c11_both_points_on_a_foreign_formula_are_not_comparable(formula):
     assert out["legacy_delta"] == pytest.approx(0.0)
     assert out["arch_delta"] is None
     assert out["legacy_reason"] is None and out["arch_reason"] == "not_comparable"
-    assert out["tool_version"] == "0.16.1"
+    assert out["tool_version"] == "0.16.2"
 
 
 def test_c12_both_points_on_the_current_formula_are_ok():
@@ -124,7 +124,7 @@ def test_c12_both_points_without_arch_score_behave_as_before():
     out = pr_delta(before, after)
     assert out["status"] == "no_modules"  # the same reason as before #118: arch is missing, not a formula mismatch
     assert out["arch_delta"] is None and out["arch_reason"] == "no_modules"
-    assert out["tool_version"] == "0.16.1"
+    assert out["tool_version"] == "0.16.2"
 
 
 def test_foreign_formula_judges_only_named_versions():
@@ -157,7 +157,7 @@ def test_c3_formula_only_mismatch_keeps_legacy_delta():
     assert out["legacy_delta"] == pytest.approx(0.0)
     assert out["arch_delta"] is None
     assert out["legacy_reason"] is None and out["arch_reason"] == "not_comparable"
-    assert out["tool_version"] == "0.16.1"
+    assert out["tool_version"] == "0.16.2"
 
 
 def test_c3_comparable_pair_gives_after_minus_before():
@@ -167,7 +167,7 @@ def test_c3_comparable_pair_gives_after_minus_before():
     assert out["status"] == "ok"
     assert out["legacy_delta"] == pytest.approx(-10.0)
     assert out["arch_delta"] == pytest.approx(5.0)
-    assert out["tool_version"] == "0.16.1"
+    assert out["tool_version"] == "0.16.2"
 
 
 def test_c3_missing_arch_gives_arch_delta_none_with_reason():

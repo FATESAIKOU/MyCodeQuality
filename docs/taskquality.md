@@ -282,7 +282,7 @@
   "schema_version": 2,
   "status": "complete",
   "ticket": "acme/widgets#11",
-  "tool_version": "0.16.1",
+  "tool_version": "0.16.2",
   "usage": {
     "by_model": [
       {

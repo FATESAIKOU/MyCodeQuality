@@ -2,7 +2,7 @@
 
 from taskquality.formats import ToolError
 
-__version__ = "0.16.1"
+__version__ = "0.16.2"
 SCHEMA_VERSION = 2
 
 __all__ = ["__version__", "SCHEMA_VERSION", "ToolError"]
