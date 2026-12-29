@@ -2160,6 +2160,20 @@ def test_i247_c3_existing_rules_and_no_extra_query(tmp_path: Path, capsys):
     err = capsys.readouterr().err
 
     assert [r["run_id"] for r in snap["prs"][0]["ci_runs"]] == [301]
+    assert snap["prs"][0]["ci_runs"] == [
+        {
+            "run_id": 301,
+            "workflow": "ci",
+            "event": "pull_request",
+            "head_sha": sha,
+            "run_attempt": 1,
+            "created_at": "2030-01-02T03:30:00Z",
+            "status": "completed",
+            "conclusion": "success",
+            "jobs": [],
+            "jobs_total_count": 0,
+        }
+    ]
     assert runner.competing_calls == []
     assert "ci_match_skipped:" not in err
 
@@ -2193,21 +2207,43 @@ def test_i247_c4_fork_repo_id_and_different_base_ref(tmp_path: Path, capsys):
 
 
 def test_i247_c5_inclusive_endpoints_and_reopened_window(tmp_path: Path):
-    """C-5: inclusive created/merged endpoints count; outside window excluded."""
+    """C-5: inclusive created/merged endpoints, reopened-interval, and completed-after-merge runs count."""
     pr = _make_i247_pr(
         num=21,
         created_at="2030-01-02T03:00:00Z",
         merged_at="2030-01-02T05:00:00Z",
         closed_at="2030-01-02T05:00:00Z",
     )
+    run_after_merge = _make_i247_run(505, created_at="2030-01-02T04:55:00Z")
+    run_after_merge["updated_at"] = "2030-01-02T05:30:00Z"  # completed after merge
     runs = [
         _make_i247_run(501, created_at="2030-01-02T02:59:59Z"),  # outside before
         _make_i247_run(502, created_at="2030-01-02T03:00:00Z"),  # exact start
         _make_i247_run(503, created_at="2030-01-02T05:00:00Z"),  # exact end
         _make_i247_run(504, created_at="2030-01-02T05:00:01Z"),  # outside after
+        run_after_merge,
     ]
     snap = fetch_snapshot("acme/widgets#11", tmp_path / "c5.json", runner=_make_i247_runner(pr, runs))
-    assert [r["run_id"] for r in snap["prs"][0]["ci_runs"]] == [502, 503]
+    assert [r["run_id"] for r in snap["prs"][0]["ci_runs"]] == [502, 505, 503]
+
+    # Reopened PR (currently open, no merged_at/closed_at): uses [created_at, +inf)
+    pr_reopened = _make_i247_pr(
+        num=21,
+        state="open",
+        created_at="2030-01-02T03:00:00Z",
+        merged_at=None,
+        closed_at=None,
+    )
+    runs_reopened = [
+        _make_i247_run(506, created_at="2030-01-02T02:59:59Z"),  # before initial created_at
+        _make_i247_run(507, created_at="2030-01-05T12:00:00Z"),  # mid-lifecycle while reopened
+    ]
+    snap_reopened = fetch_snapshot(
+        "acme/widgets#11",
+        tmp_path / "c5_reopened.json",
+        runner=_make_i247_runner(pr_reopened, runs_reopened),
+    )
+    assert [r["run_id"] for r in snap_reopened["prs"][0]["ci_runs"]] == [507]
 
 
 def test_i247_c6_missing_data_diagnostics_and_competing_failure(tmp_path: Path, capsys):
@@ -2260,19 +2296,105 @@ def test_i247_c6_missing_data_diagnostics_and_competing_failure(tmp_path: Path, 
     assert out_keep.read_text(encoding="utf-8") == '{"sentinel": true}\n'
 
 
-def test_i247_c7_multiple_candidates_single_paginated_query_and_offline_rescore(tmp_path: Path):
-    """C-7: multiple candidates trigger one paginated competing PR query; offline rescore unchanged."""
+@pytest.mark.parametrize(
+    "case_name,pr_mut,runs,competing_pages,competing_error,expect_err_code",
+    [
+        ("missing_run_created_at", None, [_make_i247_run(641, omit_keys=("created_at",))], None, None, None),
+        ("bad_run_created_at", None, [_make_i247_run(642, created_at="not-a-date")], None, None, None),
+        ("missing_pr_repo_id", lambda p: p["head"]["repo"].pop("id"), [_make_i247_run(643)], None, None, None),
+        ("missing_pr_owner", lambda p: p["head"]["repo"].pop("owner"), [_make_i247_run(644)], None, None, None),
+        (
+            "competing_missing_head_ref",
+            None,
+            [_make_i247_run(645)],
+            [[_make_i247_pr(num=22)]],
+            None,
+            None,
+        ),
+        (
+            "competing_missing_repo_id",
+            None,
+            [_make_i247_run(646)],
+            [[_make_i247_pr(num=22)]],
+            None,
+            None,
+        ),
+        (
+            "competing_missing_created_at",
+            None,
+            [_make_i247_run(647)],
+            [[_make_i247_pr(num=22)]],
+            None,
+            None,
+        ),
+        ("competing_bad_json", None, [_make_i247_run(648)], None, (0, "{not-json", ""), "incomplete_pagination"),
+        ("competing_page2_fail", None, [_make_i247_run(649)], None, (0, "[] [{\"number\":", ""), "incomplete_pagination"),
+    ],
+)
+def test_i247_c6_extra_missing_fields_and_bad_json(
+    tmp_path: Path,
+    capsys,
+    case_name: str,
+    pr_mut,
+    runs: list[dict],
+    competing_pages: list[list[dict]] | None,
+    competing_error: tuple[int, str, str] | None,
+    expect_err_code: str | None,
+):
+    """C-6 parameterized: missing run/PR/owner/competing fields emit missing_data; bad/truncated JSON preserves file."""
     pr = _make_i247_pr(num=21)
+    if pr_mut is not None:
+        pr_mut(pr)
+    if competing_pages is not None:
+        comp_pr = competing_pages[0][0]
+        if case_name == "competing_missing_head_ref":
+            comp_pr["head"].pop("ref")
+        elif case_name == "competing_missing_repo_id":
+            comp_pr["head"]["repo"].pop("id")
+        elif case_name == "competing_missing_created_at":
+            comp_pr.pop("created_at")
+
+    out_path = tmp_path / f"{case_name}.json"
+    out_path.write_text('{"keep": 1}\n', encoding="utf-8")
+    runner = _make_i247_runner(pr, runs, competing_pages=competing_pages, competing_error=competing_error)
+
+    if expect_err_code is not None:
+        with pytest.raises(ToolError) as exc_info:
+            fetch_snapshot("acme/widgets#11", out_path, runner=runner)
+        assert exc_info.value.code == expect_err_code
+        assert out_path.read_text(encoding="utf-8") == '{"keep": 1}\n'
+        return
+
+    capsys.readouterr()
+    snap = fetch_snapshot("acme/widgets#11", out_path, runner=runner)
+    err = capsys.readouterr().err
+    assert snap["prs"][0]["ci_runs"] == []
+    rid = runs[0]["id"]
+    assert f"ci_match_skipped: acme/widgets#21 run {rid}: missing_data" in err
+
+
+def test_i247_c7_multiple_candidates_single_paginated_query_and_offline_rescore(tmp_path: Path, capsys):
+    """C-7: competing PR on page 2 is loaded by single paginated query; offline rescore bytes unchanged and no stderr warning."""
+    pr = _make_i247_pr(num=21)
+    comp_page2 = _make_i247_pr(num=22, created_at="2030-01-02T03:15:00Z", merged_at="2030-01-02T03:25:00Z")
     runs = [
         _make_i247_run(701, created_at="2030-01-02T03:10:00Z"),
         _make_i247_run(702, created_at="2030-01-02T03:20:00Z"),
     ]
-    runner = _make_i247_runner(pr, runs, competing_pages=[[], []])
+    runner = _make_i247_runner(pr, runs, competing_pages=[[], [comp_page2]])
+    capsys.readouterr()
     snap = fetch_snapshot("acme/widgets#11", tmp_path / "c7.json", runner=runner)
-    assert [r["run_id"] for r in snap["prs"][0]["ci_runs"]] == [701, 702]
+    err = capsys.readouterr().err
+    assert [r["run_id"] for r in snap["prs"][0]["ci_runs"]] == [701]
     assert len(runner.competing_calls) == 1
+    assert "ci_match_skipped: acme/widgets#21 run 702: ambiguous_pr" in err
 
-    # Offline rescore is deterministic
-    s1 = score_ticket(snap, input_data=None, config=DEFAULT_CONFIG)
-    s2 = score_ticket(snap, input_data=None, config=DEFAULT_CONFIG)
-    assert json.dumps(s1, sort_keys=True) == json.dumps(s2, sort_keys=True)
+    # Offline rescore of an older-format snapshot (without rule-3 runs) is byte-identical with no new stderr warning
+    old_snap = json.loads(json.dumps(snap))
+    old_snap["prs"][0]["ci_runs"] = []
+    capsys.readouterr()
+    s1 = score_ticket(old_snap, input_data=None, config=DEFAULT_CONFIG)
+    s2 = score_ticket(old_snap, input_data=None, config=DEFAULT_CONFIG)
+    rescore_err = capsys.readouterr().err
+    assert json.dumps(s1, sort_keys=True).encode("utf-8") == json.dumps(s2, sort_keys=True).encode("utf-8")
+    assert "ci_match_skipped:" not in rescore_err

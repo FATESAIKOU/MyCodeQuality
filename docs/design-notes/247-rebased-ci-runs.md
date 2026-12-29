@@ -41,3 +41,16 @@ snapshot schema v1、report schema 和工具版本本單均不變；新 fetch �
 ## PR 切分
 
 一個 PR 完成第三條規則、延遲競爭查詢、stderr 診斷、同步更新 `docs/taskquality.md`（fetch 配對說明與限制）與上述測試；不改 CI 計分公式、schema、timeline、run 分頁策略或其他 event。
+
+## 模組切割（#247 跟進：CI 1000 行閘門）
+
+新增 `src/taskquality/ci_match.py`：只放第三條規則的純判定與診斷格式化，僅依賴 `taskquality.formats`，由 `fetch.py` 單向匯入（不得反向匯入）。對外介面：
+
+- `positive_int(value) -> int | None`
+- `evaluate_rule3_candidates(unmatched_runs, pr_data, head_ref, pr_head_repo_id, output_pr_id) -> (candidates, diagnostics)`
+- `resolve_rule3_with_competing(candidates, competing_prs, pr_num, head_ref, pr_head_repo_id, output_pr_id) -> (accepted_runs, diagnostics)`
+- `missing_data_diagnostics(candidates, output_pr_id) -> diagnostics`（owner 缺失時將候選記為 `missing_data`）
+- `emit_ci_match_diagnostics(diagnostics) -> None`（排序去重後寫 stderr）
+- 型別別名 `Diagnostic`、`Diagnostics`；`_parse_iso_optional`、`_pr_time_window`、`_in_time_window`、`_run_id_display` 維持模組私有。
+
+留在 `fetch.py`：`gh api` 呼叫（含競爭 PR 查詢與 URL）、`competing_prs_cache` 快取與 key、`execute_with_retry`／`incomplete_pagination`／`parse_paginated_json` 錯誤路徑、owner 擷取、`ci_match_diagnostics` 累積與檔尾輸出。行為與 stderr 位元組不變；搬移後 `fetch.py` 約 900 行（原 1,124 行）。
