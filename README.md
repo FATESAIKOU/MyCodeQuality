@@ -31,6 +31,12 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### 0.16.1
+
+- `tool_version` is `0.16.1`. Downstream: pin to the `v0.16.1` tag, not a commit.
+
+- #247: `fetch` now includes `pull_request` runs from old heads prior to rebase/force-push. For PRs fetched after merge, `ci_first_green` may decrease and `ci_billable_minutes` may increase; existing snapshots require `--refetch`, and period-over-period comparisons should use the same version. See [docs/taskquality.md](docs/taskquality.md).
+
 #### 0.16.0
 
 - `tool_version` is `0.16.0`. Downstream: pin to the `v0.16.0` tag, not a commit.
