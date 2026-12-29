@@ -1917,3 +1917,362 @@ def test_i101_jobs_calls_reported(tmp_path: Path, capsys):
     ) == 2
 
     assert run_and_read("none.json", [{"id": "acme/widgets#21", "runs": []}], {}) == 0
+
+
+# ---------------------------------------------------------------------------
+# Issue #247: rebase 後的 PR CI run 歸屬 (C-1 ~ C-7)
+# ---------------------------------------------------------------------------
+
+def _make_i247_pr(
+    num: int = 21,
+    ref: str = "feat/rebase",
+    repo_id: int = 1001,
+    owner: str = "acme",
+    created_at: str = "2030-01-02T03:00:00Z",
+    merged_at: str | None = "2030-01-02T05:00:00Z",
+    closed_at: str | None = "2030-01-02T05:00:00Z",
+    state: str = "closed",
+    head_sha: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    base_ref: str = "main",
+    include_head_repo: bool = True,
+    include_owner: bool = True,
+) -> dict:
+    head: dict = {"sha": head_sha, "ref": ref}
+    if include_head_repo:
+        repo_obj: dict = {"id": repo_id}
+        if include_owner:
+            repo_obj["owner"] = {"login": owner}
+        head["repo"] = repo_obj
+    return {
+        "id": 2000 + num,
+        "number": num,
+        "title": f"PR {num} closes #11",
+        "body": "Closes #11",
+        "state": state,
+        "draft": False,
+        "created_at": created_at,
+        "merged_at": merged_at,
+        "closed_at": closed_at,
+        "head": head,
+        "base": {"ref": base_ref, "repo": {"full_name": "acme/widgets"}},
+        "merge_commit_sha": None,
+    }
+
+
+def _make_i247_run(
+    run_id: int,
+    head_sha: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    pull_requests="DEFAULT",
+    event: str | None = "pull_request",
+    head_branch: str | None = "feat/rebase",
+    head_repo_id: int | bool | None = 1001,
+    created_at: str | None = "2030-01-02T03:30:00Z",
+    run_attempt: int = 1,
+    conclusion: str | None = "success",
+    omit_keys: tuple[str, ...] = (),
+) -> dict:
+    run: dict = {
+        "id": run_id,
+        "name": "ci",
+        "event": event,
+        "head_sha": head_sha,
+        "head_branch": head_branch,
+        "run_attempt": run_attempt,
+        "created_at": created_at,
+        "status": "completed",
+        "conclusion": conclusion,
+        "pull_requests": [] if pull_requests == "DEFAULT" else pull_requests,
+        "head_repository": {"id": head_repo_id} if head_repo_id is not None else {},
+    }
+    for key in omit_keys:
+        run.pop(key, None)
+    return run
+
+
+def _make_i247_runner(
+    pr_details: dict,
+    runs: list[dict],
+    commits: list[dict] | None = None,
+    competing_pages: list[list[dict]] | None = None,
+    competing_error: tuple[int, str, str] | None = None,
+    attempts: dict[tuple[int, int], dict] | None = None,
+):
+    """Fake gh runner for #247 tests. Records all competing PR queries."""
+    competing_calls: list[str] = []
+    jobs_calls: list[str] = []
+    pr_num = pr_details["number"]
+    commits_list = commits if commits is not None else [{"sha": pr_details["head"]["sha"]}]
+    comp_pages = competing_pages if competing_pages is not None else [[]]
+
+    def runner(argv):
+        if argv[0:3] == ["gh", "api", "graphql"]:
+            if "LABELED_EVENT" in argv[4]:
+                return (
+                    json.dumps({
+                        "data": {
+                            "repository": {
+                                "issue": {
+                                    "timelineItems": {
+                                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                                        "nodes": [],
+                                    }
+                                }
+                            }
+                        }
+                    }),
+                    "",
+                    0,
+                )
+            return (
+                json.dumps({
+                    "data": {
+                        "repository": {
+                            "issue": {
+                                "timelineItems": {
+                                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                                    "nodes": [{
+                                        "__typename": "ConnectedEvent",
+                                        "subject": {
+                                            "__typename": "PullRequest",
+                                            "number": pr_num,
+                                            "repository": {"nameWithOwner": "acme/widgets"},
+                                        },
+                                    }],
+                                }
+                            }
+                        }
+                    }
+                }),
+                "",
+                0,
+            )
+
+        endpoint = argv[-1]
+        if endpoint == f"/repos/acme/widgets/pulls/{pr_num}":
+            return json.dumps(pr_details), "", 0
+        if endpoint == f"/repos/acme/widgets/issues/{pr_num}/comments":
+            return "[]", "", 0
+        if endpoint == f"/repos/acme/widgets/pulls/{pr_num}/reviews":
+            return "[]", "", 0
+        if endpoint == f"/repos/acme/widgets/pulls/{pr_num}/commits":
+            return json.dumps(commits_list), "", 0
+        if endpoint.startswith("/repos/acme/widgets/actions/runs?event=pull_request"):
+            return json.dumps({"workflow_runs": runs}), "", 0
+        if endpoint.startswith("/repos/acme/widgets/pulls?head="):
+            competing_calls.append(endpoint)
+            if competing_error is not None:
+                code, out, err = competing_error
+                return out, err, code
+            return "".join(json.dumps(page) for page in comp_pages), "", 0
+        m_att = re.match(r"^/repos/acme/widgets/actions/runs/(\d+)/attempts/(\d+)$", endpoint)
+        if m_att and attempts:
+            key = (int(m_att.group(1)), int(m_att.group(2)))
+            return json.dumps(attempts[key]), "", 0
+        if "/jobs" in endpoint:
+            jobs_calls.append(endpoint)
+            return json.dumps({"total_count": 0, "jobs": []}), "", 0
+        raise AssertionError(f"unexpected gh call: {argv}")
+
+    runner.competing_calls = competing_calls  # type: ignore[attr-defined]
+    runner.jobs_calls = jobs_calls  # type: ignore[attr-defined]
+    return runner
+
+
+def test_i247_c1_rebased_pr_same_runs_before_and_after_merge(tmp_path: Path):
+    """C-1: rebased PR without competition yields identical runs and CI score before/after merge."""
+    old_sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    new_sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+    # Before merge: old run linked to PR #21 and present in commits
+    pr_before = _make_i247_pr(state="open", merged_at=None, closed_at=None, head_sha=new_sha)
+    runs_before = [
+        _make_i247_run(101, head_sha=old_sha, pull_requests=[{"number": 21}], created_at="2030-01-02T03:10:00Z"),
+        _make_i247_run(102, head_sha=new_sha, pull_requests=[{"number": 21}], created_at="2030-01-02T04:10:00Z"),
+    ]
+    snap_before = fetch_snapshot(
+        "acme/widgets#11",
+        tmp_path / "before.json",
+        runner=_make_i247_runner(pr_before, runs_before, commits=[{"sha": old_sha}, {"sha": new_sha}]),
+    )
+
+    # After merge: old run has pull_requests=[] and old_sha dropped from commits
+    pr_after = _make_i247_pr(state="closed", merged_at="2030-01-02T05:00:00Z", closed_at="2030-01-02T05:00:00Z", head_sha=new_sha)
+    runs_after = [
+        _make_i247_run(101, head_sha=old_sha, pull_requests=[], created_at="2030-01-02T03:10:00Z"),
+        _make_i247_run(102, head_sha=new_sha, pull_requests=[{"number": 21}], created_at="2030-01-02T04:10:00Z"),
+    ]
+    snap_after = fetch_snapshot(
+        "acme/widgets#11",
+        tmp_path / "after.json",
+        runner=_make_i247_runner(pr_after, runs_after, commits=[{"sha": new_sha}]),
+    )
+
+    runs_set_before = {(r["run_id"], r["run_attempt"]) for r in snap_before["prs"][0]["ci_runs"]}
+    runs_set_after = {(r["run_id"], r["run_attempt"]) for r in snap_after["prs"][0]["ci_runs"]}
+    assert runs_set_before == {(101, 1), (102, 1)}
+    assert runs_set_after == runs_set_before
+
+    score_before = score_ticket(snap_before, input_data=None, config=DEFAULT_CONFIG)
+    score_after = score_ticket(snap_after, input_data=None, config=DEFAULT_CONFIG)
+    ci_before = {k: v for k, v in score_before["metrics"].items() if k.startswith("ci_") and k != "ci_first_green"}
+    ci_after = {k: v for k, v in score_after["metrics"].items() if k.startswith("ci_") and k != "ci_first_green"}
+    assert ci_after == ci_before
+
+
+def test_i247_c2_branch_reuse_non_overlapping_and_boundary_touch(tmp_path: Path, capsys):
+    """C-2: non-overlapping reused branch PRs get their own runs; boundary-second touch is ambiguous_pr."""
+    pr1 = _make_i247_pr(num=21, created_at="2030-01-02T01:00:00Z", merged_at="2030-01-02T02:00:00Z", closed_at="2030-01-02T02:00:00Z")
+    pr2 = _make_i247_pr(num=22, created_at="2030-01-02T03:00:00Z", merged_at="2030-01-02T04:00:00Z", closed_at="2030-01-02T04:00:00Z")
+    run1 = _make_i247_run(201, created_at="2030-01-02T01:30:00Z")
+    run2 = _make_i247_run(202, created_at="2030-01-02T03:30:00Z")
+
+    snap1 = fetch_snapshot("acme/widgets#11", tmp_path / "p1.json", runner=_make_i247_runner(pr1, [run1, run2], competing_pages=[[pr1, pr2]]))
+    snap2 = fetch_snapshot("acme/widgets#11", tmp_path / "p2.json", runner=_make_i247_runner(pr2, [run1, run2], competing_pages=[[pr1, pr2]]))
+    assert [r["run_id"] for r in snap1["prs"][0]["ci_runs"]] == [201]
+    assert [r["run_id"] for r in snap2["prs"][0]["ci_runs"]] == [202]
+
+    # Touching boundary at 02:00:00Z: both PRs must exclude the run and emit ambiguous_pr
+    pr1_t = _make_i247_pr(num=21, created_at="2030-01-02T01:00:00Z", merged_at="2030-01-02T02:00:00Z", closed_at="2030-01-02T02:00:00Z")
+    pr2_t = _make_i247_pr(num=22, created_at="2030-01-02T02:00:00Z", merged_at="2030-01-02T03:00:00Z", closed_at="2030-01-02T03:00:00Z")
+    run_t = _make_i247_run(203, created_at="2030-01-02T02:00:00Z")
+
+    capsys.readouterr()
+    snap1_t = fetch_snapshot("acme/widgets#11", tmp_path / "t1.json", runner=_make_i247_runner(pr1_t, [run_t], competing_pages=[[pr1_t, pr2_t]]))
+    err1 = capsys.readouterr().err
+    snap2_t = fetch_snapshot("acme/widgets#11", tmp_path / "t2.json", runner=_make_i247_runner(pr2_t, [run_t], competing_pages=[[pr1_t, pr2_t]]))
+    err2 = capsys.readouterr().err
+
+    assert snap1_t["prs"][0]["ci_runs"] == []
+    assert snap2_t["prs"][0]["ci_runs"] == []
+    assert "ci_match_skipped: acme/widgets#21 run 203: ambiguous_pr" in err1
+    assert "ci_match_skipped: acme/widgets#22 run 203: ambiguous_pr" in err2
+
+
+def test_i247_c3_existing_rules_and_no_extra_query(tmp_path: Path, capsys):
+    """C-3: run linked to another PR but matching head_sha still matches; no competing query when no candidates."""
+    sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    pr = _make_i247_pr(num=21, head_sha=sha)
+    run_sha_hit = _make_i247_run(301, head_sha=sha, pull_requests=[{"number": 99}], created_at="2030-01-02T03:30:00Z")
+    runner = _make_i247_runner(pr, [run_sha_hit])
+
+    capsys.readouterr()
+    snap = fetch_snapshot("acme/widgets#11", tmp_path / "c3.json", runner=runner)
+    err = capsys.readouterr().err
+
+    assert [r["run_id"] for r in snap["prs"][0]["ci_runs"]] == [301]
+    assert runner.competing_calls == []
+    assert "ci_match_skipped:" not in err
+
+
+def test_i247_c4_fork_repo_id_and_different_base_ref(tmp_path: Path, capsys):
+    """C-4: same ref different repo_id skipped silently; same source/ref different base.ref overlapping is ambiguous_pr."""
+    pr = _make_i247_pr(num=21, repo_id=1001, base_ref="main")
+    run_diff_repo = _make_i247_run(401, head_repo_id=9999)
+    run_other_pr = _make_i247_run(402, pull_requests=[{"number": 88}], head_repo_id=1001)
+    runner_silent = _make_i247_runner(pr, [run_diff_repo, run_other_pr])
+
+    capsys.readouterr()
+    snap_silent = fetch_snapshot("acme/widgets#11", tmp_path / "c4a.json", runner=runner_silent)
+    err_silent = capsys.readouterr().err
+    assert snap_silent["prs"][0]["ci_runs"] == []
+    assert runner_silent.competing_calls == []
+    assert "ci_match_skipped:" not in err_silent
+
+    # Overlapping PR with same head repo/ref but different base.ref
+    other_base_pr = _make_i247_pr(num=22, repo_id=1001, base_ref="release-1")
+    run_cand = _make_i247_run(403, head_repo_id=1001, created_at="2030-01-02T03:30:00Z")
+    capsys.readouterr()
+    snap_amb = fetch_snapshot(
+        "acme/widgets#11",
+        tmp_path / "c4b.json",
+        runner=_make_i247_runner(pr, [run_cand], competing_pages=[[pr, other_base_pr]]),
+    )
+    err_amb = capsys.readouterr().err
+    assert snap_amb["prs"][0]["ci_runs"] == []
+    assert "ci_match_skipped: acme/widgets#21 run 403: ambiguous_pr" in err_amb
+
+
+def test_i247_c5_inclusive_endpoints_and_reopened_window(tmp_path: Path):
+    """C-5: inclusive created/merged endpoints count; outside window excluded."""
+    pr = _make_i247_pr(
+        num=21,
+        created_at="2030-01-02T03:00:00Z",
+        merged_at="2030-01-02T05:00:00Z",
+        closed_at="2030-01-02T05:00:00Z",
+    )
+    runs = [
+        _make_i247_run(501, created_at="2030-01-02T02:59:59Z"),  # outside before
+        _make_i247_run(502, created_at="2030-01-02T03:00:00Z"),  # exact start
+        _make_i247_run(503, created_at="2030-01-02T05:00:00Z"),  # exact end
+        _make_i247_run(504, created_at="2030-01-02T05:00:01Z"),  # outside after
+    ]
+    snap = fetch_snapshot("acme/widgets#11", tmp_path / "c5.json", runner=_make_i247_runner(pr, runs))
+    assert [r["run_id"] for r in snap["prs"][0]["ci_runs"]] == [502, 503]
+
+
+def test_i247_c6_missing_data_diagnostics_and_competing_failure(tmp_path: Path, capsys):
+    """C-6: missing/invalid fields emit sorted deduplicated diagnostics; invalid merged_at does not fallback; query error preserves existing file."""
+    pr = _make_i247_pr(num=21)
+    runs = [
+        _make_i247_run(610, pull_requests=None),
+        _make_i247_run(602, omit_keys=("pull_requests",)),
+        _make_i247_run(603, pull_requests="bad"),
+        _make_i247_run(604, pull_requests={"a": 1}),
+        _make_i247_run(605, head_repo_id=True),  # bool is not a valid repo id
+        _make_i247_run(605, head_repo_id=True),  # duplicate -> deduplicated
+        _make_i247_run("not-an-id", pull_requests=None),  # unknown sorts last
+    ]
+    capsys.readouterr()
+    snap = fetch_snapshot("acme/widgets#11", tmp_path / "c6a.json", runner=_make_i247_runner(pr, runs))
+    err_lines = [l for l in capsys.readouterr().err.splitlines() if l.startswith("ci_match_skipped:")]
+    assert snap["prs"][0]["ci_runs"] == []
+    assert err_lines == [
+        "ci_match_skipped: acme/widgets#21 run 602: missing_data",
+        "ci_match_skipped: acme/widgets#21 run 603: missing_data",
+        "ci_match_skipped: acme/widgets#21 run 604: missing_data",
+        "ci_match_skipped: acme/widgets#21 run 605: missing_data",
+        "ci_match_skipped: acme/widgets#21 run 610: missing_data",
+        "ci_match_skipped: acme/widgets#21 run unknown: missing_data",
+    ]
+
+    # Invalid non-empty merged_at on a competing PR must NOT fall back to closed_at
+    comp_bad_merged = _make_i247_pr(num=22, merged_at="invalid-ts", closed_at="2030-01-02T05:00:00Z")
+    capsys.readouterr()
+    snap_bm = fetch_snapshot(
+        "acme/widgets#11",
+        tmp_path / "c6b.json",
+        runner=_make_i247_runner(pr, [_make_i247_run(620)], competing_pages=[[pr, comp_bad_merged]]),
+    )
+    err_bm = capsys.readouterr().err
+    assert snap_bm["prs"][0]["ci_runs"] == []
+    assert "ci_match_skipped: acme/widgets#21 run 620: missing_data" in err_bm
+
+    # Competing PR query failure raises ToolError and preserves existing snapshot file
+    out_keep = tmp_path / "keep.json"
+    out_keep.write_text('{"sentinel": true}\n', encoding="utf-8")
+    with pytest.raises(ToolError) as exc_info:
+        fetch_snapshot(
+            "acme/widgets#11",
+            out_keep,
+            runner=_make_i247_runner(pr, [_make_i247_run(630)], competing_error=(1, "", "boom")),
+        )
+    assert exc_info.value.code == "incomplete_pagination"
+    assert out_keep.read_text(encoding="utf-8") == '{"sentinel": true}\n'
+
+
+def test_i247_c7_multiple_candidates_single_paginated_query_and_offline_rescore(tmp_path: Path):
+    """C-7: multiple candidates trigger one paginated competing PR query; offline rescore unchanged."""
+    pr = _make_i247_pr(num=21)
+    runs = [
+        _make_i247_run(701, created_at="2030-01-02T03:10:00Z"),
+        _make_i247_run(702, created_at="2030-01-02T03:20:00Z"),
+    ]
+    runner = _make_i247_runner(pr, runs, competing_pages=[[], []])
+    snap = fetch_snapshot("acme/widgets#11", tmp_path / "c7.json", runner=runner)
+    assert [r["run_id"] for r in snap["prs"][0]["ci_runs"]] == [701, 702]
+    assert len(runner.competing_calls) == 1
+
+    # Offline rescore is deterministic
+    s1 = score_ticket(snap, input_data=None, config=DEFAULT_CONFIG)
+    s2 = score_ticket(snap, input_data=None, config=DEFAULT_CONFIG)
+    assert json.dumps(s1, sort_keys=True) == json.dumps(s2, sort_keys=True)
