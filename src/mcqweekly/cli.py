@@ -145,6 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--population", required=True, help="population JSON written by select")
     run.add_argument("--work", required=True, help="private work directory (must be outside git worktrees)")
     run.add_argument("--costs", default=None, help="cost-export directory with <owner>__<repo>__<n>.json inputs (optional)")
+    run.add_argument("--configs", default=None, help="per-repo taskquality-config JSON (kind mcq-weekly-run-configs, optional)")
     mode = run.add_mutually_exclusive_group()
     mode.add_argument("--refetch", action="store_true", help="re-fetch snapshots instead of reusing them")
     mode.add_argument("--offline", action="store_true", help="never call gh; missing snapshots become failed tickets")
@@ -266,6 +267,7 @@ def cmd_run(args, deps) -> int:
         refetch=args.refetch, offline=args.offline, table_api=table_api,
         runner=deps.runner, sleeper=deps.sleeper, time_func=deps.time_func,
         min_interval=args.min_interval, min_remaining=args.min_remaining,
+        configs_path=args.configs,
     )
     sys.stderr.write(f"mcq-weekly: run exit={code}\n")
     return code

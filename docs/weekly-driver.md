@@ -7,7 +7,7 @@
 ```
 mcq-weekly collect --repos <repos.json> --from <UTC> --to <UTC> --work <目錄> [--costs <目錄>] [--offline] [--no-missing-check] [--min-interval 3] [--min-remaining 2500]
 mcq-weekly select --repos <repos.json> --from <UTC> --to <UTC> --as-of <UTC> --out <population.json> [--max-tickets N] [--min-interval 3] [--min-remaining 2500]
-mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>] [--refetch | --offline] [--min-interval 3] [--min-remaining 2500]
+mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>] [--configs <configs.json>] [--refetch | --offline] [--min-interval 3] [--min-remaining 2500]
 ```
 
 執行方式二選一：`PYTHONPATH=<clone>/src python3 -m mcqweekly ...`，或安裝後使用 `mcq-weekly`。
@@ -17,6 +17,7 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 - `--as-of`：呼叫者標記的資料截點，只寫進母體，見下節。
 - `--max-tickets`：每個 repo 最多保留幾張（1～5000，預設 500）；依 closed_at、ticket 取前 N，超過的 repo 標 `truncated`。
 - `--costs`：成本匯出目錄，檔名 `<owner>__<repo>__<n>.json`（小寫）或 `<owner>__<repo>__<N>.taskquality-input.json`（C-17，見 collect 一節），內容是 taskquality-input。沒有檔的單成本欄為「—」。
+- `--configs`（`run` 專用，#241）：選填 JSON 檔（`kind: "mcq-weekly-run-configs"`、`schema_version: 1`、`configs: {"owner/repo": <taskquality-config>}`），指定各 repo 計分用的 `taskquality-config`（支援 v1／v2／v3）。repo 名大小寫不分；大小寫重複鍵、多餘頂層鍵、無效 `OWNER/REPO`、含不在 `population.repos` 的 repo（`unknown_config_repo`）、或任一 config 未過 `validate_config`（`config_bad_shape`／`bad_pattern`）皆在發出任何 `gh` 呼叫前 exit 2，且不寫出 `runs/` 與 `out.json`。未列出的 repo 照舊用 `DEFAULT_CONFIG`；此檔不受 `private_location` 限制。
 - `--min-interval`（秒，有限非負數，預設 3）、`--min-remaining`（非負整數，預設 2500）：見 collect 一節的額度說明。非法 → exit 2，不呼叫 gh。
 - `--refetch`：重抓快照（失敗就是失敗，不退回舊檔）。`--offline`：不呼叫 gh，缺快照的單記 failed。兩者互斥。
 
@@ -76,9 +77,9 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 - 母體（`gh issue list`）失敗仍記 `list_failed` 但不產生條目：線上的 `collect` 中，`table.json` 的 `incomplete_reasons` 有 `list_failed` 而 `list_errors` 沒有＝母體查詢失敗；`--offline` 一律無 `list_errors`。
 - `summary` 是給人看的；機器判斷請用 `kind` 與 `exit_code`。
 
-### 與 run 的關係
+### run 和 collect 的差別
 
-`run` 是**備援**：只用於歷史補算（沒有 artifact 的舊單）與缺 artifact 的補跑，照 `--min-interval 3`、`--min-remaining 2500` 節流。預設不用。`run` 在每張**需要即時抓取**的單之前查一次 core remaining（重用快照的單不發任何 gh 呼叫，也不查額度）；額度查詢被 rate limit 擋下時，該單記 `failed(stage=fetch, code=rate_limited)`，其餘單照跑，exit 3。`select` 在每個 repo 列表之前查一次；被擋下的 repo 記 `list_failed`。
+`run` 是**備援**：只用於歷史補算（沒有 artifact 的舊單）與缺 artifact 的補跑，照 `--min-interval 3`、`--min-remaining 2500` 節流。預設不用。`collect` 使用各 repo 打包在 artifact 內的 `taskquality-config` 計分；`run` 未帶 `--configs` 時一律以內建 `DEFAULT_CONFIG` 計分，帶 `--configs` 後可指定各 repo 的 `taskquality-config` 使備援分數與 `collect` 一致（#241）。`run` 在每張**需要即時抓取**的單之前查一次 core remaining（重用快照的單不發任何 gh 呼叫，也不查額度）；額度查詢被 rate limit 擋下時，該單記 `failed(stage=fetch, code=rate_limited)`，其餘單照跑，exit 3。`select` 在每個 repo 列表之前查一次；被擋下的 repo 記 `list_failed`。
 
 ### 運作上的限制
 
