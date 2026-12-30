@@ -332,7 +332,7 @@ def test_c5_rebase_unchecked_counts_as_computable_and_adds_flag():
     prs = [{**_pr(legacy=0.3, arch=0.8), "status": "rebase_unchecked"}]
     out = combine(prs, CONSTANTS)
     assert out["status"] == "ok"
-    assert out["flags"] == ["rebase_unchecked"]
+    assert out["flags"] == ["rebase_unchecked", "scope_unknown"]
     assert out["code_quality"]["delta"] == pytest.approx(2.0 * 0.5)
 
 

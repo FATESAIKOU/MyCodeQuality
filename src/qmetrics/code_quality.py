@@ -269,6 +269,9 @@ def combine(deltas: list[dict[str, Any]], constants: dict[str, Any]) -> dict[str
         arch_term = arch_sum / scales["arch"]
     weights = constants["weights"]
     delta = constants["k"] * (weights["legacy"] * legacy_sum / scales["legacy"] + weights["arch"] * arch_term)
+    scopes = [pr.get("scope", "unknown") for pr in deltas]
+    if "in" not in scopes:
+        flags.append("scope_unknown" if "unknown" in scopes else "out_of_scope")
     return _ticket("ok", delta, legacy_sum, arch_sum, partial_sum, arch_status, flags)
 
 
