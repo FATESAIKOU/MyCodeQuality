@@ -145,3 +145,5 @@ render_md(table: dict) -> str
 8. **版本**：`mcqreport.__version__ = "0.5.0"`（mcq-report 原本沒有版本常數，而且不 import taskquality）。taskquality 的 `TOOL_VERSION` 維持 0.5.0，沒有升版（N10a 也沒有升）。
 9. **summary 鍵名**：分布欄為 `review_rounds_dist`、`cycle_seconds_dist`；`review_rounds` 是計數加總（同時有 `review_rounds_null_rows`）。
 10. **`ci_runs` 缺鍵的舊報告**：`merged_without_ci` 判不出來，計入 `flags_null_prs`，不算作「有 CI」。
+
+`flags` 的 `out_of_scope` 表示所有合併 PR 的變更均在已驗證量測範圍之外；`scope_unknown` 表示證據不足以判定。這些旗不改變分數或合計。舊檔沒有旗不代表在範圍內；新檔沒有範圍旗亦須同看 `code_quality`。

@@ -380,3 +380,5 @@ stderr 摘要行只輸出計數，錯誤訊息亦不回印 repo 名、PR 編號�
 - `0`：讀取完整且無 `unverified`。
 - `2`：參數／時間窗／設定／`--repos`／`--offline` 快照不符、規則 repo shallow 或 dirty、介面簽名不符、規則表異常、`--work` 位於 git worktree 內（`private_in_repo`）或被其他命令佔用（`work_in_use`）。
 - `3`：有 `unverified` 項目、`truncated`、`notes.repo_errors` 非空（仍寫檔），或遇 rate limit／quota 中止（不切換 `out.json`）。
+
+`flags` 的 `out_of_scope` 表示所有合併 PR 的變更均在已驗證量測範圍之外；`scope_unknown` 表示證據不足以判定。這些旗不改變分數或合計。舊檔沒有旗不代表在範圍內；新檔沒有範圍旗亦須同看 `code_quality`。

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from mcqreport.common import ToolError, parse_utc, read_json_bytes, read_json_file
 from mcqreport.names import TICKET_RE, code_artifact_pattern, repo_slug
+from mcqweekly.arch_scope import classify
 from mcqweekly._artifacts import ArtifactFail, list_artifacts
 from mcqweekly.collect_code import CodeCollector, read_regular_json
 from mcqweekly.errors import TOOL_ERRORS
@@ -129,6 +130,26 @@ def _row(status: str, pr: int, base, head, source: list[str], tool_version=None,
     }
 
 
+def _src_failure(point):
+    failures = point.get("parse_failures")
+    return (point.get("arch", False) is None and point.get("counts", False) is None
+            and point.get("ratios", False) is None and isinstance(failures, list)
+            and any(isinstance(item, dict) and item.get("scope") == "src" for item in failures))
+
+
+def _failure_reason(e):
+    return "fetch_failed" if e.stage == "api" or e.code in TRANSIENT_CODES else "no_artifact"
+
+
+def _delta_row(number, base, head, source, delta, status_hint, note):
+    status = delta["status"]
+    if status_hint and (status == "ok" or (note and delta["legacy_delta"] is not None)):
+        status = status_hint
+    return _row(status, number, base, head, source, tool_version=delta["tool_version"],
+                legacy_delta=delta["legacy_delta"], arch_delta=delta["arch_delta"],
+                legacy_reason=delta["legacy_reason"], arch_reason=delta["arch_reason"], note=note)
+
+
 def _unavailable(status: str, pr: int, base, head, source: list[str], note=None) -> dict:
     """A PR whose both Δ are missing for one reason. Structural and transient both go through combine unchanged."""
     return _row(status, pr, base, head, source, legacy_reason=status, arch_reason=status, note=note)
@@ -223,7 +244,7 @@ class _Engine:
             raise ArtifactFail("verify", "rev_mismatch")
         return read_regular_json(self.collector.artifacts_dir / str(item["id"]) / "qmetrics-repo.json", "bad_qmetrics")
 
-    def _target_points(self, repo, base, head, before, after):
+    def _target_points(self, repo, base, head, before, after, known):
         """Read every candidate point and collect artifact failures."""
         points, failures = {}, []
         for target in sorted(before):
@@ -231,14 +252,17 @@ class _Engine:
             for items, sha in ((before, base), (after, head)):
                 try:
                     point = self._point(repo, items[target], sha)
+                    known.setdefault("points", []).append(point)
                     arch = point.get("arch")
                     modules = arch.get("modules") if isinstance(arch, dict) else None
+                    if _src_failure(point):
+                        pair.append(point)
+                        continue
                     if isinstance(modules, bool) or not isinstance(modules, (int, float)):
                         raise ArtifactFail("verify", "bad_qmetrics")
                     pair.append(point)
                 except ArtifactFail as e:
-                    transient = e.stage == "api" or e.code in TRANSIENT_CODES
-                    failures.append(("fetch_failed" if transient else "no_artifact", e))
+                    failures.append((_failure_reason(e), e))
             if len(pair) == 2:
                 points[target] = pair
         return points, failures
@@ -260,23 +284,26 @@ class _Engine:
         known["source"] = source
         if set(before) != set(after):
             return _unavailable("no_artifact", number, base, head, source)
-        points, failures = self._target_points(repo, base, head, before, after)
+        points, failures = self._target_points(repo, base, head, before, after, known)
         if failures:
             reason = "fetch_failed" if any(r == "fetch_failed" for r, _ in failures) else "no_artifact"
             note = "artifact_invalid" if reason == "no_artifact" and any(e.stage in ("download", "verify") for _, e in failures) else None
             return _unavailable(reason, number, base, head, source, note=note)
+        known["points"] = [p for pair in points.values() for p in pair]
+        known["scope_complete"] = len(points) == len(before)
+        first = known["points"][0]
+        if any(p.get("tool_version") != first.get("tool_version") or p.get("schema_version") != first.get("schema_version")
+               for p in known["points"]):
+            return _unavailable("not_comparable", number, base, head, source)
+        if any(_src_failure(p) for p in known["points"]):
+            return _unavailable("src_failures", number, base, head, source)
         guard = self._target_guard(points)
         if guard:
             return _unavailable(guard, number, base, head, source)
         results = [(target, pr_delta(*pair), sum(p["arch"]["modules"] / 2 for p in pair)) for target, pair in points.items()]
         delta = merge_target_deltas(results)
         note = "formula_mismatch" if delta["arch_reason"] == "not_comparable" else None
-        status = delta["status"]
-        if status_hint and (status == "ok" or (note and delta["legacy_delta"] is not None)):
-            status = status_hint
-        return _row(status, number, base, head, source, tool_version=delta["tool_version"],
-                    legacy_delta=delta["legacy_delta"], arch_delta=delta["arch_delta"],
-                    legacy_reason=delta["legacy_reason"], arch_reason=delta["arch_reason"], note=note)
+        return _delta_row(number, base, head, source, delta, status_hint, note)
 
     def pr_result(self, repo: str, number: int, merge_sha, known: dict) -> dict:
         """Δ of one merged PR: rebase check (C-6), then the two points and pr_delta (C-3).
@@ -289,6 +316,7 @@ class _Engine:
         if not isinstance(commits, list):
             raise ArtifactFail("api", "bad_shape")
         merge = self._api(f"commit-{slug}-{merge_sha}", ["gh", "api", f"repos/{repo}/commits/{merge_sha}"])
+        known["files"] = merge.get("files") if isinstance(merge, dict) else None
         parents = _parents(merge)
         if not parents:
             raise ArtifactFail("api", "bad_shape")
@@ -315,15 +343,13 @@ class _Engine:
             return _unavailable("no_artifact", number, base, merge_sha, source)
         target = shared[0]
         before_point = self._point(repo, before[target], base)
+        known["points"] = [before_point]
         after_point = self._point(repo, after[target], merge_sha)
+        known["points"] = [before_point, after_point]
+        known["scope_complete"] = set(before) == set(after)
         delta = pr_delta(before_point, after_point)
         note = "formula_mismatch" if delta["arch_reason"] == "not_comparable" and delta["tool_version"] is not None else None
-        status = delta["status"]
-        if status_hint is not None and (status == "ok" or (note == "formula_mismatch" and delta["legacy_delta"] is not None)):
-            status = status_hint
-        return _row(status, number, base, merge_sha, [f"artifact:{target}", f"artifact:{target}"], tool_version=delta["tool_version"],
-                    legacy_delta=delta["legacy_delta"], arch_delta=delta["arch_delta"],
-                    legacy_reason=delta["legacy_reason"], arch_reason=delta["arch_reason"], note=note)
+        return _delta_row(number, base, merge_sha, [f"artifact:{target}", f"artifact:{target}"], delta, status_hint, note)
 
     def pr_guarded(self, repo: str, number: int, merge_sha) -> dict:
         """One PR's failure stays on that PR (C-10 isolation); a rate-limit or quota stop ends the run for every later PR."""
@@ -332,13 +358,14 @@ class _Engine:
             return _unavailable("fetch_failed", number, None, head, ["none", "none"])
         known: dict = {}
         try:
-            return self.pr_result(repo, number, merge_sha, known)
+            row = self.pr_result(repo, number, merge_sha, known)
+            row["scope"] = classify(known.get("files"), known.get("points", []), known.get("scope_complete", False))
+            return row
         except (RateLimitStop, QuotaStop) as e:
             self.aborted = "rate_limited" if isinstance(e, RateLimitStop) else "quota_unknown"
             return _unavailable("fetch_failed", number, known.get("base"), head, known.get("source", ["none", "none"]))
         except ArtifactFail as e:
-            transient = e.stage == "api" or e.code in TRANSIENT_CODES
-            if transient:
+            if _failure_reason(e) == "fetch_failed":
                 return _unavailable("fetch_failed", number, known.get("base"), head, known.get("source", ["none", "none"]))
             # the artifact exists but is broken (bad zip, wrong rev): still no_artifact; the note tells the two apart
             note = "artifact_invalid" if e.stage in ("download", "verify") else None

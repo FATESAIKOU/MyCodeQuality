@@ -152,6 +152,7 @@ def test_c8_baseline_arch_output_and_calls(tmp_path):
     assert arch['schema_version'] == 1
     prs = arch['tickets'][0]['prs']
     assert len(prs) == 1 and prs[0].pop('id') == 'acme/alpha#11'
+    assert arch['tickets'][0].pop('flags') == ['scope_unknown']
     assert arch == baseline['arch']
     assert fake.calls == baseline['calls']
 

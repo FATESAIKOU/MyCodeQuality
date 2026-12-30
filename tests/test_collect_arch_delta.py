@@ -274,7 +274,7 @@ def test_c6_fifty_one_commits_is_rebase_unchecked_with_no_chain_walk(tmp_path):
     pr = out["tickets"][0]["prs"][0]
     assert pr["status"] == "rebase_unchecked"
     assert pr["arch_delta"] is not None  # Δ is still computed (design §2.3)
-    assert out["tickets"][0]["flags"] == ["rebase_unchecked"]
+    assert out["tickets"][0]["flags"] == ["rebase_unchecked", "scope_unknown"]
     assert out["summary"]["rebase_unchecked_prs"] == 1
     assert fake.commit_calls() == [f"repos/{REPO}/commits/{MERGE}"]
 
@@ -740,7 +740,7 @@ def test_c13_n_over_max_with_formula_mismatch_preserves_both(tmp_path):
     out = _out(work)
     assert out["summary"]["rebase_unchecked_prs"] == 1
     ticket = out["tickets"][0]
-    assert ticket["flags"] == ["rebase_unchecked"]
+    assert ticket["flags"] == ["rebase_unchecked", "scope_unknown"]
     assert ticket["status"] == "ok"
     assert ticket["code_quality"]["arch_delta"] is None
     assert ticket["code_quality"]["arch_status"] == "not_comparable"

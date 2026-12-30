@@ -586,6 +586,17 @@ def render_md(table):
     if with_cq:
         total_cells.append(_code_quality_total_text(s))
     lines.append(_md_row(total_cells))
+    if with_cq:
+        repos = {}
+        for row in table["rows"]:
+            count = row.get("prs_merged")
+            ticket = row.get("ticket")
+            if type(count) is int and count > 0 and isinstance(ticket, str) and "#" in ticket:
+                repo = ticket.rsplit("#", 1)[0]
+                repos.setdefault(repo, []).append(row.get("code_quality"))
+        missing = sorted(repo for repo, values in repos.items() if all(value is None for value in values))
+        if missing:
+            lines.append("> 沒有程式碼分數的 repo：" + "、".join(_cell(repo).replace("_", "\\_") for repo in missing) + "。")
     if s["ci_runner_seconds_null_rows"] > 0:
         lines.append(
             f"> CI 成本：{s['ci_runner_seconds_null_rows']} 列沒有 job 時間資料（舊快照或資料不全），總計只含其餘列。"
