@@ -31,6 +31,10 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### Unreleased
+
+- `collect-arch-delta` (#255) combines matching targets by their average module counts; mismatched target sets are incomplete. Multi-target `source` lists candidate names separated by commas, so external readers should check compatibility. See [the design](docs/design-notes/255-multi-target-delta.md).
+
 #### 0.16.2
 
 - `tool_version` is `0.16.2`. Downstream: pin to the `v0.16.2` tag, not a commit.

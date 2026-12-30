@@ -50,7 +50,7 @@ def _zip(rev: str, legacy_num: int, arch: float, formula: str = ARCH_VERSION, to
         "kind": "qmetrics-repo", "schema_version": 1, "repo": REPO, "rev": rev, "target": "src",
         "applicable": True, "tool_version": tool, "counts": {"files": 1},
         "ratios": {key: {"num": legacy_num, "den": 10} for key in LEGACY_RATIO_KEYS},
-        "arch_score": {"status": "ok", "formula_version": formula, "score": arch},
+        "arch_score": {"status": "ok", "formula_version": formula, "score": arch}, "arch": {"modules": 1},
     }
     qm = json.dumps(payload, sort_keys=True, indent=2).encode("utf-8")
     index = {
@@ -498,11 +498,11 @@ def test_high1_target_is_shared_by_both_points_even_when_a_newer_other_target_is
         ("lib", MERGE, 9, 10.0, "2026-11-19T10:05:00Z"),
     ]
     work, fake = _targets_case(tmp_path, arts)
-    assert _run(work, fake, _formula(tmp_path)) == 0
+    assert _run(work, fake, _formula(tmp_path)) == 3
     pr = _out(work)["tickets"][0]["prs"][0]
-    assert pr["status"] == "ok"
-    assert pr["source"] == ["artifact:src", "artifact:src"]
-    assert pr["arch_delta"] == 4.0
+    assert pr["status"] == "no_artifact"
+    assert pr["source"] == ["artifact:src", "artifact:lib,src"]
+    assert pr["arch_delta"] is None
 
 
 def test_high1_two_shared_targets_is_not_comparable_with_a_note_and_no_delta(tmp_path):
@@ -516,11 +516,10 @@ def test_high1_two_shared_targets_is_not_comparable_with_a_note_and_no_delta(tmp
     assert _run(work, fake, _formula(tmp_path)) == 0  # not_comparable is structural: complete
     ticket = _out(work)["tickets"][0]
     pr = ticket["prs"][0]
-    assert pr["status"] == "not_comparable"
-    assert pr["legacy_delta"] is None and pr["arch_delta"] is None
-    assert pr["note"] == "multi_target"
-    assert pr["source"] == ["artifact", "artifact"]
-    assert ticket["status"] == "not_comparable" and ticket["code_quality"] is None
+    assert pr["status"] == "ok"
+    assert pr["legacy_delta"] == 10 and pr["arch_delta"] == 4
+    assert pr["source"] == ["artifact:lib,src", "artifact:lib,src"]
+    assert ticket["status"] == "ok"
 
 
 def test_high1_disjoint_targets_are_no_artifact(tmp_path):
@@ -529,7 +528,7 @@ def test_high1_disjoint_targets_are_no_artifact(tmp_path):
     assert _run(work, fake, _formula(tmp_path)) == 3
     pr = _out(work)["tickets"][0]["prs"][0]
     assert pr["status"] == "no_artifact"
-    assert pr["source"] == ["artifact", "artifact"]
+    assert pr["source"] == ["artifact:src", "artifact:lib"]
     assert "note" not in pr
 
 

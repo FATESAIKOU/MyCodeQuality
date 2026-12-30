@@ -121,6 +121,28 @@ def pr_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def merge_target_deltas(results: list[tuple[str, dict[str, Any], float]]) -> dict[str, Any]:
+    """Combine sorted target results using one shared set of module weights."""
+    results = sorted(results, key=lambda item: item[0])
+    reasons = {}
+    values = {}
+    total_weight = sum(weight for _, _, weight in results)
+    for dim in DIMENSIONS:
+        missing = [delta[f"{dim}_reason"] for _, delta, _ in results
+                   if delta[f"{dim}_delta"] is None]
+        reasons[dim] = missing[0] if missing else None
+        values[dim] = None
+        if not missing:
+            values[dim] = sum(delta[f"{dim}_delta"] * weight
+                              for _, delta, weight in results) / total_weight
+    return {
+        "status": reasons["legacy"] or reasons["arch"] or "ok",
+        "tool_version": results[0][1]["tool_version"],
+        **{f"{dim}_delta": values[dim] for dim in DIMENSIONS},
+        **{f"{dim}_reason": reasons[dim] for dim in DIMENSIONS},
+    }
+
+
 def _reason_of_missing(before: dict[str, Any], after: dict[str, Any], dimension: str) -> str:
     """Reason for one dimension's missing Δ: the before point's reason wins when both points are missing.
 

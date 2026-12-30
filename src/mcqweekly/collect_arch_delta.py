@@ -12,6 +12,7 @@ Exit codes: 0 complete; 2 usage, input or privacy error; 3 incomplete (a PR lack
 """
 
 import json
+import math
 import re
 import time
 from pathlib import Path
@@ -27,7 +28,7 @@ from mcqweekly.run import EXIT_INCOMPLETE, EXIT_OK, load_valid_snapshot
 from mcqweekly.safety import private_location
 from mcqweekly.shared import DEFAULT_MIN_INTERVAL, DEFAULT_MIN_REMAINING, Counting, snapshot_name, ticket_key
 from qmetrics.code_quality import (
-    ARCH_VERSION, FORMULA_VERSION, LEGACY_VERSION, combine, effective_scales, pr_delta,
+    ARCH_VERSION, FORMULA_VERSION, LEGACY_VERSION, combine, effective_scales, merge_target_deltas, pr_delta,
 )
 from qmetrics.cohesion import round_half_up
 from taskquality.fetch import default_runner, invoke_runner
@@ -222,6 +223,61 @@ class _Engine:
             raise ArtifactFail("verify", "rev_mismatch")
         return read_regular_json(self.collector.artifacts_dir / str(item["id"]) / "qmetrics-repo.json", "bad_qmetrics")
 
+    def _target_points(self, repo, base, head, before, after):
+        """Read every candidate point and collect artifact failures."""
+        points, failures = {}, []
+        for target in sorted(before):
+            pair = []
+            for items, sha in ((before, base), (after, head)):
+                try:
+                    point = self._point(repo, items[target], sha)
+                    arch = point.get("arch")
+                    modules = arch.get("modules") if isinstance(arch, dict) else None
+                    if isinstance(modules, bool) or not isinstance(modules, (int, float)):
+                        raise ArtifactFail("verify", "bad_qmetrics")
+                    pair.append(point)
+                except ArtifactFail as e:
+                    transient = e.stage == "api" or e.code in TRANSIENT_CODES
+                    failures.append(("fetch_failed" if transient else "no_artifact", e))
+            if len(pair) == 2:
+                points[target] = pair
+        return points, failures
+
+    def _target_guard(self, points):
+        """Return the global version or module guard failure, if any."""
+        all_points = [point for pair in points.values() for point in pair]
+        first = all_points[0]
+        if any(point.get("tool_version") != first.get("tool_version")
+               or point.get("schema_version") != first.get("schema_version") for point in all_points):
+            return "not_comparable"
+        if any(not math.isfinite(point["arch"]["modules"]) or point["arch"]["modules"] <= 0
+               for point in all_points):
+            return "no_modules"
+        return None
+
+    def _multi_target(self, repo, number, base, head, before, after, status_hint, known):
+        source = ["artifact:" + ",".join(sorted(items)) if items else "none" for items in (before, after)]
+        known["source"] = source
+        if set(before) != set(after):
+            return _unavailable("no_artifact", number, base, head, source)
+        points, failures = self._target_points(repo, base, head, before, after)
+        if failures:
+            reason = "fetch_failed" if any(r == "fetch_failed" for r, _ in failures) else "no_artifact"
+            note = "artifact_invalid" if reason == "no_artifact" and any(e.stage in ("download", "verify") for _, e in failures) else None
+            return _unavailable(reason, number, base, head, source, note=note)
+        guard = self._target_guard(points)
+        if guard:
+            return _unavailable(guard, number, base, head, source)
+        results = [(target, pr_delta(*pair), sum(p["arch"]["modules"] / 2 for p in pair)) for target, pair in points.items()]
+        delta = merge_target_deltas(results)
+        note = "formula_mismatch" if delta["arch_reason"] == "not_comparable" else None
+        status = delta["status"]
+        if status_hint and (status == "ok" or (note and delta["legacy_delta"] is not None)):
+            status = status_hint
+        return _row(status, number, base, head, source, tool_version=delta["tool_version"],
+                    legacy_delta=delta["legacy_delta"], arch_delta=delta["arch_delta"],
+                    legacy_reason=delta["legacy_reason"], arch_reason=delta["arch_reason"], note=note)
+
     def pr_result(self, repo: str, number: int, merge_sha, known: dict) -> dict:
         """Δ of one merged PR: rebase check (C-6), then the two points and pr_delta (C-3).
 
@@ -251,13 +307,12 @@ class _Engine:
             return _unavailable("fetch_failed", number, base, merge_sha, ["none", "none"])
         before = _newest_by_target(repo, items, base)
         after = _newest_by_target(repo, items, merge_sha)
+        if len(set(before) | set(after)) > 1:
+            return self._multi_target(repo, number, base, merge_sha, before, after, status_hint, known)
         shared = sorted(set(before) & set(after))
         if not shared:
             source = ["artifact" if before else "none", "artifact" if after else "none"]
             return _unavailable("no_artifact", number, base, merge_sha, source)
-        if len(shared) > 1:
-            # both points have several targets: v1 does not guess which one is the repo's (design §2.2, C-6)
-            return _unavailable("not_comparable", number, base, merge_sha, ["artifact", "artifact"], note="multi_target")
         target = shared[0]
         before_point = self._point(repo, before[target], base)
         after_point = self._point(repo, after[target], merge_sha)
@@ -280,14 +335,14 @@ class _Engine:
             return self.pr_result(repo, number, merge_sha, known)
         except (RateLimitStop, QuotaStop) as e:
             self.aborted = "rate_limited" if isinstance(e, RateLimitStop) else "quota_unknown"
-            return _unavailable("fetch_failed", number, known.get("base"), head, ["none", "none"])
+            return _unavailable("fetch_failed", number, known.get("base"), head, known.get("source", ["none", "none"]))
         except ArtifactFail as e:
             transient = e.stage == "api" or e.code in TRANSIENT_CODES
             if transient:
-                return _unavailable("fetch_failed", number, known.get("base"), head, ["none", "none"])
+                return _unavailable("fetch_failed", number, known.get("base"), head, known.get("source", ["none", "none"]))
             # the artifact exists but is broken (bad zip, wrong rev): still no_artifact; the note tells the two apart
             note = "artifact_invalid" if e.stage in ("download", "verify") else None
-            return _unavailable("no_artifact", number, known.get("base"), head, ["none", "none"], note=note)
+            return _unavailable("no_artifact", number, known.get("base"), head, known.get("source", ["none", "none"]), note=note)
 
 
 def _fmt(value, places: int):
