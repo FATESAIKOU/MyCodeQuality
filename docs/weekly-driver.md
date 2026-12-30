@@ -230,6 +230,7 @@ mcq-weekly collect-arch-delta --work <work> --formula <formula.json> [--offline]
 mcq-report table --reports <reports> --from <UTC> --to <UTC> --arch-delta <work>/runs/<n>/arch-delta.json --out <table.json> [--md <table.md>]
 ```
 
+- #255 多 target：同一 PR 前後候選集合須相同；否則不下載且兩維為 `no_artifact`，週表票列為 `partial`。集合相同時按前後 `arch.modules` 平均作權重合併每個 target 的 Δ，先合併再捨入；tool/schema 版本須全相同。`source` 是各邊以逗號連接、排序的候選名稱（空邊 `none`），外部讀者須確認相容性。無快取時 T 個 target 最多下載 2T 份；假設目錄互斥且清單完整，不能偵測兩邊同缺或重疊，分數為近似值。詳見 [設計](design-notes/255-multi-target-delta.md)。
 - **必須與 `collect` 同一個 `--work`**：讀不到已發佈的那一輪 → exit 2 `no_run`（不靜默輸出空檔）。`collect-arch-delta` 與 `collect-code` 各自的 `--work` 不共用，但兩者都可獨立排程，只要都早於成本週報（`docs/design-notes/156-task-score-arch.md` §7）。
 - 票的 PR＝本輪該票 report 中 `state` 為 `merged` 的 PR（合併 commit 取自同一份任務快照）。report 以 `no_ticket_ref` 排除的 PR 不查、不算。沒有任何這種 PR → 該票 `no_merged_pr`。report 列的 PR 在快照中不是已合併 → exit 2 `no_snapshot`，重跑 `collect`。exit 2 不寫也不刪 `arch-delta.json`：該輪若留有先前產的檔，不要拿它餵 `table`。
 - `tickets[].prs[].id`（#234）：合法的完整快照識別 `owner/repo#n` 原樣輸出，包含 `fetch_failed` 等狀態；舊快照中編號有前導零、為 0、超過 9 位或名稱不合法的識別照舊計算但省略 `id`。`pr` 整數仍保留。同一輪報告產出的週表若有 `merged_prs`，其集合等於該票 arch-delta 的 `id` 集合；不同輪不能假定相同。快照後續出現重複時 arch-delta 仍會重複列出及計算，讀取端須自行檢查。
