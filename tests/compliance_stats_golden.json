@@ -1,0 +1,212 @@
+{
+  "no_function": {
+    "by_repo": {
+      "acme/widgets": {
+        "excluded_total": 0,
+        "exempt_total": 0,
+        "non_compliant": 1,
+        "population": 1,
+        "total_merged": 1,
+        "unverified_total": 0
+      }
+    },
+    "complete": true,
+    "counted_check_keys": [
+      "author",
+      "ci",
+      "review_comment"
+    ],
+    "excluded": [],
+    "exemptions": {
+      "bot_owner_approval": [],
+      "data_only_pr": []
+    },
+    "kind": "mcq-merge-compliance",
+    "non_compliant": [
+      {
+        "details": {
+          "author": "ok"
+        },
+        "exemption": null,
+        "failed_checks": [
+          "author"
+        ],
+        "head_ref_oid": "1111111111111111111111111111111111111111",
+        "merged_at": "2030-01-03T12:00:00Z",
+        "pr": 17,
+        "repo": "acme/widgets"
+      }
+    ],
+    "notes": {
+      "extra_checks_not_counted": {
+        "extra_check": 1
+      },
+      "inactive_rules": [],
+      "owner_approval_unverified": true,
+      "repo_errors": {},
+      "same_family_waiver_count": 0,
+      "truncated": false
+    },
+    "repos": [
+      "acme/widgets"
+    ],
+    "rules_repo_commit": "<rules-commit>",
+    "rules_repo_committed_at": "<rules-committed-at>",
+    "rules_schema_version": "1.0.0",
+    "rules_version": "2030-01-01.1",
+    "schema_version": 1,
+    "summary": {
+      "excluded_total": 0,
+      "exempt_total": 0,
+      "non_compliant": 1,
+      "population": 1,
+      "total_merged": 1,
+      "unverified_total": 0
+    },
+    "unverified": [],
+    "window": {
+      "from": "2030-01-01T00:00:00Z",
+      "to": "2030-01-08T00:00:00Z"
+    }
+  },
+  "no_rule_field": {
+    "by_repo": {
+      "acme/widgets": {
+        "excluded_total": 0,
+        "exempt_total": 0,
+        "non_compliant": 1,
+        "population": 1,
+        "total_merged": 1,
+        "unverified_total": 0
+      }
+    },
+    "complete": true,
+    "counted_check_keys": [
+      "author",
+      "ci",
+      "review_comment"
+    ],
+    "excluded": [],
+    "exemptions": {
+      "bot_owner_approval": [],
+      "data_only_pr": []
+    },
+    "kind": "mcq-merge-compliance",
+    "non_compliant": [
+      {
+        "details": {
+          "author": "ok"
+        },
+        "exemption": null,
+        "failed_checks": [
+          "author"
+        ],
+        "head_ref_oid": "1111111111111111111111111111111111111111",
+        "merged_at": "2030-01-03T12:00:00Z",
+        "pr": 17,
+        "repo": "acme/widgets"
+      }
+    ],
+    "notes": {
+      "extra_checks_not_counted": {
+        "extra_check": 1
+      },
+      "inactive_rules": [],
+      "owner_approval_unverified": true,
+      "repo_errors": {},
+      "same_family_waiver_count": 0,
+      "truncated": false
+    },
+    "repos": [
+      "acme/widgets"
+    ],
+    "rules_repo_commit": "<rules-commit>",
+    "rules_repo_committed_at": "<rules-committed-at>",
+    "rules_schema_version": "1.0.0",
+    "rules_version": "2030-01-01.1",
+    "schema_version": 1,
+    "summary": {
+      "excluded_total": 0,
+      "exempt_total": 0,
+      "non_compliant": 1,
+      "population": 1,
+      "total_merged": 1,
+      "unverified_total": 0
+    },
+    "unverified": [],
+    "window": {
+      "from": "2030-01-01T00:00:00Z",
+      "to": "2030-01-08T00:00:00Z"
+    }
+  },
+  "old_snapshot": {
+    "by_repo": {
+      "acme/widgets": {
+        "excluded_total": 0,
+        "exempt_total": 0,
+        "non_compliant": 1,
+        "population": 1,
+        "total_merged": 1,
+        "unverified_total": 0
+      }
+    },
+    "complete": true,
+    "counted_check_keys": [
+      "author",
+      "ci",
+      "review_comment"
+    ],
+    "excluded": [],
+    "exemptions": {
+      "bot_owner_approval": [],
+      "data_only_pr": []
+    },
+    "kind": "mcq-merge-compliance",
+    "non_compliant": [
+      {
+        "details": {
+          "author": "ok"
+        },
+        "exemption": null,
+        "failed_checks": [
+          "author"
+        ],
+        "head_ref_oid": "1111111111111111111111111111111111111111",
+        "merged_at": "2030-01-03T12:00:00Z",
+        "pr": 17,
+        "repo": "acme/widgets"
+      }
+    ],
+    "notes": {
+      "extra_checks_not_counted": {
+        "extra_check": 1
+      },
+      "inactive_rules": [],
+      "owner_approval_unverified": true,
+      "repo_errors": {},
+      "same_family_waiver_count": 0,
+      "truncated": false
+    },
+    "repos": [
+      "acme/widgets"
+    ],
+    "rules_repo_commit": "<rules-commit>",
+    "rules_repo_committed_at": "<rules-committed-at>",
+    "rules_schema_version": "1.0.0",
+    "rules_version": "2030-01-01.1",
+    "schema_version": 1,
+    "summary": {
+      "excluded_total": 0,
+      "exempt_total": 0,
+      "non_compliant": 1,
+      "population": 1,
+      "total_merged": 1,
+      "unverified_total": 0
+    },
+    "unverified": [],
+    "window": {
+      "from": "2030-01-01T00:00:00Z",
+      "to": "2030-01-08T00:00:00Z"
+    }
+  }
+}

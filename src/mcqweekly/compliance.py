@@ -28,6 +28,7 @@ class ComplianceRecord(TypedDict, total=False):
     counted_check_keys: list[str]
     exemption_type: str | None
     approval_id: str | None
+    exemption_id: str
     extra_checks: list[str]
     same_family_waiver: bool
 
@@ -250,6 +251,7 @@ def classify_and_build_report(
     exemptions: dict[str, list[dict[str, Any]]] = {
         "data_only_pr": [],
         "bot_owner_approval": [],
+        "stats_exemption": [],
     }
     excluded: list[dict[str, Any]] = []
     unverified: list[dict[str, Any]] = []
@@ -286,6 +288,13 @@ def classify_and_build_report(
                     "reason": rec["unverified_reason"],
                 }
             )
+            continue
+
+        if rec.get("exemption_type") == "stats_exemption":
+            bucket["exempt_total"] += 1
+            exemptions["stats_exemption"].append({"repo": repo, "pr": rec["pr"],
+                "merged_at": rec["merged_at"], "head_ref_oid": rec["head_ref_oid"],
+                "exemption_id": rec["exemption_id"]})
             continue
 
         pr_counted = rec.get("counted_check_keys", counted_default)
@@ -332,7 +341,7 @@ def classify_and_build_report(
     total_merged = sum(b["total_merged"] for b in by_repo.values())
     population = sum(b["population"] for b in by_repo.values())
     non_compliant_count = sum(b["non_compliant"] for b in by_repo.values())
-    exempt_total = len(exemptions["data_only_pr"]) + len(exemptions["bot_owner_approval"])
+    exempt_total = sum(len(items) for items in exemptions.values())
     excluded_total = len(excluded)
     unverified_total = len(unverified)
 
@@ -373,6 +382,7 @@ def classify_and_build_report(
         "exemptions": {
             "data_only_pr": sorted(exemptions["data_only_pr"], key=lambda r: (r["repo"], r["pr"])),
             "bot_owner_approval": sorted(exemptions["bot_owner_approval"], key=lambda r: (r["repo"], r["pr"])),
+            "stats_exemption": sorted(exemptions["stats_exemption"], key=lambda r: (r["repo"], r["pr"])),
         },
         "excluded": sorted(excluded, key=lambda r: (r["repo"], r["pr"])),
         "unverified": sorted(unverified, key=lambda r: (r["repo"], r["pr"])),
@@ -441,6 +451,9 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- bot_owner_approval: {item['repo']}#{item['pr']}"
         + (f" ({item['approval_id']})" if item.get("approval_id") else "")
         for item in report["exemptions"]["bot_owner_approval"]
+    ] + [
+        f"- stats_exemption: {item['repo']}#{item['pr']} ({item['exemption_id']})"
+        for item in report["exemptions"].get("stats_exemption", [])
     ]
     lines.extend(exempt_rows or ["- None"])
 

@@ -110,7 +110,7 @@ def _list_repo_merged_prs(
             "--state", "merged",
             "--search", query,
             "--limit", str(SEARCH_LIMIT),
-            "--json", "number,mergedAt,baseRefName,headRefOid,author,changedFiles",
+            "--json", "number,mergedAt,baseRefName,headRefName,headRefOid,author,mergedBy,changedFiles",
         ]
         res = pacer.run_text(argv)
         out, _err, code = normalize_runner_result(res)
@@ -158,6 +158,8 @@ def _list_repo_merged_prs(
                 "merged_at": _format_utc(mdt),
                 "base_ref": str(item.get("baseRefName") or ""),
                 "head_ref_oid": str(item.get("headRefOid") or ""),
+                "head_ref": item.get("headRefName"),
+                "merged_by": item.get("mergedBy", {}).get("login") if isinstance(item.get("mergedBy"), dict) else None,
                 "author": author,
                 "changed_files": item.get("changedFiles"),
             }
@@ -420,6 +422,28 @@ def _load_offline_snapshot(work: Path, window_from: str, window_to: str, repos: 
     return snapshot
 
 
+def _stats_exemption(entry: dict[str, Any], source: Any) -> tuple[Any, str | None]:
+    """Check file completeness and apply the optional statistics rule."""
+    files, count = entry.get("pr_files"), entry.get("changed_files")
+    if entry.get("files_error") or not entry.get("files_complete"):
+        return None, None
+    if not isinstance(files, list) or type(count) is not int or count < 0 or len(files) != count:
+        return None, "files_truncated"
+    merged_by, head = entry.get("merged_by"), entry.get("head_ref")
+    rule = getattr(source.module, "stats_exemption", None)
+    if not callable(rule) or not isinstance(merged_by, str) or not merged_by or not isinstance(head, str) or not head:
+        return None, None
+    try:
+        result = rule(entry["repo"], merged_by, entry.get("base_ref") or "", head, files, count, source.rules_data)
+    except Exception:
+        return None, "evaluate_error"
+    if result is None:
+        return None, None
+    if not isinstance(result, str) or not result:
+        return None, "evaluate_error"
+    return result, None
+
+
 def _evaluate_snapshot(
     *,
     snapshot: dict[str, Any],
@@ -472,6 +496,23 @@ def _evaluate_snapshot(
                     "unverified_reason": "files_incomplete",
                 }
             )
+            continue
+
+        exemption_id, stats_error = _stats_exemption(entry, source)
+        if stats_error is not None or exemption_id is not None:
+            record: ComplianceRecord = {
+                "repo": repo,
+                "pr": pr,
+                "merged_at": merged_at,
+                "head_ref_oid": head_ref_oid,
+                "base_ref": base_ref,
+            }
+            if stats_error is not None:
+                record["unverified_reason"] = stats_error
+            else:
+                record["exemption_type"] = "stats_exemption"
+                record["exemption_id"] = exemption_id
+            records.append(record)
             continue
 
         reason = (
