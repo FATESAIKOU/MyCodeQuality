@@ -425,20 +425,23 @@ def _load_offline_snapshot(work: Path, window_from: str, window_to: str, repos: 
 def _stats_exemption(entry: dict[str, Any], source: Any) -> tuple[Any, str | None]:
     """Check file completeness and apply the optional statistics rule."""
     files, count = entry.get("pr_files"), entry.get("changed_files")
-    if entry.get("files_error"):
-        return None, entry["files_error"]
-    if not entry.get("files_complete") or not isinstance(files, list):
-        return None, "files_incomplete"
-    if type(count) is not int or count < 0 or len(files) != count:
+    if entry.get("files_error") or not entry.get("files_complete"):
+        return None, None
+    if not isinstance(files, list) or type(count) is not int or count < 0 or len(files) != count:
         return None, "files_truncated"
     merged_by, head = entry.get("merged_by"), entry.get("head_ref")
     rule = getattr(source.module, "stats_exemption", None)
     if not callable(rule) or not isinstance(merged_by, str) or not merged_by or not isinstance(head, str) or not head:
         return None, None
     try:
-        return rule(entry["repo"], merged_by, entry.get("base_ref") or "", head, files, count, source.rules_data), None
+        result = rule(entry["repo"], merged_by, entry.get("base_ref") or "", head, files, count, source.rules_data)
     except Exception:
         return None, "evaluate_error"
+    if result is None:
+        return None, None
+    if not isinstance(result, str) or not result:
+        return None, "evaluate_error"
+    return result, None
 
 
 def _evaluate_snapshot(

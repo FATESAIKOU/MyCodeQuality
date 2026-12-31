@@ -5,7 +5,7 @@
 - 列舉 PR 時加取 `mergedBy`、`headRefName`；快照分別存 `merged_by`（從物件取 `login` 字串，不用 `is_bot` 推斷或改寫）與 `head_ref`。缺值、空字串或型別不符均視為無法命中。保留原始 login，交規則函式處理大小寫；`app/github-actions` 等形式不做自行轉換。
 - 快照版本不升。舊快照缺任一欄位時不呼叫此函式、沿用原分類；要取得新豁免須線上重收，單靠 `--offline` 重放舊快照不會補資料。
 - 每筆依序：既有 `excluded` 命中優先；排除判定不確定仍為 `unverified`；檔案抓取失敗、不完整、筆數與 `changed_files` 不符或數量無效仍為 `unverified`。然後才嘗試統計豁免；命中直接建立記錄並跳過其他檢查（包括 PR/CI 抓取錯誤、歷史模型與 `evaluate_pr`）。不命中則沿用原有缺資料及一般判定流程。
-- 使用規則 repo 可選的 `stats_exemption(repo, merged_by, base_ref, head_ref, pr_files, changed_files, rules_data)`；`pr_files` 傳原始完整 REST 物件清單，不傳抽出的路徑。函式缺席視為不命中；回 `None` 視為不命中，回 id 則豁免；呼叫拋例外標該筆 `unverified: evaluate_error`。不要把此可選介面加入必要介面驗證。
+- 使用規則 repo 可選的 `stats_exemption(repo, merged_by, base_ref, head_ref, pr_files, changed_files, rules_data)`；`pr_files` 傳原始完整 REST 物件清單，不傳抽出的路徑。函式缺席視為不命中；回 `None` 視為不命中，回 id 則豁免；呼叫拋例外標該筆 `unverified: evaluate_error`。空字串或非字串回傳值標為 `unverified: evaluate_error`。不要把此可選介面加入必要介面驗證。
 - 規則函式負責 repo、合併者、base、head、檔案數、每筆檔案狀態及路徑等條件；呼叫端不複製規則。統計豁免不改合併放行規則。
 - 分類器在 `excluded`／`unverified` 之後、驗證 checks 之前處理 `stats_exemption`，不憑空建立 checks；原本兩類豁免仍需所有計入檢查非 fail。每 repo 與整體 `exempt_total` 均包含新類，維持總數恆等式與排序。
 - JSON 一律輸出 `exemptions.stats_exemption`（無資料為 `[]`）；每筆沿用既有豁免共通欄位並加 `exemption_id`。Markdown 豁免清單也呈現規則 id。報告 `schema_version` 不升，下游應容忍新鍵。

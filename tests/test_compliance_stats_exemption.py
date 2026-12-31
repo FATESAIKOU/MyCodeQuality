@@ -46,11 +46,36 @@ def test_c2_arguments():
     assert calls == [("acme/data", "app/github-actions", "main", "update", e["pr_files"], 1, {})]
 
 
-@pytest.mark.parametrize("changes", [{"files_complete": False}, {"pr_files": None}, {"changed_files": 2}])
-def test_c3_incomplete_files_do_not_call_rule(changes):
+@pytest.mark.parametrize("changes, expected", [
+    ({"files_complete": False}, "files_incomplete"),
+    ({"pr_files": None}, "files_truncated"),
+    ({"changed_files": 2}, "files_truncated"),
+    ({"changed_files": -1}, "files_truncated"),
+    ({"changed_files": True}, "files_truncated"),
+    ({"files_error": "files_fetch_failed"}, "files_fetch_failed"),
+])
+def test_c3_incomplete_files_do_not_call_rule(changes, expected):
     e = entry(); e.update(changes)
     records = evaluate([e], lambda *args: pytest.fail("rule called"))
-    assert records[0]["unverified_reason"] in ("files_incomplete", "files_truncated")
+    assert records[0]["unverified_reason"] == expected
+
+
+@pytest.mark.parametrize("invalid", ["", False, 0, []])
+def test_invalid_stats_rule_result_is_unverified(invalid):
+    records = evaluate([entry()], lambda *args: invalid)
+    assert records[0]["unverified_reason"] == "evaluate_error"
+    assert report(records)["exemptions"]["stats_exemption"] == []
+
+
+@pytest.mark.parametrize("changes", [
+    {"files_error": "files_fetch_failed"},
+    {"files_complete": False},
+    {"files_error": "files_fetch_failed", "files_complete": False},
+])
+def test_fetch_error_precedes_file_errors(changes):
+    e = entry(); e.update(changes, fetch_error="pr_fetch_failed")
+    records = evaluate([e], lambda *args: pytest.fail("rule called"))
+    assert records[0]["unverified_reason"] == "pr_fetch_failed"
 
 
 @pytest.mark.parametrize("field", ["merged_by", "head_ref"])
