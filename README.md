@@ -33,6 +33,8 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 #### Unreleased
 
+- Merge compliance reads the rules repo’s optional `stats_exemption` and lists matching PRs in `exemptions.stats_exemption`; recollect snapshots to enable exemptions for older snapshots.
+
 - Mark code-quality results with conservative measurement-scope flags.
 
 - `collect-arch-delta` (#255) combines matching targets by their average module counts; mismatched target sets are incomplete. Multi-target `source` lists candidate names separated by commas, so external readers should check compatibility. See [the design](docs/design-notes/255-multi-target-delta.md).

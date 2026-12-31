@@ -303,6 +303,8 @@ mcq-weekly collect-callers \
 
 ## `merge-compliance`（每週合併合規統計，#222）
 
+分類依序處理 excluded、不確定或不完整資料、統計豁免，再執行一般檢查。可選的規則函式 `stats_exemption` 缺席時沿用既有分類；命中結果列於 JSON 的 `exemptions.stats_exemption`，含 `exemption_id`，Markdown 亦顯示 id。報告版本不變，下游應容忍新鍵。舊快照缺少合併者或 head 分支時不會取得新豁免，須線上重新收集；離線重放不會補資料。仍命中 excluded 的 PR 不會自動轉為豁免，須由使用者調整設定。
+
 唯讀、可重現的子命令：直接重用「規則 repo」的官方判定函式與規則表（含合併當時的歷史 `pmo/models.json` 與合併前 CI 截點），統計時間窗內已合併 PR 的合規情形。設計見 `docs/design-notes/222-merge-compliance.md`。
 
 ### 怎麼跑
