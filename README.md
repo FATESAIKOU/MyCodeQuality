@@ -242,7 +242,7 @@ Measure the main branch of one or more local clones day by day, in JST:
 qmetrics daily --config FILE --clones DIR --start YYYY-MM-DD --end YYYY-MM-DD [--out FILE]
 ```
 
-- `DIR/<dir>` is a local clone for each repo in the config. The command never clones, fetches, touches the network or reads the clock. Fetch the clones yourself first.
+- `DIR/<dir>` is a local clone for each repo in the config. Use a full clone and fetch it yourself first. The command does not explicitly clone or fetch, or read the clock; Git may download missing objects when a partial clone is used.
 - `--start` and `--end` are JST dates, both inclusive. A bad format, or `start` after `end`, is a tool error.
 - For each JST day, the commit is the newest first-parent commit of `branch` whose committer time is before the next JST midnight. A day with no new commit keeps the previous commit and reports `changed: false`.
 - Config (JSON, `kind` `qmetrics-daily-config`, `schema_version` 1):

@@ -1,6 +1,6 @@
 """Daily main-branch quality and arch scores (#261). Design: docs/design-notes/261-daily-scores.md.
 
-Reads local clones only: no fetch, no network, no clock, no local time zone. Each JST day takes the
+Reads local clones without explicit fetches, clock, or local time zone. Each JST day takes the
 newest first-parent commit of the branch committed before the next JST midnight, so a day with no
 new commit carries the previous day's commit (`changed: false`).
 """
@@ -34,13 +34,14 @@ def _fields(obj, allowed, label):
 
 
 def _text(value, label):
-    if not isinstance(value, str) or not value:
-        raise _bad(f"{label} must be a non-empty string")
+    if not isinstance(value, str) or not value or len(value) > 4096 or not value.isprintable():
+        raise _bad(f"{label} must be a printable non-empty string of at most 4096 characters")
     return value
 
 
 def _rel(value, label, allow_root=False):
     """A normalized relative path: no empty, '.' or '..' segments (so no './', '//', trailing '/')."""
+    _text(value, label)
     if allow_root and value == ".":
         return value
     if not isinstance(value, str) or not value or any(p in ("", ".", "..") for p in value.split("/")):
@@ -85,19 +86,24 @@ def check_config(cfg):
 
 
 def load_config(path):
-    """The parsed config file (check_config is run by run())."""
+    """Read and validate the config file."""
     try:
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError) as e:
+            cfg = json.load(f)
+    except (OSError, ValueError, RecursionError) as e:
         raise _bad(f"cannot read config: {e}")
+    check_config(cfg)
+    return cfg
 
 
 def parse_day(text, label):
     if not isinstance(text, str) or not DAY_RE.fullmatch(text):
         raise gitio.ToolError("bad_date", f"{label} must be YYYY-MM-DD")
     try:
-        return dt.date.fromisoformat(text)
+        day = dt.date.fromisoformat(text)
+        if day in (dt.date.min, dt.date.max):
+            raise ValueError("date cannot be shifted by one day")
+        return day
     except ValueError:
         raise gitio.ToolError("bad_date", f"{label} is not a real date: {text}")
 
@@ -260,7 +266,7 @@ def _report(states, window):
             counted = [c for c in members if c["counted"]]
             total = _combine(counted, any(c["rev"] is not None for c in members))
             total.update({"date": d.isoformat(), "repo": name,
-                          "targets": [c["target"] for c in sorted(counted, key=lambda c: c["target"])],
+                          "targets": [c["target"] for c in counted],
                           "scope_changed": _counted_names(st, d) != _counted_names(st, prev)})
             totals.append(total)
         everything = [c for name in names for c in
@@ -270,7 +276,7 @@ def _report(states, window):
         scope = sorted(f"{n}:{t}" for n in names for t in _counted_names(states[n], d))
         scope_before = sorted(f"{n}:{t}" for n in names for t in _counted_names(states[n], prev))
         total.update({"date": d.isoformat(), "repo": None,
-                      "targets": [f"{c['repo']}:{c['target']}" for c in sorted(counted, key=_key)],
+                      "targets": [f"{c['repo']}:{c['target']}" for c in counted],
                       "scope_changed": scope != scope_before})
         totals.append(total)
     return {
@@ -284,10 +290,6 @@ def _report(states, window):
         "rows": rows,
         "totals": totals,
     }
-
-
-def _key(c):
-    return (c["repo"], c["target"])
 
 
 def _row(cell, changed):

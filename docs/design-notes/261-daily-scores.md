@@ -75,7 +75,7 @@ qmetrics daily --config FILE --clones DIR --start YYYY-MM-DD --end YYYY-MM-DD [-
 - **C-16 單日一致**：目錄沒有測試時，單日分數＝對同一 commit 跑 `qmetrics repo --json` 後的 `legacy_quality`／`arch_quality`。改壞：用不同的 tree 則紅。
 - **C-17 記憶表**：鍵 `(src 路徑, tests 陣列, src tree sha)` 相同只呼叫一次 `analyze`；同 tree 換路徑要重算。改壞：鍵去掉路徑則紅。
 - **C-18 既有輸出不變**：`analyze(tests=...)` 字串呼叫與 `exclude=()` 的 `qmetrics repo --json` 與改動前相同。比對前正規化 `tool_version`、`python_version`、`git_version`。改動前先存 `tests/golden/repo_report_before.json`。
-- **C-19 unmeasured**：依 `ls-tree -r -l` 的副檔名與大小統計，不讀內容，`.py` 不列；submodule 跳過；窗口內無 commit → `[]`。改壞：讀內容或列 `.py` 則紅。
+- **C-19 unmeasured**：依 `ls-tree -r -l` 的副檔名與大小統計，不讀內容，`.py` 不列；submodule 跳過；窗口結束前沒有任何 commit → `[]`。改壞：讀內容或列 `.py` 則紅。
 - **C-20 branch**：上游多一個 commit、只 fetch 時，`origin/main` 量到新 commit、`main` 量到舊的。解不到 → exit 2 `unknown_revision`。改壞：改用本機 ref 則紅。
 - **C-21 日期與設定**：`start > end`、非 `YYYY-MM-DD`、設定規則違反 → exit 2。改壞：接受則紅。
 
@@ -108,6 +108,8 @@ qmetrics daily --config FILE --clones DIR --start YYYY-MM-DD --end YYYY-MM-DD [-
 - 捨棄：呼叫 `qmetrics repo` 子行程（讀不到排除測試的結果）；daily 自己挑檔（重複 `analyze` 的邏輯）。
 
 ## 限制
+
+- 要完整 clone；partial clone 會讓 Git 自己下載缺的檔。
 
 - 測試排除後，src 對測試模組的 import 變成 unresolved 計數，arch 分數會改變；接受（測試不可算進分數）。
 - `analyze` 的 `warnings`（如 `arch_import_root_suspect`）與 `preflight` 警告不進每日輸出；import root 設錯看不出來。

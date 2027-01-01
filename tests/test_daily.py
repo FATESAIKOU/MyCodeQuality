@@ -272,6 +272,7 @@ def test_c11_excluded_tests_equal_tests_moved_out_of_src(tmp_path, clones):
     ("src/acme", ["src"]),
     ("src/acme", ["./tests"]),
     ("src/acme", ["."]),  # N-4
+    ("src/acme", ["a\x00"]),
 ])
 def test_c12_bad_or_overlapping_paths_exit_2(tmp_path, clones, app, src, tests):
     cfg = config([repo_entry("acme/app", "app", [target("core", src, tests=tests)])])
@@ -330,7 +331,7 @@ def test_c15_same_input_same_bytes_whatever_the_timezone(tmp_path, clones, app):
 
 # C-16 單日一致
 def test_c16_single_day_matches_repo_report_on_the_same_commit(tmp_path, clones, app):
-    rev = commit(app, {"src/acme/util.py": "def plus(a, b):\n    return a - b\n"}, "2026-12-25T10:00:00+09:00")
+    rev = commit(app, {"src/acme/util.py": "def plus(a, b):\n" + "    v = 1\n" * 55 + "    return v\n"}, "2026-12-25T10:00:00+09:00")
     commit(app, {"src/acme/util.py": "def plus(a, b):\n    return a * b * 9\n"}, "2027-01-02T10:00:00+09:00")
     cfg = config([repo_entry("acme/app", "app", [target("core", "src/acme", tests=["notests"])])])
     row = cell(daily_ok(tmp_path, cfg, "2026-12-25", "2026-12-25"), "2026-12-25", "acme/app", "core")
@@ -339,6 +340,8 @@ def test_c16_single_day_matches_repo_report_on_the_same_commit(tmp_path, clones,
                           capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
     report = json.loads(proc.stdout)
+    previous = subprocess.run([sys.executable, "-m", "qmetrics", "repo", "--repo", str(app), "--rev", rev + "~1", "--src", "src/acme", "--tests", "notests", "--json"], capture_output=True, text=True, check=True)
+    assert code_quality.legacy_quality(report) != code_quality.legacy_quality(json.loads(previous.stdout))
     assert row["quality_score"] == code_quality.legacy_quality(report)
     assert row["arch_score"] == code_quality.arch_quality(report)
 
@@ -385,11 +388,11 @@ def test_c18_repo_report_unchanged_for_the_golden_repo(tmp_path):
 
 # C-19 unmeasured
 def test_c19_unmeasured_counts_non_py_blobs_by_extension(tmp_path, clones, app):
-    files = {"README.md": "hello\n", "docs/a.md": "# a\n", "LICENSE": "MIT\n"}
+    files = {"README.md": "hello\n", "docs/a.MD": "# a\n", "LICENSE": "MIT\n"}
     commit(app, files, "2026-12-25T10:00:00+09:00")
     git(app, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},vendor/sub")
     git(app, "commit", "-q", "-m", "submodule", date="2026-12-25T11:00:00+09:00")
-    rep = daily_ok(tmp_path, config([repo_entry("acme/app", "app", CORE)]), "2026-12-25", "2026-12-25")
+    rep = daily_ok(tmp_path, config([repo_entry("acme/app", "app", CORE)]), "2026-12-24", "2026-12-25")
     got = rep["repos"][0]["unmeasured"]
     assert got == [
         {"ext": "(none)", "files": 1, "bytes": 4},
@@ -472,3 +475,63 @@ def test_n6_global_total_without_counted_rows(tmp_path, clones):
     assert total(rep, "2026-12-25", None)["quality_reason"] == "not_applicable"
     assert total(rep, "2026-12-25", "acme/empty")["quality_reason"] == "no_commit"
     assert total(rep, "2026-12-26", None)["arch_reason"] == "not_applicable"
+
+
+def test_c17_changed_tree_is_recomputed(tmp_path, clones, app):
+    commit(app, {"src/acme/util.py": "def f():\n" + "    v = 1\n" * 55 + "    return v\n"}, "2026-12-25T10:00:00+09:00")
+    rep = daily_ok(tmp_path, config([repo_entry("app", "app", CORE)]), "2026-12-24", "2026-12-25")
+    a, b = (cell(rep, d, "app", "core") for d in ("2026-12-24", "2026-12-25"))
+    assert a["lines"] != b["lines"]
+    assert a["quality_score"] != b["quality_score"]
+
+
+def test_c17_same_tree_different_exclusions(tmp_path, clones):
+    files = {"pkg/a.py": "x = 1\n", "pkg/long.py": "def f():\n" + "    v = 1\n" * 55 + "    return v\n"}
+    for name in ("a", "b"):
+        commit(new_repo(clones / name), files, "2026-12-25T10:00:00+09:00")
+    cfg = config([repo_entry("a", "a", [target("p", "pkg", ["pkg/long.py"])]), repo_entry("b", "b", [target("p", "pkg", ["other"])])])
+    rep = daily_ok(tmp_path, cfg, "2026-12-25", "2026-12-25")
+    a, b = (cell(rep, "2026-12-25", n, "p") for n in ("a", "b"))
+    assert a["lines"] == 1 and b["lines"] > 50
+    assert a["quality_score"] != b["quality_score"]
+
+
+def test_c15_repos_are_sorted(tmp_path, clones):
+    for name in ("z", "a"):
+        commit(new_repo(clones / name), FILES, "2026-12-25T10:00:00+09:00")
+    cfg = config([repo_entry(n, n, CORE) for n in ("z", "a")])
+    rep = daily_ok(tmp_path, cfg, "2026-12-25", "2026-12-25")
+    assert [r["name"] for r in rep["repos"]] == ["a", "z"]
+    assert [r["repo"] for r in rep["rows"]] == ["a", "z"]
+
+
+def test_load_config_validates(tmp_path):
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps({"kind": "wrong", "schema_version": 1, "repos": []}))
+    with pytest.raises(Exception, match="kind"):
+        daily.load_config(path)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("src", "x\x00"), ("branch", "x\x00"),
+    ("src", "x\ud800"), ("branch", "x\ud800"), ("branch", "x" * 200000),
+])
+def test_c21_invalid_text_exit_2(tmp_path, field, value):
+    entry = repo_entry("app", "app", [target("core", "src")])
+    if field == "src":
+        entry["targets"][0]["src"] = value
+    else:
+        entry[field] = value
+    assert_tool_error(run_daily(tmp_path, config([entry]), "2026-12-24", "2026-12-24"), "bad_config")
+
+
+def test_c21_deep_json_exit_2(tmp_path):
+    assert_tool_error(run_daily(tmp_path, "[" * 100000 + "]" * 100000,
+                                "2026-12-24", "2026-12-24"), "bad_config")
+
+
+@pytest.mark.parametrize("start,end", [("0001-01-01", "2026-12-24"),
+                                        ("2026-12-24", "9999-12-31")])
+def test_c21_unshiftable_dates_exit_2(tmp_path, start, end):
+    cfg = config([repo_entry("app", "app", CORE)])
+    assert_tool_error(run_daily(tmp_path, cfg, start, end), "bad_date")
