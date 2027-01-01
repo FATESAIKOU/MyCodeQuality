@@ -31,7 +31,9 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
-#### Unreleased
+#### 0.18.0
+
+- `tool_version` is `0.18.0`. Downstream: pin to the `v0.18.0` tag, not a commit.
 
 - `qmetrics daily` (#261) measures each configured directory of each main branch on every JST day of a date window (legacy quality and arch score per day, plus a lines-weighted total), from local clones only. See [the design](docs/design-notes/261-daily-scores.md).
 
