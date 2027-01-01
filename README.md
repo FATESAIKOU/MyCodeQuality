@@ -31,9 +31,11 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
-#### Unreleased
+#### 0.19.1
 
-- Both reusable report workflows (`code-quality-report.yml`, `task-quality-report.yml`) default `retention-days` to 21, down from 90. Why 21: the weekly code collector reads two weeks when it is not given `--prev`, so it needs about 18 days, with 3 days spare. `collect-arch-delta` on the artifact path (no `--clones`) has no time limit on its starting artifact, so once that artifact expires the PR is `no_artifact` with a `null` delta, not `0`. Two mitigations: use `--clones DIR --config FILE`, or have the caller set `retention-days: 90` until it does. The new default applies only to callers that move to this release; artifacts already uploaded keep their retention.
+- `tool_version` is `0.19.1`. Downstream: pin to the `v0.19.1` tag, not a commit.
+
+- Both reusable report workflows (`code-quality-report.yml`, `task-quality-report.yml`) default `retention-days` to 21, down from 90. Why 21: the weekly code collector reads two weeks when it is not given `--prev`, so it needs about 18 days, with 3 days spare. `collect-arch-delta` on the artifact path (no `--clones`) has no time limit on its two end artifacts, the first parent's and the merge commit's, so a PR may need artifacts of any age. Once either expires, the PR is `no_artifact` with a `null` delta, not `0`. This affects repos whose main branch had no push for about two weeks before a merge, and PRs merged long before their issue was closed. Two mitigations: use `--clones DIR --config FILE`, or have the caller in the measured repo set `retention-days: 90` until the collector uses `--clones`. The new default applies only to callers that move to this release; artifacts already uploaded keep their retention.
 
 #### 0.19.0
 
