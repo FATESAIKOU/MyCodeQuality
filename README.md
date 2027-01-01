@@ -31,11 +31,13 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
-#### Unreleased
+#### 0.17.0
 
-- Merge compliance reads the rules repo’s optional `stats_exemption` and lists matching PRs in `exemptions.stats_exemption`; recollect snapshots to enable exemptions for older snapshots.
+- `tool_version` is `0.17.0`. Downstream: pin to the `v0.17.0` tag, not a commit.
 
-- Mark code-quality results with conservative measurement-scope flags.
+- Merge compliance (#259) reads the rules repo’s optional `stats_exemption` and lists matching PRs in `exemptions.stats_exemption`; recollect snapshots to enable exemptions for older snapshots.
+
+- Mark code-quality results with conservative measurement-scope flags (#256). Downstream sees optional `flags` on arch-delta `tickets[]` and on weekly-table `rows[].code_quality`, with values `out_of_scope` or `scope_unknown`; an older file without these flags is undetermined, not in scope. Scores, totals and ranks are unchanged. See [the design](docs/design-notes/256-out-of-scope.md).
 
 - `collect-arch-delta` (#255) combines matching targets by their average module counts; mismatched target sets are incomplete. Multi-target `source` lists candidate names separated by commas, so external readers should check compatibility. See [the design](docs/design-notes/255-multi-target-delta.md).
 
