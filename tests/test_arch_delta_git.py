@@ -420,7 +420,7 @@ def test_c10_a_src_failure_in_one_of_two_counted_dirs_is_src_failures(tmp_path):
 
 
 def test_c11_single_target_over_fifty_commits_is_rebase_unchecked(tmp_path):
-    """C-11: one counted dir, N=51 on a 1-parent PR → rebase_unchecked, and the commit list is not compared."""
+    """C-11: one counted dir, N=51 on a 1-parent PR → rebase_unchecked."""
     clone = Clone(tmp_path / "clones" / "alpha")
     base, tip, _ = clone.linear([{"src/a/a1.py": "def f(x):\n    return x + 41\n"}])
     single = [{"name": "a", "src": "src/a", "tests": ["tests/a"]}]

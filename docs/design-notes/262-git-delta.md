@@ -72,7 +72,7 @@ mcq-weekly collect-arch-delta --work DIR --formula FILE [--offline] [--clones DI
 - **C-2 成對**：只給一個 → exit 2，stderr `bad_arguments`，stdout 與檔案皆空。改壞：接受 → 紅。
 - **C-3 不列 artifact、不打多餘 API**：fake runner 計數。2 parent 的 PR 呼叫 0 次；1 parent 恰 1 次 `pulls/N/commits`；計數不含 `gh api rate_limit`（pacer 的額度查詢），並斷言無 `actions/artifacts` 呼叫。改壞：逐 commit 打 API → 紅。
 - **C-4 rebase 本地鍵**：真 git，作者時間 `+09:00`、標題兩行；API 假回應用 UTC `Z` 與完整訊息。1 parent 的 rebase 合併判為 `rebase_merged`。改壞：用 `%aI` 或 `%s` → 紅。
-- **C-5 與 artifact 路徑一致**：同一批 commit，設定的 `tests` 在 `src` 之外；artifact 路徑用 `qmetrics repo --json` 真輸出；比 `legacy_delta`、`arch_delta`、`status`、`flags`；`source` 另判：算得出為兩側 `git:<目錄名,…>`，算不出為 `["none","none"]`。改壞：前後點對調或漏掉一個目錄 → 紅。
+- **C-5 與 artifact 路徑一致**：同一批 commit，設定的 `tests` 在 `src` 之外；artifact 路徑用 `qmetrics repo --json` 真輸出；比 `legacy_delta`、`arch_delta`、`status`、`flags`；`source` 另判：算得出為兩側 `git:<目錄名,…>`，沒有目錄計入為 `["none","none"]`。改壞：前後點對調或漏掉一個目錄 → 紅。
 - **C-24 測試排除**：`tests` 在 `src` 之下，PR 只改其中的測試檔（內容足以改變分數）→ git 模式 `legacy_delta`、`arch_delta` 皆 0。改壞：`measure_target` 漏 `exclude` → 紅。
 - **C-6 欄位與 out_of_scope / in**：`measure_target` 回傳含 `src`、`tool_version`、`schema_version`，值同 `qmetrics repo`。只改文件的 PR → `out_of_scope`；只改到單邊缺目錄的 `.py` 的 PR → `in`。改壞：缺 `src` → `classify` 全 `unknown` → 紅。
 - **C-7 沒有 parent**：root commit 的 PR → `not_applicable`，不 exit 2。改壞：當 `fetch_failed` → 紅。
