@@ -6,7 +6,7 @@ import re
 import sys
 
 from qmetrics import REPO_SCHEMA_VERSION, SCHEMA_VERSION, __version__
-from qmetrics import gate, gitio, metrics, repo
+from qmetrics import daily, gate, gitio, metrics, repo
 
 EXIT_TOOL_ERROR = 2
 
@@ -37,6 +37,12 @@ def build_parser():
     r.add_argument("--tests", default="tests", help="tests directory (default: tests)")
     r.add_argument("--top-modules", type=int, default=5, help="number of worst modules to list (default: 5)")
     r.add_argument("--json", action="store_true", help="print the JSON report instead of the summary")
+    dl = sub.add_parser("daily", help="daily quality and arch scores of main branches over a JST date window")
+    dl.add_argument("--config", required=True, metavar="FILE", help="daily config (kind qmetrics-daily-config)")
+    dl.add_argument("--clones", required=True, metavar="DIR", help="directory holding the local clones named by dir")
+    dl.add_argument("--start", required=True, metavar="YYYY-MM-DD", help="first JST day, inclusive")
+    dl.add_argument("--end", required=True, metavar="YYYY-MM-DD", help="last JST day, inclusive")
+    dl.add_argument("--out", metavar="FILE", help="write the JSON to FILE instead of stdout")
     return p
 
 
@@ -106,6 +112,15 @@ def run_repo(a):
             **result,
             "warnings": sorted(set(warnings) | set(codes)),
         }
+
+
+def run_daily(a):
+    report = daily.run(daily.load_config(a.config), a.clones, a.start, a.end)
+    return {
+        "tool_version": __version__,
+        "python_version": f"{sys.version_info.major}.{sys.version_info.minor}",
+        **report,
+    }
 
 
 def render_json(report):
@@ -210,6 +225,22 @@ def main(argv=None):
             return EXIT_TOOL_ERROR
         sys.stdout.write("\n".join(lines) + "\n")
         return rc
+    if args.cmd == "daily":
+        try:
+            text = render_json(run_daily(args))
+        except gitio.ToolError as e:
+            print(f"qmetrics: error {e.code}: {_one_line(e.message)}", file=sys.stderr)
+            return EXIT_TOOL_ERROR
+        if args.out:
+            try:
+                with open(args.out, "w", encoding="utf-8") as f:
+                    f.write(text)
+            except OSError as e:
+                print(f"qmetrics: error write_failed: {_one_line(str(e))}", file=sys.stderr)
+                return EXIT_TOOL_ERROR
+        else:
+            sys.stdout.write(text)
+        return 0
     if args.cmd == "repo":
         try:
             report = run_repo(args)

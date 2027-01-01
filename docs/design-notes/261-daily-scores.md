@@ -1,6 +1,6 @@
 # #261 每日主分支品質與架構分數（設計 第 3 版）
 
-狀態：設計草案，待架構師核准。實作未開始。
+狀態：架構師已核准（第 3 版），已實作。
 
 ## 介面
 
@@ -53,7 +53,7 @@ qmetrics daily --config FILE --clones DIR --start YYYY-MM-DD --end YYYY-MM-DD [-
    "targets": ["acme/app:core", "acme/app:tools"], "scope_changed": false}]}
 ```
 
-驗算：12-26 品質 = (1200×80.0 + 300×90.0) / 1500 = 82.0；架構 = (1200×74.5 + 300×80.0) / 1500 = 75.6。12-25 的列與合計省略，其名單同 12-26。
+驗算：12-26 品質 = (1200×80.0 + 300×90.0) / 1500 = 82.0；架構 = (1200×74.5 + 300×80.0) / 1500 = 75.6。12-25 的其他列與合計省略，其名單同 12-26。
 
 ## 契約（每條一個改壞會轉紅的測試；合成 git repo，時間用 `GIT_COMMITTER_DATE`）
 
@@ -115,3 +115,18 @@ qmetrics daily --config FILE --clones DIR --start YYYY-MM-DD --end YYYY-MM-DD [-
 - 時間以 committer time 為準。舊 commit 之後以 fast-forward 進主分支、或時鐘偏移時，會算到它進主分支之前的日子；回補與每日跑的結果可能不同。GitHub rebase merge 會改寫 committer time（推論，未驗）。
 - 直譯器版本影響 `ast.parse`：舊版遇新語法會變 `src_failures`，全體合計一起 `null`。檔頭 `python_version` 可看出。
 - 依序分析，單次回補耗時不在此估計。
+
+## 實作規則（架構師複審 N-1～N-7，已補入）
+
+- **N-1 不計入列的數字**：`no_commit`、`not_applicable` 列的 `lines`、`modules` 給 `0`；`src_failures` 列照 C-7（`lines` 有值、`modules` 為 `null`）。
+- **N-2 計入判斷只有一處**：`repo.source_blobs(git, rev, src, exclude)` 列出 `src` 的 `.py` 並套 `exclude`，在讀 blob 之前過濾；計入名單與 `analyze` 都呼叫它。
+- **N-3 歷史完整**：daily 用 `preflight(git)`（`history=True`），淺 clone 回 exit 2 `shallow_repository`；先 `resolve_commit(branch)`，再把得到的 sha 交給 `git log --first-parent`。
+- **N-4 `tests` 不可為 `"."`**：與其他路徑同一條規則（空段、`.`、`..`、前後 `/` 皆 exit 2）；`src` 可為 `"."`。
+- **N-5 `changed` 的第一天**：窗口第一天的 `changed` 與窗口前一天比較（C-10 加斷言）；C-3 的改壞是「沿用日標 `changed: true`」。
+- **N-6 全體無計入列**：全部 repo 都沒有計入列時，任一列有 commit → `not_applicable`，全都沒有 → `no_commit`。
+- **N-7**：見上方「12-25 的其他列與合計省略」。
+
+### 實作時定下的兩點（PM 已同意）
+
+- **C-8 與 C-6 的交會**：C-8 說「legacy 合計照算」，但只有空的根 `__init__.py` 時 Σlines = 0，依做法 6 合計必為 `null`（`not_applicable`）。測試的 C-8 夾具給根 `__init__.py` 一行內容（`lines` ＞ 0），使 legacy 合計有值。
+- **`unmeasured` 的窗口**：取窗口最後一天的 rev；該日 rev 為 `null`（窗口結束前完全沒有 commit）時為 `[]`。窗口內沒有自己的 commit、但前面有 commit 時，仍列出沿用的那個 commit 的統計。

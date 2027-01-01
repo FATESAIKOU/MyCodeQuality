@@ -36,7 +36,7 @@ TRANSIENT_REASONS = frozenset({"fetch_failed", "no_artifact"})
 KNOWN_REASONS = STRUCTURAL_REASONS | TRANSIENT_REASONS
 
 
-def _unavailable_reason(report: dict[str, Any]) -> str:
+def unavailable_reason(report: dict[str, Any]) -> str:
     """Why a report has no score: not applicable, src failures, or no modules (§2.3)."""
     if not report.get("applicable", True):
         return "not_applicable"
@@ -152,7 +152,7 @@ def _reason_of_missing(before: dict[str, Any], after: dict[str, Any], dimension:
     for report in (before, after):
         available = legacy_quality(report) if dimension == "legacy" else arch_quality(report)
         if available is None:
-            return _unavailable_reason(report)
+            return unavailable_reason(report)
     raise AssertionError("both points available but the Δ is None")
 
 
