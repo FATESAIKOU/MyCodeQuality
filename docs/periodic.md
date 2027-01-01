@@ -284,7 +284,7 @@ jobs:
 | `src`、`tests` | string | `src`、`tests` | 同 `qmetrics repo` |
 | `target` | string | `main` | 一個 repo 量多個套件時的區分名（只用 `[A-Za-z0-9._-]`） |
 | `rev` | string | `""`（＝呼叫端的 `github.sha`） | 要量的 commit |
-| `retention-days` | number | `90` | artifact 保存天數（公開 repo 上限 90） |
+| `retention-days` | number | `21` | artifact 保存天數（公開 repo 上限 90；無 `--prev` 時每週讀兩週，約需 18 天） |
 | `runs-on` | string | `ubuntu-latest` | 一個 runner 標籤，或 JSON 陣列字串（例如 `["self-hosted","linux"]`）；見 [§9](#9-導入到一個-repo) 自架 runner 的前置 |
 
 `task-quality-report.yml`：
@@ -298,7 +298,7 @@ jobs:
 | `backfill-days` | number | `7` | 只在 `schedule` 用：回溯幾天內關閉、還沒有最終結果的單 |
 | `settle-days` | number | `2` | 關單後幾天以上、狀態已定，才算 `final`（影響 artifact 名稱） |
 | `max-tickets` | number | `20` | 每次排程最多算幾張（控制 API 用量；上限 256） |
-| `retention-days` | number | `90` | artifact 保存天數 |
+| `retention-days` | number | `21` | artifact 保存天數 |
 | `runs-on` | string | `ubuntu-latest` | 一個 runner 標籤，或 JSON 陣列字串（例如 `["self-hosted","linux"]`）；`select` 與 `ticket` 兩個 job 都用它 |
 
 `code-quality-report.yml` 輸出 `artifact-name`（本次上傳的 artifact 名稱）。`task-quality-report.yml` 沒有 workflow 層的輸出：每張單各自上傳一個 artifact；要找的時候用 §7 的方法，以 `mcq-task--<owner>.<repo>--i<N>--` 前綴篩。
@@ -434,4 +434,4 @@ mcq-report arch-weekly \
 
 ### Artifact retention and recovery
 
-The `qmetrics` artifact from `quality.yml` is retained for 7 days for run inspection; the weekly collectors use the separate `mcq-code` and `mcq-task` artifacts. Both reusable report workflows default to 90 days, and callers may override `retention-days`. This preserves the previous default: architecture deltas may need code points from long-lived PRs, and task collection can request historical windows. No finite retention guarantees recovery for arbitrarily old windows or PRs. Preserve collector work directories and their manifests and caches for offline replay; otherwise collect before expiration and monitor incomplete results. Retention starts at upload, not at the commit or issue date. Existing SHA-pinned callers keep the old workflow until upgraded.
+The `qmetrics` artifact from `quality.yml` is retained for 7 days for run inspection; the weekly collectors use the separate `mcq-code` and `mcq-task` artifacts. Both reusable report workflows default to 21 days, and callers may override `retention-days`. Why 21: the weekly code collector reads a two-week window when it is not given `--prev` (the `mcq-arch-weekly` caller does not pass it), so it needs 7 days for the report week, 7 for the extra week, and 4 for the Monday-to-Friday span of the weekly run. That is 18 days, and 21 leaves 3 spare. Architecture deltas are the exception: `collect-arch-delta` on the artifact path (no `--clones`) has no time limit on its starting artifact, which is the first parent's code artifact and is not filtered by date. Once that artifact expires, the PR reports `no_artifact` with a `null` delta, not `0`. Two mitigations: use `--clones DIR --config FILE` (v0.19.0 and later), which measures from local git clones; or have the caller set `retention-days: 90` until it does. Callers get the new default only after they move to a release that has it; artifacts already uploaded keep their original retention. No finite retention guarantees recovery for arbitrarily old windows or PRs. Preserve collector work directories and their manifests and caches for offline replay; otherwise collect before expiration and monitor incomplete results. Retention starts at upload, not at the commit or issue date. Existing SHA-pinned callers keep the old workflow until upgraded.

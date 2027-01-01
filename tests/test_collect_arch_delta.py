@@ -329,6 +329,24 @@ def test_c6_missing_artifact_is_no_artifact_and_partial(tmp_path):
     assert ticket["status"] == "partial"
 
 
+@pytest.mark.parametrize("expired,source", [
+    ((BASE,), ["none", "artifact"]), ((MERGE,), ["artifact", "none"]), ((BASE, MERGE), ["none", "none"]),
+])
+def test_r2_expired_artifact_is_no_artifact_not_zero(tmp_path, expired, source):
+    work, fake = _work(tmp_path, prs=[_pr(11, MERGE)], points={BASE: (2, 80.0), MERGE: (1, 84.0)},
+                       commits=SINGLE + [_commit(BASE, [sha("older")])],
+                       pr_commits={(REPO, 11): [_commit(sha("c1"), [BASE], msg="one")]})
+    for item in fake.artifacts[REPO]:
+        if any(rev[:7] in item["name"] for rev in expired):
+            item["expired"] = True
+    assert _run(work, fake, _formula(tmp_path)) == 3
+    pr = _out(work)["tickets"][0]["prs"][0]
+    assert pr["status"] == "no_artifact"
+    assert pr["legacy_delta"] is None
+    assert pr["arch_delta"] is None
+    assert pr["source"] == source
+
+
 # ---- C-10 ---------------------------------------------------------------------------------------
 
 def test_c10_offline_replays_the_online_bytes_with_zero_gh_calls(tmp_path):

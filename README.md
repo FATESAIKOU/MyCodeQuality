@@ -31,6 +31,10 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### Unreleased
+
+- Both reusable report workflows (`code-quality-report.yml`, `task-quality-report.yml`) default `retention-days` to 21, down from 90. Why 21: the weekly code collector reads two weeks when it is not given `--prev`, so it needs about 18 days, with 3 days spare. `collect-arch-delta` on the artifact path (no `--clones`) has no time limit on its starting artifact, so once that artifact expires the PR is `no_artifact` with a `null` delta, not `0`. Two mitigations: use `--clones DIR --config FILE`, or have the caller set `retention-days: 90` until it does. The new default applies only to callers that move to this release; artifacts already uploaded keep their retention.
+
 #### 0.19.0
 
 - `tool_version` is `0.19.0`. Downstream: pin to the `v0.19.0` tag, not a commit.
