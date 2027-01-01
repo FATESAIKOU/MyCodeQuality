@@ -200,6 +200,21 @@ def test_c4_rebase_key_uses_utc_z_and_the_first_line_of_the_full_message(tmp_pat
     assert _rows(work)[0]["status"] == "rebase_merged"
 
 
+def test_c4_record_and_unit_separators_in_a_message_or_name_do_not_stop_the_rebase_check(tmp_path):
+    """C-4: \\x1e and \\x1f in a commit message or an author name: the run still completes and the rebase check matches."""
+    clone = Clone(tmp_path / "clones" / "alpha")
+    base = clone.head()
+    msg1 = "s\x1e\n\nbody \x1f more"
+    c1 = clone.commit({"src/a/a1.py": "def f(x):\n    return 30\n"}, msg=msg1)
+    c2 = clone.commit({"src/a/a2.py": "def g(x):\n    return 31\n"}, msg="tail\x1etail", name="de\x1fv")
+    pr_commits = {(REPO, 11): [
+        {"sha": c1, "parents": [{"sha": base}], "commit": {"author": {"name": "dev", "date": DATE}, "message": msg1}},
+        {"sha": c2, "parents": [{"sha": c1}], "commit": {"author": {"name": "de\x1fv", "date": DATE}, "message": "tail\x1etail"}},
+    ]}
+    work, fake = _work(tmp_path, prs=[_pr(11, c2)], points={}, pr_commits=pr_commits)
+    assert _git_main(tmp_path, tmp_path / "clones", work, fake, _config(tmp_path, [_repo_cfg()])) == 0
+    assert _rows(work)[0]["status"] == "rebase_merged"
+
 # ---- C-5: git path agrees with the artifact path on the same commits (real qmetrics output) -------------------------
 
 def _real_payload(clone: Clone, rev: str, src: str, tests: str) -> bytes:
@@ -296,6 +311,14 @@ def test_c6_doc_only_pr_is_out_of_scope_and_a_py_in_a_one_sided_dir_is_in(tmp_pa
     assert "out_of_scope" not in _out(work2)["tickets"][0].get("flags", [])
 
 
+def test_c6_a_py_moved_out_of_the_target_dir_counts_both_paths_and_is_in(tmp_path):
+    """C-6: a rename out of a configured dir is two changed paths (the old one is a .py under src/a), so the PR is in scope."""
+    clone = Clone(tmp_path / "clones" / "alpha")
+    base, merge, _ = clone.merge_pr([{"src/a/a2.py": None, "src/c/a2.py": SEED["src/a/a2.py"]}], 11)
+    work, fake = _work(tmp_path, prs=[_pr(11, merge)], points={})
+    assert _git_main(tmp_path, tmp_path / "clones", work, fake, _config(tmp_path, [_repo_cfg()])) == 0
+    assert "out_of_scope" not in _out(work)["tickets"][0].get("flags", [])
+
 # ---- C-7 … C-12: shape of each PR's Δ ------------------------------------------------------------------------------------
 
 def test_c7_root_commit_is_not_applicable_and_exit_0(tmp_path):
@@ -384,6 +407,38 @@ def test_c11_rebase_unchecked_keeps_the_scope_changed_note(tmp_path):
     assert row["status"] == "rebase_unchecked"
     assert row["note"] == "scope_changed"
 
+
+def test_c10_a_src_failure_in_one_of_two_counted_dirs_is_src_failures(tmp_path):
+    """C-10: with two counted dirs, a syntax error on one side makes the PR src_failures, not a crash or a weighted value."""
+    clone = Clone(tmp_path / "clones" / "alpha")
+    base, merge, _ = clone.merge_pr([{"src/b/b1.py": "def h(x:\n"}], 11)
+    work, fake = _work(tmp_path, prs=[_pr(11, merge)], points={})
+    assert _git_main(tmp_path, tmp_path / "clones", work, fake, _config(tmp_path, [_repo_cfg()])) == 0
+    row = _rows(work)[0]
+    assert row["status"] == "src_failures"
+    assert row["source"] == ["git:a,b", "git:a,b"]
+
+
+def test_c11_single_target_over_fifty_commits_is_rebase_unchecked(tmp_path):
+    """C-11: one counted dir, N=51 on a 1-parent PR → rebase_unchecked, and the commit list is not compared."""
+    clone = Clone(tmp_path / "clones" / "alpha")
+    base, tip, _ = clone.linear([{"src/a/a1.py": "def f(x):\n    return x + 41\n"}])
+    single = [{"name": "a", "src": "src/a", "tests": ["tests/a"]}]
+    pr_commits = {(REPO, 11): [_commit(sha(f"solo-{i}"), [], msg=f"solo {i}") for i in range(51)]}
+    work, fake = _work(tmp_path, prs=[_pr(11, tip)], points={}, pr_commits=pr_commits)
+    assert _git_main(tmp_path, tmp_path / "clones", work, fake, _config(tmp_path, [_repo_cfg(targets=single)])) == 0
+    assert _rows(work)[0]["status"] == "rebase_unchecked"
+
+
+def test_c22_fifty_commits_are_still_checked_for_rebase(tmp_path):
+    """C-22: N=50 is the last count that is checked: its chain matches, so the PR is rebase_merged (N>50 is not checked)."""
+    clone = Clone(tmp_path / "clones" / "alpha")
+    msgs = [f"linear {i}" for i in range(50)]
+    base, tip, shas = clone.linear([{"src/a/a1.py": f"def f(x):\n    return x + {100 + i}\n"} for i in range(50)], msgs=msgs)
+    pr_commits = {(REPO, 11): [_commit(s, [], msg=m) for s, m in zip(shas, msgs)]}
+    work, fake = _work(tmp_path, prs=[_pr(11, tip)], points={}, pr_commits=pr_commits)
+    assert _git_main(tmp_path, tmp_path / "clones", work, fake, _config(tmp_path, [_repo_cfg()])) == 0
+    assert _rows(work)[0]["status"] == "rebase_merged"
 
 def test_c12_repo_names_match_case_insensitively_and_bad_names_are_bad_config(tmp_path, capsys):
     """C-12: config name Acme/Alpha matches the PR's acme/alpha; a name that is not owner/repo, or two names that differ only

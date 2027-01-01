@@ -21,7 +21,7 @@ mcq-weekly collect-arch-delta --work DIR --formula FILE [--offline] [--clones DI
 | rebase，2 parent 的合併 | 不判（真 merge commit 不是 rebase 合併） | 0 |
 | rebase，1 parent 的 PR | 打一次 `pulls/{n}/commits?per_page=51`（與現行同一呼叫與快取鍵）；N−1 步的第一親鏈改用本地 `git log` | 1 |
 
-- 1 parent 且 N>50：沿用 `rebase_unchecked`，不判。本地鍵與 API 端鍵相同，都是 `(作者名, 作者時間, 標題)`：作者名用 `%an`（不用 `%aN`，後者套 mailmap）；作者時間用 `%at` 轉成 UTC `%Y-%m-%dT%H:%M:%SZ`；標題是完整訊息的第一行（不用 `%s`，它會把多行標題折成一行）。取法：`git log --first-parent --no-show-signature -n N --format=%an%x1f%at%x1f%B%x1e M`；以 `\x1e` 分筆，每筆先去掉開頭的一個換行，丟掉最後的空段，再以 `\x1f` 切成三欄。只在 N>1 時判（同 `collect_arch_delta.py:327`）。鍵不同或筆數不足 N → 不是 rebase 合併。
+- 1 parent 且 N>50：沿用 `rebase_unchecked`，不判。本地鍵與 API 端鍵相同，都是 `(作者名, 作者時間, 標題)`：作者名用 `%an`（不用 `%aN`，後者套 mailmap）；作者時間用 `%at` 轉成 UTC `%Y-%m-%dT%H:%M:%SZ`；標題是完整訊息的第一行（不用 `%s`，它會把多行標題折成一行）。取法：`git log -z --first-parent --no-show-signature -n N --format=%an%x00%at%x00%B M`；`-z` 讓每個 commit 以 NUL 結尾，以 NUL 切開後每三段一組（作者名、作者時間、完整訊息），最後的空段丟掉。commit 訊息與作者名不可能含 NUL，所以訊息中的 `\x1e`、`\x1f` 等控制字元不影響切分。只在 N>1 時判（同 `collect_arch_delta.py:327`）。鍵不同或筆數不足 N → 不是 rebase 合併。
 
 ## 單一目錄的規則（對 PR 的每個設定目錄）
 
@@ -93,7 +93,7 @@ mcq-weekly collect-arch-delta --work DIR --formula FILE [--offline] [--clones DI
 - **C-22 rebase 的 API 次數**：1 parent、N 個 commit 都在本地鏈上 → 只 1 次 API。改壞：逐步打 API → 紅。
 - **C-23 offline 重放**：fixture 含 1 parent 的 PR；先線上跑（fake API），再 `--offline` 跑同 clones，位元組相同；cache 缺 → 該列 `fetch_failed`、exit 3。改壞：offline 仍呼叫 API → 紅。
 
-`#261` 低 2（`_report` 簡化、`_rel` 去掉多餘判斷）不另立契約，由既有 `test_daily` 全綠守住。
+`#261` 低 2 的 `_rel` 去掉多餘判斷不另立契約，由既有 `test_daily` 全綠守住；`_report` 簡化沒做。
 
 ## 要改的檔案與函式
 
@@ -101,7 +101,7 @@ mcq-weekly collect-arch-delta --work DIR --formula FILE [--offline] [--clones DI
 - `src/mcqweekly/delta_git.py`（新）：`GitEngine(config, clones, home, api)`，提供 `pr_guarded(repo, number, merge_sha)` 與 `.aborted`。`api` 傳 `_Engine._api`，快取與 pacer 直接重用。`qmetrics.gitio.ToolError` 在此邊界轉成 `mcqreport.common.ToolError`；`load_config`（由 `delta_git` 呼叫）的 `bad_config` 同樣在此轉譯，只此一處。
 - `src/mcqweekly/_delta_rows.py`（新）：搬 `_row`、`_unavailable`、`_delta_row`、`_src_failure`、`_commit_key`、`N_MAX`、`PR_COMMITS_PAGE`、`SHA_RE`，以及目錄前後點 → 一列的合併段（`:294-306`，含守門）。`delta_git` 不得 import `collect_arch_delta`（會成環）；`_failure_reason` 不搬，`api` 的失敗一律是 `fetch_failed`。
 - `src/mcqweekly/cli.py`：`collect-arch-delta` 加 `--clones`、`--config`（`:111-115`；`cmd_collect_arch_delta` `:203`）。
-- `src/qmetrics/daily.py`：公開 `load_config`、`measure_target`（回傳加 `src`、`tool_version`、`schema_version`）、`open_clone`（由 `_open`，`:240`）、`tree_sha`（由 `_tree_sha`，`:131`）。`_measured`、`_text`、`_rel` 維持私有。`_text` 改只擋 C-20 的字元；`_rel` 去掉多餘判斷；`_report` 的 `scope_changed` 簡化。
+- `src/qmetrics/daily.py`：公開 `load_config`、`measure_target`（回傳加 `src`、`tool_version`、`schema_version`）、`open_clone`（由 `_open`，`:240`）、`tree_sha`（由 `_tree_sha`，`:131`）。`_measured`、`_text`、`_rel` 維持私有。`_text` 改只擋 C-20 的字元；`_rel` 去掉多餘判斷；`_report` 簡化沒做。
 - `src/qmetrics/code_quality.py`：`STRUCTURAL_REASONS`（`:32-34`）加 `repo_not_configured`；`TRANSIENT_REASONS`（`:35`）加 `commit_missing`。
 - `src/mcqweekly/arch_scope.py`：不動。
 

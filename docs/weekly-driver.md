@@ -135,7 +135,7 @@ mcq-weekly run --population <population.json> --work <目錄> [--costs <目錄>]
 
 ## 版本
 
-`tool_version` 取 `mcqweekly.__version__`（目前 `0.18.0`，與其他套件同值），發版時與其他套件一起升。
+`tool_version` 取 `mcqweekly.__version__`（目前 `0.19.0`，與其他套件同值），發版時與其他套件一起升。
 
 ## 退出碼
 
@@ -239,6 +239,7 @@ mcq-report table --reports <reports> --from <UTC> --to <UTC> --arch-delta <work>
 - 額度與限流與 `collect-code` 相同（`--min-interval`、`--min-remaining`；限流立即中止，之後每個 PR 記 `fetch_failed`，exit 3）。
 - rebase 判定（§2.1）：單親且 N > 1 的 PR 要逐步走第一親鏈（最多 N 步）；N > 50 不檢查，標 `rebase_unchecked`（Δ 照算，票加 `flags`）。
 - 退出碼：`0` 全部可算；`2` 用法、輸入或隱私錯（含 `--formula` 格式錯）；`3` 不完整（有 PR 缺資料，或限流中止）。
+- `--clones` 路徑（#262）：PR 的 repo 不在 `--config` 內 → 該 PR `repo_not_configured`；合併 commit 不在該 clone 裡 → `commit_missing`，結束碼 `3`，到該 clone 執行 `git fetch` 後重跑。算不出來的列，`source` 是 `["none", "none"]`。
 - **額度估計（推論，未測）**：假設一週約 520 個已合併 PR、約 156 個多 commit 的 PR（平均 N＝3、全當單親）。判定 N（`pulls/{n}/commits`）520 次＋取 base（`commits/{merge_sha}`）520 次＋鏈的其餘步 312 次，約 1,352 次；`--min-interval 3` 下約 68 分鐘。artifact 下載約 700 次，約 35 分鐘。兩者相加約 103 分鐘。理論上限（每個多 commit PR 都到 `N_max`）約 8,684 次、約 434 分鐘，由 `--min-remaining` 與限流中止擋住，**不是預期值**。以上數字都未實測，列為 §10.3 的驗收項目。
 - 輸出 `arch-delta.json` 位元組相同（無時間戳、鍵排序、縮排 2）；`formula` 區塊記下全部常數，讀的人不需要看程式。
 - **公式版本與升級順序（#118；#229 修訂）**：點的 `arch_score.formula_version` 彼此不同或不等於本命令的版本時（且兩點 `tool_version`、`schema_version` 相同），只將 `arch_delta` 設為 `null`（`note: "formula_mismatch"`），`legacy_delta` 仍照常計算；若 `tool_version` 或 `schema_version` 不同則兩個 Δ 皆 `null`。升公式版本時，收集端要先於或同時於呼叫端的 `qmetrics_ref` 升級（舊版收集端會把兩點同為新版的 Δ 標成舊版）。呼叫端升版前產生的 artifact 會持續是 `formula_mismatch`。
