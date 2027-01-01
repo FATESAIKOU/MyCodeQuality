@@ -112,6 +112,8 @@ def build_parser() -> argparse.ArgumentParser:
     cad.add_argument("--work", required=True, help="private work directory of a `collect` run (must be outside git worktrees)")
     cad.add_argument("--formula", required=True, help="frozen constants JSON (kind mcq-arch-delta-formula); keep it outside git worktrees")
     cad.add_argument("--offline", action="store_true", help="no gh call at all: replay the saved GitHub answers and cached artifacts")
+    cad.add_argument("--clones", metavar="DIR", help="measure from local git clones under DIR (needs --config): no artifact is listed or downloaded")
+    cad.add_argument("--config", metavar="FILE", help="daily config (kind qmetrics-daily-config) naming each repo's clone dir (needs --clones)")
     add_pacing(cad)
 
     pm = sub.add_parser("collect-pr-meta", help="collect private per-PR metadata from the published run")
@@ -202,7 +204,7 @@ def cmd_collect_code(args, deps) -> int:
 
 def cmd_collect_arch_delta(args, deps) -> int:
     code = run_collect_arch_delta(
-        args.work, args.formula, offline=args.offline,
+        args.work, args.formula, offline=args.offline, clones=args.clones, config=args.config,
         min_interval=args.min_interval, min_remaining=args.min_remaining,
         runner=deps.runner, bytes_runner=deps.bytes_runner,
         sleeper=deps.sleeper, time_func=deps.time_func,

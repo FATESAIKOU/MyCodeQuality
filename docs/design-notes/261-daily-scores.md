@@ -8,7 +8,7 @@
 qmetrics daily --config FILE --clones DIR --start YYYY-MM-DD --end YYYY-MM-DD [--out FILE]
 ```
 
-- `DIR/<dir>` 是本機 clone。程式不 clone、不 fetch、不抓網路、不讀時鐘。
+- `DIR/<dir>` 是本機 clone。程式不 clone、不 fetch、不抓網路、不讀時鐘（partial clone 除外：缺的物件由 Git 自己下載，見 #262）。
 - `--start`／`--end`：日本時間（+09:00）日期，含頭尾；`start > end` 或格式錯 → exit 2。
 - JSON 由 `render_json` 產生，預設 stdout，`--out` 寫檔。
 - 結束碼：0 成功；2 工具錯誤（stderr `qmetrics: error <code>: <message>`，不輸出部分結果）。單日算不出是 `null`，不是錯誤。

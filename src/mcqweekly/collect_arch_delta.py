@@ -24,14 +24,16 @@ from mcqweekly._delta_rows import (
     N_MAX, PR_COMMITS_PAGE, SHA_RE, _commit_key, _delta_row, _src_failure, _unavailable, merged_row, target_guard,
 )
 from mcqweekly.collect_code import CodeCollector, read_regular_json
+from mcqweekly.delta_git import GitEngine, load_config
 from mcqweekly.errors import TOOL_ERRORS
 from mcqweekly.fsio import ensure_private_dir, render, replace_atomically
 from mcqweekly.pacing import Pacer, QuotaStop, RateLimitStop, default_bytes_runner
 from mcqweekly.run import EXIT_INCOMPLETE, EXIT_OK, load_valid_snapshot
 from mcqweekly.safety import private_location
 from mcqweekly.shared import DEFAULT_MIN_INTERVAL, DEFAULT_MIN_REMAINING, Counting, snapshot_name, ticket_key
+from qmetrics import gitio
 from qmetrics.code_quality import (
-    ARCH_VERSION, FORMULA_VERSION, LEGACY_VERSION, combine, effective_scales, pr_delta,
+    ARCH_VERSION, FORMULA_VERSION, LEGACY_VERSION, TRANSIENT_REASONS, combine, effective_scales, pr_delta,
 )
 from qmetrics.cohesion import round_half_up
 from taskquality.fetch import default_runner, invoke_runner
@@ -42,7 +44,6 @@ DELTA_SCHEMA_VERSION = 1
 FORMULA_KIND = "mcq-arch-delta-formula"
 FORMULA_SCHEMA_VERSION = 1
 TRANSIENT_CODES = frozenset({"gh_failed", "offline_missing"})
-TRANSIENT_REASONS = frozenset({"fetch_failed", "no_artifact"})
 CACHE_DIR_NAME = "arch-delta-cache"
 OUT_NAME = "arch-delta.json"
 
@@ -429,6 +430,8 @@ def run_collect_arch_delta(
     formula_path: str,
     *,
     offline: bool = False,
+    clones: str | None = None,
+    config: str | None = None,
     min_interval: float = DEFAULT_MIN_INTERVAL,
     min_remaining: int = DEFAULT_MIN_REMAINING,
     runner=None,
@@ -436,7 +439,10 @@ def run_collect_arch_delta(
     sleeper=None,
     time_func=None,
 ) -> int:
-    """Run `mcq-weekly collect-arch-delta`. Returns 0 (complete) or 3 (incomplete); raises ToolError for exit 2."""
+    """Run `mcq-weekly collect-arch-delta`. Returns 0 (complete) or 3 (incomplete); raises ToolError for exit 2.
+    With --clones and --config the Δ comes from git (delta_git); otherwise from the code artifacts."""
+    if (clones is None) != (config is None):
+        raise ToolError("bad_arguments", "--clones and --config must be given together")
     constants = load_formula(formula_path)
     work_dir = private_location(work, "--work")
     run_dir, window, tickets = _current_run(work_dir)
@@ -455,6 +461,13 @@ def run_collect_arch_delta(
         counting = Counting(pacer)
 
     engine = _Engine(work_dir, cache_dir, counting, offline)
-    out = build_arch_delta(engine, work_dir, tickets, window, constants)
+    if clones is None:
+        out = build_arch_delta(engine, work_dir, tickets, window, constants)
+        aborted = engine.aborted
+    else:
+        with gitio.make_home() as home:
+            git_engine = GitEngine(load_config(config), clones, home, engine._api)
+            out = build_arch_delta(git_engine, work_dir, tickets, window, constants)
+        aborted = git_engine.aborted
     replace_atomically(run_dir / OUT_NAME, render(out))
-    return EXIT_INCOMPLETE if _incomplete(out, engine.aborted) else EXIT_OK
+    return EXIT_INCOMPLETE if _incomplete(out, aborted) else EXIT_OK
