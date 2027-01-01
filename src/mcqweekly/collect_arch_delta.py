@@ -12,7 +12,6 @@ Exit codes: 0 complete; 2 usage, input or privacy error; 3 incomplete (a PR lack
 """
 
 import json
-import math
 import re
 import time
 from pathlib import Path
@@ -21,15 +20,20 @@ from mcqreport.common import ToolError, parse_utc, read_json_bytes, read_json_fi
 from mcqreport.names import TICKET_RE, code_artifact_pattern, repo_slug
 from mcqweekly.arch_scope import classify
 from mcqweekly._artifacts import ArtifactFail, list_artifacts
+from mcqweekly._delta_rows import (
+    N_MAX, PR_COMMITS_PAGE, SHA_RE, _commit_key, _delta_row, _src_failure, _unavailable, merged_row, target_guard,
+)
 from mcqweekly.collect_code import CodeCollector, read_regular_json
+from mcqweekly.delta_git import GitEngine, load_config
 from mcqweekly.errors import TOOL_ERRORS
 from mcqweekly.fsio import ensure_private_dir, render, replace_atomically
 from mcqweekly.pacing import Pacer, QuotaStop, RateLimitStop, default_bytes_runner
 from mcqweekly.run import EXIT_INCOMPLETE, EXIT_OK, load_valid_snapshot
 from mcqweekly.safety import private_location
 from mcqweekly.shared import DEFAULT_MIN_INTERVAL, DEFAULT_MIN_REMAINING, Counting, snapshot_name, ticket_key
+from qmetrics import gitio
 from qmetrics.code_quality import (
-    ARCH_VERSION, FORMULA_VERSION, LEGACY_VERSION, combine, effective_scales, merge_target_deltas, pr_delta,
+    ARCH_VERSION, FORMULA_VERSION, LEGACY_VERSION, TRANSIENT_REASONS, combine, effective_scales, pr_delta,
 )
 from qmetrics.cohesion import round_half_up
 from taskquality.fetch import default_runner, invoke_runner
@@ -39,11 +43,7 @@ DELTA_KIND = "mcq-task-arch-delta"
 DELTA_SCHEMA_VERSION = 1
 FORMULA_KIND = "mcq-arch-delta-formula"
 FORMULA_SCHEMA_VERSION = 1
-N_MAX = 50  # PR commits above this are not checked for rebase (design §2.1 ④)
-PR_COMMITS_PAGE = N_MAX + 1  # one call tells "N ≤ N_max" from "N > N_max" without paging
-SHA_RE = re.compile(r"[0-9a-f]{40}")
 TRANSIENT_CODES = frozenset({"gh_failed", "offline_missing"})
-TRANSIENT_REASONS = frozenset({"fetch_failed", "no_artifact"})
 CACHE_DIR_NAME = "arch-delta-cache"
 OUT_NAME = "arch-delta.json"
 
@@ -95,18 +95,6 @@ def _current_run(work_dir: Path) -> tuple[Path, dict, list[tuple[str, frozenset[
     return run_dir, window, tickets
 
 
-def _commit_key(obj) -> tuple[str, str, str]:
-    """(author name, author date, subject): what a rebase keeps and a squash rewrites (design §2.1)."""
-    try:
-        commit = obj["commit"]
-        key = (commit["author"]["name"], commit["author"]["date"], commit["message"].split("\n", 1)[0])
-    except (KeyError, TypeError, AttributeError):
-        raise ArtifactFail("api", "bad_shape") from None
-    if not all(isinstance(part, str) for part in key):
-        raise ArtifactFail("api", "bad_shape")
-    return key
-
-
 def _parents(obj) -> list[str]:
     parents = obj.get("parents") if isinstance(obj, dict) else None
     if not isinstance(parents, list):
@@ -120,39 +108,8 @@ def _parents(obj) -> list[str]:
     return shas
 
 
-def _row(status: str, pr: int, base, head, source: list[str], tool_version=None,
-         legacy_delta=None, arch_delta=None, legacy_reason=None, arch_reason=None, note=None) -> dict:
-    """One PR's result. The delta keys match what qmetrics.code_quality.combine reads; `note` explains a status (optional)."""
-    return {
-        "pr": pr, "base": base, "head": head, "source": source, "tool_version": tool_version, "status": status,
-        "legacy_delta": legacy_delta, "arch_delta": arch_delta,
-        "legacy_reason": legacy_reason, "arch_reason": arch_reason, "note": note,
-    }
-
-
-def _src_failure(point):
-    failures = point.get("parse_failures")
-    return (point.get("arch", False) is None and point.get("counts", False) is None
-            and point.get("ratios", False) is None and isinstance(failures, list)
-            and any(isinstance(item, dict) and item.get("scope") == "src" for item in failures))
-
-
 def _failure_reason(e):
     return "fetch_failed" if e.stage == "api" or e.code in TRANSIENT_CODES else "no_artifact"
-
-
-def _delta_row(number, base, head, source, delta, status_hint, note):
-    status = delta["status"]
-    if status_hint and (status == "ok" or (note and delta["legacy_delta"] is not None)):
-        status = status_hint
-    return _row(status, number, base, head, source, tool_version=delta["tool_version"],
-                legacy_delta=delta["legacy_delta"], arch_delta=delta["arch_delta"],
-                legacy_reason=delta["legacy_reason"], arch_reason=delta["arch_reason"], note=note)
-
-
-def _unavailable(status: str, pr: int, base, head, source: list[str], note=None) -> dict:
-    """A PR whose both Δ are missing for one reason. Structural and transient both go through combine unchanged."""
-    return _row(status, pr, base, head, source, legacy_reason=status, arch_reason=status, note=note)
 
 
 def _newest_by_target(repo: str, items: list, sha: str) -> dict[str, dict]:
@@ -267,18 +224,6 @@ class _Engine:
                 points[target] = pair
         return points, failures
 
-    def _target_guard(self, points):
-        """Return the global version or module guard failure, if any."""
-        all_points = [point for pair in points.values() for point in pair]
-        first = all_points[0]
-        if any(point.get("tool_version") != first.get("tool_version")
-               or point.get("schema_version") != first.get("schema_version") for point in all_points):
-            return "not_comparable"
-        if any(not math.isfinite(point["arch"]["modules"]) or point["arch"]["modules"] <= 0
-               for point in all_points):
-            return "no_modules"
-        return None
-
     def _multi_target(self, repo, number, base, head, before, after, status_hint, known):
         source = ["artifact:" + ",".join(sorted(items)) if items else "none" for items in (before, after)]
         known["source"] = source
@@ -297,13 +242,10 @@ class _Engine:
             return _unavailable("not_comparable", number, base, head, source)
         if any(_src_failure(p) for p in known["points"]):
             return _unavailable("src_failures", number, base, head, source)
-        guard = self._target_guard(points)
+        guard = target_guard(points)
         if guard:
             return _unavailable(guard, number, base, head, source)
-        results = [(target, pr_delta(*pair), sum(p["arch"]["modules"] / 2 for p in pair)) for target, pair in points.items()]
-        delta = merge_target_deltas(results)
-        note = "formula_mismatch" if delta["arch_reason"] == "not_comparable" else None
-        return _delta_row(number, base, head, source, delta, status_hint, note)
+        return merged_row(number, base, head, source, points, status_hint)
 
     def pr_result(self, repo: str, number: int, merge_sha, known: dict) -> dict:
         """Δ of one merged PR: rebase check (C-6), then the two points and pr_delta (C-3).
@@ -488,6 +430,8 @@ def run_collect_arch_delta(
     formula_path: str,
     *,
     offline: bool = False,
+    clones: str | None = None,
+    config: str | None = None,
     min_interval: float = DEFAULT_MIN_INTERVAL,
     min_remaining: int = DEFAULT_MIN_REMAINING,
     runner=None,
@@ -495,7 +439,10 @@ def run_collect_arch_delta(
     sleeper=None,
     time_func=None,
 ) -> int:
-    """Run `mcq-weekly collect-arch-delta`. Returns 0 (complete) or 3 (incomplete); raises ToolError for exit 2."""
+    """Run `mcq-weekly collect-arch-delta`. Returns 0 (complete) or 3 (incomplete); raises ToolError for exit 2.
+    With --clones and --config the Δ comes from git (delta_git); otherwise from the code artifacts."""
+    if (clones is None) != (config is None):
+        raise ToolError("bad_arguments", "--clones and --config must be given together")
     constants = load_formula(formula_path)
     work_dir = private_location(work, "--work")
     run_dir, window, tickets = _current_run(work_dir)
@@ -514,6 +461,13 @@ def run_collect_arch_delta(
         counting = Counting(pacer)
 
     engine = _Engine(work_dir, cache_dir, counting, offline)
-    out = build_arch_delta(engine, work_dir, tickets, window, constants)
+    if clones is None:
+        out = build_arch_delta(engine, work_dir, tickets, window, constants)
+        aborted = engine.aborted
+    else:
+        with gitio.make_home() as home:
+            git_engine = GitEngine(load_config(config), clones, home, engine._api)
+            out = build_arch_delta(git_engine, work_dir, tickets, window, constants)
+        aborted = git_engine.aborted
     replace_atomically(run_dir / OUT_NAME, render(out))
-    return EXIT_INCOMPLETE if _incomplete(out, engine.aborted) else EXIT_OK
+    return EXIT_INCOMPLETE if _incomplete(out, aborted) else EXIT_OK

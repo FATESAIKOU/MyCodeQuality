@@ -30,9 +30,9 @@ DIMENSIONS = ("legacy", "arch")
 
 # Unavailable-reason classes (§2.3). Structural reasons do not change on retry; transient ones may.
 STRUCTURAL_REASONS = frozenset({
-    "not_applicable", "no_modules", "src_failures", "not_comparable", "rebase_merged",
+    "not_applicable", "no_modules", "src_failures", "not_comparable", "rebase_merged", "repo_not_configured",
 })
-TRANSIENT_REASONS = frozenset({"fetch_failed", "no_artifact"})
+TRANSIENT_REASONS = frozenset({"fetch_failed", "no_artifact", "commit_missing"})
 KNOWN_REASONS = STRUCTURAL_REASONS | TRANSIENT_REASONS
 
 

@@ -9,8 +9,9 @@ import datetime as dt
 import json
 import os
 import re
+import unicodedata
 
-from qmetrics import DAILY_SCHEMA_VERSION, code_quality, gitio, repo
+from qmetrics import DAILY_SCHEMA_VERSION, REPO_SCHEMA_VERSION, __version__, code_quality, gitio, repo
 
 CONFIG_KIND = "qmetrics-daily-config"
 OUTPUT_KIND = "qmetrics-daily"
@@ -34,8 +35,10 @@ def _fields(obj, allowed, label):
 
 
 def _text(value, label):
-    if not isinstance(value, str) or not value or len(value) > 4096 or not value.isprintable():
-        raise _bad(f"{label} must be a printable non-empty string of at most 4096 characters")
+    """A non-empty string of at most 4096 characters with no control, surrogate or line/paragraph separator (C-20)."""
+    if (not isinstance(value, str) or not value or len(value) > 4096
+            or any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in value)):
+        raise _bad(f"{label} must be a non-empty string of at most 4096 characters without control characters")
     return value
 
 
@@ -44,7 +47,7 @@ def _rel(value, label, allow_root=False):
     _text(value, label)
     if allow_root and value == ".":
         return value
-    if not isinstance(value, str) or not value or any(p in ("", ".", "..") for p in value.split("/")):
+    if any(p in ("", ".", "..") for p in value.split("/")):
         raise _bad(f"{label} must be a normalized relative path: {value!r}")
     return value
 
@@ -124,11 +127,12 @@ def _rev_at(chain, cutoff):
 
 
 def measure_target(git, rev, target):
-    """repo.analyze for one target at rev, tests excluded; the full dict (used by #262 and C-16)."""
-    return repo.analyze(git, rev, target["src"], None, exclude=tuple(target["tests"]))
+    """repo.analyze for one target at rev, tests excluded, with the fields `qmetrics repo` writes (used by #262)."""
+    res = repo.analyze(git, rev, target["src"], None, exclude=tuple(target["tests"]))
+    return {**res, "src": target["src"], "tool_version": __version__, "schema_version": REPO_SCHEMA_VERSION}
 
 
-def _tree_sha(git, rev, src):
+def tree_sha(git, rev, src):
     return git.text("rev-parse", f"{rev}^{{tree}}" if src == "." else f"{rev}:{src}")
 
 
@@ -149,7 +153,7 @@ def _summary(res):
 
 def _measured(git, rev, target, memo):
     """_summary of measure_target, computed once per (src, tests, src tree) (C-17)."""
-    key = (target["src"], tuple(target["tests"]), _tree_sha(git, rev, target["src"]))
+    key = (target["src"], tuple(target["tests"]), tree_sha(git, rev, target["src"]))
     if key not in memo:
         memo[key] = _summary(measure_target(git, rev, target))
     return memo[key]
@@ -221,7 +225,7 @@ def run(config, clones, start, end):
     states = {}
     with gitio.make_home() as home:
         for r in config["repos"]:
-            git = _open(clones, r, home)
+            git = open_clone(clones, r, home)
             gitio.preflight(git)
             chain = _first_parent_chain(git, gitio.resolve_commit(git, r["branch"]))
             revs = {d: _rev_at(chain, _cutoff(d)) for d in allp}
@@ -237,7 +241,7 @@ def run(config, clones, start, end):
     return _report(states, window)
 
 
-def _open(clones, r, home):
+def open_clone(clones, r, home):
     path = os.path.join(clones, r["dir"])
     if not os.path.isdir(path):
         raise gitio.ToolError("clone_missing", f"no clone for {r['name']} at {r['dir']}")

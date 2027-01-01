@@ -31,6 +31,12 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### Unreleased
+
+- `collect-arch-delta --clones DIR --config FILE` (#262) measures each PR's Δ from local git clones instead of the code artifacts: no artifact is listed or downloaded, and only a one-parent PR calls the API (its commit list, for the rebase check). Config names are `owner/repo` and match PRs case-insensitively. On this path `source` is `git:<target names>` on both sides, for example `["git:a,b", "git:a,b"]`. Without the two flags the output is unchanged. See [the design](docs/design-notes/262-git-delta.md).
+
+- `qmetrics daily` config strings (#262) must be non-empty, at most 4096 characters, and free of control, surrogate and line or paragraph separator characters (Unicode categories `Cc`, `Cs`, `Zl`, `Zp`); an ideographic space (U+3000) is accepted.
+
 #### 0.18.0
 
 - `tool_version` is `0.18.0`. Downstream: pin to the `v0.18.0` tag, not a commit.
