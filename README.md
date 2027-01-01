@@ -31,6 +31,10 @@ The workflow checks out the full history (`fetch-depth: 0`; a shallow clone is a
 
 ### Release notes
 
+#### Unreleased
+
+- `qmetrics daily` (#261) measures each configured directory of each main branch on every JST day of a date window (legacy quality and arch score per day, plus a lines-weighted total), from local clones only. See [the design](docs/design-notes/261-daily-scores.md).
+
 #### 0.17.0
 
 - `tool_version` is `0.17.0`. Downstream: pin to the `v0.17.0` tag, not a commit.
@@ -229,6 +233,40 @@ Without `--json`, prints a human-readable summary. With `--json`, prints a deter
 - Cognitive complexity is a self-written approximation over Python's `ast` (not SonarQube's numbers: parenthesized boolean sequences, `match` guards, lambdas and recursion are counted differently or not at all). Unit keys are `(qualname, k)`: `k` numbers all definitions that share one full qualname, in source order, wherever they sit (directly in a scope or inside an `if`/`try`/`with`/`for`/`while`/`match` block, at any nesting level). So a top-level `def f` and an `def f` inside an `if` are `("f", 0)` and `("f", 1)`; two `class A` in an `if`/`else` that each have `m` give `("A.m", 0)` and `("A.m", 1)`; and every one of them counts (#31). This is also why `totals.functions`, long/deep function counts, `ast_dup_functions` and the cognitive totals can be higher than before on repos that define the same qualname more than once. Diff mode pairs functions by `(qualname, k)`, so a new definition with the same qualname inserted before an existing one renumbers `k`: the new one can then be paired with the old one and reported as a `changed_function` (for example, a new top-level `def f` in front of an `if X:` `def f` shows as `before: 5, after: 2` instead of an addition). This is a limit of the keys, not a bug in the count.
 - `parse_failures`: files that failed to parse (`{file, scope}`). If any file in `src` fails to parse, `totals.functions`, `totals.cognitive_units`, `totals.cognitive`, `counts`, `ratios`, and `findings` are `null` (fail-closed); if in `tests`, `totals.tests` is `null`.
 - `warnings`: sorted array of codes from the preflight checks (such as `alternates_present`, `replace_refs_present`) and from `arch` (`arch_import_root_suspect`, `arch_module_shadowed`).
+
+## Daily scores (`qmetrics daily`)
+
+Measure the main branch of one or more local clones day by day, in JST:
+
+```bash
+qmetrics daily --config FILE --clones DIR --start YYYY-MM-DD --end YYYY-MM-DD [--out FILE]
+```
+
+- `DIR/<dir>` is a local clone for each repo in the config. Use a full clone and fetch it yourself first. The command does not explicitly clone or fetch, or read the clock; Git may download missing objects when a partial clone is used.
+- `--start` and `--end` are JST dates, both inclusive. A bad format, or `start` after `end`, is a tool error.
+- For each JST day, the commit is the newest first-parent commit of `branch` whose committer time is before the next JST midnight. A day with no new commit keeps the previous commit and reports `changed: false`.
+- Config (JSON, `kind` `qmetrics-daily-config`, `schema_version` 1):
+
+  ```json
+  {"kind": "qmetrics-daily-config", "schema_version": 1,
+   "repos": [{"name": "acme/app", "dir": "app", "branch": "origin/main",
+              "targets": [{"name": "core", "src": "src/acme", "tests": ["tests"]}]}]}
+  ```
+
+  - `branch` is resolved as given: a fetch-only clone needs `origin/main`, because `main` is the older local ref.
+  - `src` is a normalized relative path (`"."` is the repo root). `tests` is a non-empty list of directories or `.py` files, excluded from the measurement; `src` must not be, or lie under, a `tests` item.
+  - Unknown keys, a wrong `kind` or `schema_version`, duplicate names, or a rule above are tool errors.
+- Output is JSON (`--out` writes a file; otherwise stdout), with `rows` (one per date × repo × target) and `totals` (one per date × repo, then one with `repo: null` for all repos). Each row has `rev`, `changed`, `quality_score`, `arch_score`, the `*_reason` fields, `lines` and `modules`. Each total has `quality_score`, `arch_score`, the `*_reason` fields, `lines`, `targets` (the counted targets) and `scope_changed` (the counted set differs from the day before). `repos[].unmeasured` lists the non-`.py` files of the last day's tree by extension (count and bytes only; file contents are not read).
+- `quality_reason` and `arch_reason` are one of: `not_applicable` (no `.py` under `src` after the `tests` exclusion), `no_commit` (no commit yet on that day), `src_failures` (a file does not parse), `no_modules` (arch only). A null value means not computable, never zero.
+- Totals are the `lines`-weighted mean of the counted rows, not a mean of repo totals. If any counted row is null for a dimension, that dimension's total is null with the reason of the first such row (sorted by repo and target).
+- Exit codes: 0 = success, 2 = tool error (stderr: `qmetrics: error <code>: <message>`, no partial output). The history must be complete: a shallow clone is refused.
+
+Limits:
+
+- Only Python is measured. Other languages appear in `unmeasured` only.
+- Tests are excluded from `src`, so imports of test modules from `src` count as unresolved; arch scores change accordingly.
+- `analyze` warnings and preflight warnings are not part of the daily output.
+- Commit times are committer times. A commit that reaches the branch later with an older committer time, or a clock skew, counts on the earlier day; a backfill may differ from the daily run.
 
 ## Limits
 

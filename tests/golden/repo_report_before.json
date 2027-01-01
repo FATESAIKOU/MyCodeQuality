@@ -1,0 +1,113 @@
+{
+  "applicable": true,
+  "arch": {
+    "cycles": 0,
+    "edges": 1,
+    "max_fan_in": 1,
+    "max_fan_out": 1,
+    "modules": 3,
+    "modules_in_cycles": 0,
+    "packages": [
+      {
+        "ca": 0,
+        "ce": 0,
+        "instability": null,
+        "modules": 3,
+        "package": "acme"
+      }
+    ],
+    "shadowed_files": [],
+    "unresolved_internal_like": 0,
+    "unresolved_self_prefix": 0
+  },
+  "arch_score": {
+    "components": {
+      "cohesion": 0.0,
+      "complexity": 100.0,
+      "coupling": 100.0,
+      "cycle": 100.0
+    },
+    "formula_version": "arch-score-v2",
+    "raw_score": 60.0,
+    "score": 60.0,
+    "weights": {
+      "cohesion": 0.4,
+      "complexity": 0.2,
+      "coupling": 0.2,
+      "cycle": 0.2
+    },
+    "worst_modules": [
+      {
+        "cohesion": 0.0,
+        "complex_functions": 0,
+        "fan_in": 0,
+        "fan_out": 1,
+        "functions": 2,
+        "in_cycle": false,
+        "lcom4_max": 2,
+        "module": "acme.core",
+        "path": "src/acme/core.py",
+        "raw_score": 60.0,
+        "reasons": [
+          "low_cohesion"
+        ],
+        "score": 60.0
+      }
+    ]
+  },
+  "counts": {
+    "ast_dup_functions": 0,
+    "complex_functions": 0,
+    "deep_functions": 0,
+    "dup_lines": 0,
+    "dup_windows": 0,
+    "long_files": 0,
+    "long_functions": 0,
+    "smell_events": 0
+  },
+  "findings": [],
+  "git_version": "2.43.0",
+  "kind": "qmetrics-repo",
+  "parse_failures": [],
+  "python_version": "3.12",
+  "ratios": {
+    "ast_dup_functions": {
+      "den": 3,
+      "num": 0
+    },
+    "complex_functions": {
+      "den": 3,
+      "num": 0
+    },
+    "deep_functions": {
+      "den": 3,
+      "num": 0
+    },
+    "dup_lines": {
+      "den": 15,
+      "num": 0
+    },
+    "long_files": {
+      "den": 3,
+      "num": 0
+    },
+    "long_functions": {
+      "den": 3,
+      "num": 0
+    }
+  },
+  "rev": "63205936d417bda7167a69312cec3c899d26aff0",
+  "schema_version": 1,
+  "src": "src",
+  "tests": "tests",
+  "tool_version": "0.16.2",
+  "totals": {
+    "cognitive": 3,
+    "cognitive_units": 3,
+    "files": 3,
+    "functions": 3,
+    "lines": 15,
+    "tests": 1
+  },
+  "warnings": []
+}

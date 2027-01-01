@@ -6,12 +6,18 @@ from qmetrics import arch_score, cognitive, cohesion, imports, metrics
 COMPLEX_THRESHOLD = 15  # a scoring unit above this cognitive complexity is a complex function
 
 
-def analyze(git, rev, src, tests, top_modules=5):
-    sp = metrics.prefix_of(src)
-    tp = metrics.prefix_of(tests)
+def source_blobs(git, rev, src, exclude=()):
+    """path -> blob sha of the .py files under src at rev, minus those at or under an excluded path."""
+    return {f: sha for f, sha in metrics.list_tree(git, rev, metrics.prefix_of(src)).items()
+            if not any(f == e or f.startswith(e + "/") for e in exclude)}
 
-    src_blobs = metrics.list_tree(git, rev, sp)
-    tests_blobs = metrics.list_tree(git, rev, tp)
+
+def analyze(git, rev, src, tests, top_modules=5, exclude=()):
+    sp = metrics.prefix_of(src)
+
+    src_blobs = source_blobs(git, rev, src, exclude)
+    # tests=None: no test modules are read and tests_count is None (daily mode, #261)
+    tests_blobs = {} if tests is None else metrics.list_tree(git, rev, metrics.prefix_of(tests))
 
     all_shas = list(src_blobs.values()) + list(tests_blobs.values())
     texts = git.read_blobs(all_shas)
@@ -45,7 +51,7 @@ def analyze(git, rev, src, tests, top_modules=5):
     files_count = len(src_blobs)
     lines_count = sum(len(metrics.lines_of(text_of(src_blobs[f]))) for f in src_blobs)
 
-    if tests_failures:
+    if tests is None or tests_failures:
         tests_count = None
     else:
         tests_count = sum(metrics.count_tests(tree_of(tests_blobs[f])[0]) for f in tests_blobs)
