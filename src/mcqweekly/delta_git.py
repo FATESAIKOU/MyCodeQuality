@@ -5,11 +5,10 @@ rebase check), through the same paced `api` the artifact path uses. Nothing here
 """
 
 import datetime as dt
-import re
 from contextlib import contextmanager
 
 from mcqreport.common import ToolError
-from mcqreport.names import repo_slug
+from mcqreport.names import REPO_RE, repo_slug
 from mcqweekly._artifacts import ArtifactFail
 from mcqweekly._delta_rows import (
     N_MAX, PR_COMMITS_PAGE, SHA_RE, _commit_key, _delta_row, _src_failure, _unavailable, merged_row, target_guard,
@@ -21,7 +20,6 @@ from qmetrics.code_quality import pr_delta
 from qmetrics.daily import load_config as _load_config, measure_target, open_clone, tree_sha
 from qmetrics.repo import source_blobs
 
-NAME_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 POINT_KEYS = ("applicable", "arch", "arch_score", "counts", "parse_failures", "ratios", "schema_version", "tool_version")
 
 
@@ -40,14 +38,13 @@ def load_config(path):
 
 
 def _local_keys(text):
-    """(author name, UTC author date, subject) per record of the `git log` output (design §2.1)."""
+    """(author name, UTC author date, subject) per commit of the `git log -z` output (design §2.1)."""
+    fields = text.split("\0")  # -z ends each commit with NUL, and a commit message never holds one
     keys = []
-    for rec in text.split("\x1e"):
-        rec = rec.removeprefix("\n")  # --format= ends each record with a newline
-        if rec:
-            name, at, message = rec.split("\x1f", 2)
-            when = dt.datetime.fromtimestamp(int(at), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            keys.append((name, when, message.split("\n", 1)[0]))
+    for i in range(0, len(fields) - 1, 3):
+        name, at, message = fields[i:i + 3]
+        when = dt.datetime.fromtimestamp(int(at), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        keys.append((name, when, message.split("\n", 1)[0]))
     return keys
 
 
@@ -62,7 +59,7 @@ class GitEngine:
         with _boundary():
             for r in config["repos"]:
                 key = r["name"].casefold()
-                if not NAME_RE.fullmatch(r["name"]):
+                if not REPO_RE.fullmatch(r["name"]):
                     raise ToolError("bad_config", f"repo name must be owner/repo: {r['name']}")
                 if key in self.repos:
                     raise ToolError("bad_config", f"repo names differ only by case: {r['name']}")
@@ -81,8 +78,8 @@ class GitEngine:
     def _is_rebase(self, git, merge, commits):
         """The PR's N commits against the first-parent chain of the merge, N steps of local git log (C-4, C-22)."""
         expected = [_commit_key(c) for c in reversed(commits)]
-        out = git.out("log", "--first-parent", "--no-show-signature", "-n", str(len(commits)),
-                      "--format=%an%x1f%at%x1f%B%x1e", merge)
+        out = git.out("log", "-z", "--first-parent", "--no-show-signature", "-n", str(len(commits)),
+                      "--format=%an%x00%at%x00%B", merge)
         return _local_keys(out.decode("utf-8", "replace")) == expected
 
     def _counted(self, number, git, base, merge, targets, status_hint):

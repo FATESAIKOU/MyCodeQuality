@@ -363,7 +363,7 @@ def _num(value) -> int | float:
     return int(number) if number.is_integer() else number
 
 
-def build_arch_delta(engine: _Engine, work_dir: Path, tickets: list[tuple[str, frozenset[str]]], window: dict,
+def build_arch_delta(engine: _Engine | GitEngine, work_dir: Path, tickets: list[tuple[str, frozenset[str]]], window: dict,
                      constants: dict) -> dict:
     snapshots = work_dir / "snapshots"
     out_tickets = []
