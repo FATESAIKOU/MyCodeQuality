@@ -41,7 +41,7 @@ on:
       retention-days:
         description: Days to keep each artifact (public repos are capped at 90).
         type: number
-        default: 90
+        default: 21
       runs-on:
         description: >-
           One runner label, or a JSON array string such as ["self-hosted","linux"] for several labels.
